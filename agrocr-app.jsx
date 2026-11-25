@@ -29880,7 +29880,9 @@ function OrdemDeCampo({ fazenda, apl, talhoes, capacidade, onTrocarTanque, onVol
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
         <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Gerar PDF</button>
-        <BotaoPdfWhats nome={`ordem-de-campo-${fazenda.nome}`} titulo={`Ordem de campo — ${fazenda.nome}`} estilo={{ flex: 1.3 }} />
+        <BotaoPdfWhats nome={`ordem-de-campo-${fazenda.nome}`} titulo={`Ordem de campo — ${fazenda.nome}
+${apl.tipo}${apl.alvo ? ` · ${apl.alvo}` : ""}${apl.dataRecomendada ? ` · para ${fmtD(apl.dataRecomendada)}` : ""}
+Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — total ${fmtN(Math.round(area * 100) / 100)} ha`} estilo={{ flex: 1.3 }} />
         <button onClick={enviar} title="Manda só o texto (sem PDF)" style={{ flex: 0.8, padding: "9px 10px", background: "#fff", color: C.verdeEscuro, border: `1.5px solid ${C.verde}`, borderRadius: 10, fontWeight: 800, fontSize: 12.5 }}>💬 Texto</button>
       </div>
 
@@ -30191,7 +30193,12 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
         <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Gerar PDF</button>
-        <BotaoPdfWhats nome={`relatorio-${mod.rotulo || mod.id || "campo"}-${fazenda.nome}`} titulo={`Relatório para o campo — ${fazenda.nome}`} estilo={{ flex: 1.2 }} />
+        <BotaoPdfWhats nome={`relatorio-${mod.rotulo || mod.id || "campo"}-${fazenda.nome}`} titulo={(() => {
+          // texto junto do PDF/imagem: cada aplicação (tipo · alvo) com os talhões dela
+          const porApl = new Map();
+          for (const t of comAlgo) for (const a of paraTalhao(t)) { if (!porApl.has(a.id)) porApl.set(a.id, { a, ts: [] }); porApl.get(a.id).ts.push(t.nome); }
+          return [`${mod.nome} para o campo — ${fazenda.nome}`, ...[...porApl.values()].map(({ a, ts }) => `• ${a.tipo}${a.alvo ? ` (${a.alvo})` : ""}: ${ts.join(", ")}`)].join("\n");
+        })()} estilo={{ flex: 1.2 }} />
       </div>
       <div className="nao-imprimir" style={{ marginBottom: 12 }}>
         <button onClick={() => setSoPendentes(!soPendentes)} style={{
@@ -31570,6 +31577,9 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                   {a.bico ? ` · bico ${a.bico}` : ""}
                 </div>
                 {a.recomendadoPor && <div style={{ fontSize: 12, color: C.navy, fontWeight: 700 }}>Recomendado por {a.recomendadoPor} · AgroCR</div>}
+                {(a.alteracoes || []).map((alt, k) => (
+                  <div key={k} style={{ fontSize: 12, color: "#B05A00", fontWeight: 700, background: "#FFF1E0", borderRadius: 6, padding: "3px 7px", marginTop: 3 }}>✏️ Alterada depois de executada · {fmtDH(alt.em)}{alt.quem ? ` · ${alt.quem}` : ""}: {(alt.mudou || []).join("; ")}</div>
+                ))}
               </div>
               <span style={{ fontSize: 12, fontWeight: 800, padding: "4px 10px", borderRadius: 20, background: completa ? C.okBg : C.amareloBg, color: completa ? C.ok : C.amarelo }}>
                 {feitos}/{total} talhões
@@ -31730,6 +31740,8 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
             if (editando) {
               // id, execuções e módulo são da recomendação original: o que muda é o conteúdo
               onSalvar(apls.map((x) => (x.id === modal.id ? { ...x, ...r } : x)));
+              const novaAlt = (r.alteracoes || []).length > (modal.alteracoes || []).length ? r.alteracoes[r.alteracoes.length - 1] : null;
+              if (novaAlt && registrar) registrar(`${mod.nome} alterada depois de executada`, `${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} · ${novaAlt.mudou.join("; ")}`);
               registrar && registrar(`${mod.nome} editada`,
                 `${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} de ${fmtD(modal.dataRecomendada)}` +
                 (modal.dataRecomendada !== r.dataRecomendada ? ` · data para ${fmtD(r.dataRecomendada)}` : ""));
@@ -33181,6 +33193,22 @@ function recomendacoesAnteriores(apls, modulo) {
     .sort((x, y) => String(y.a.dataRecomendada || "").localeCompare(String(x.a.dataRecomendada || "")) || y.i - x.i).map(({ a }) => a);
 }
 const resumoRecomendacao = (a, talhoes) => [fmtD(a.dataRecomendada || ""), `${a.tipo || ""}${a.alvo ? ` — ${a.alvo}` : ""}`, (a.produtos || []).filter((p) => p.nome && p.uso !== "sulco").map((p) => `${p.nome} ${fmtN(num(p.dose))} ${p.unidade || ""}`.trim()).join(" + "), (a.talhaoIds || []).map((id) => ((talhoes || []).find((x) => x.id === id) || {}).nome).filter(Boolean).join(", ")].filter(Boolean).join(" · ");
+// Recomendação já executada editada (Daniel 25/11/2026: "pôr um produto a mais em talhão já executado"):
+// o que mudou em produtos, doses e talhões, em frases curtas — fica guardado na recomendação.
+function resumoAlteracao(antes, depois, nomeTalhao) {
+  const out = [], nt = (id) => (nomeTalhao ? nomeTalhao(id) : id) || id;
+  const pa = ((antes && antes.produtos) || []).filter((p) => p && p.nome), pd = ((depois && depois.produtos) || []).filter((p) => p && p.nome);
+  const chave = (p) => `${String(p.nome).trim().toLowerCase()}|${p.uso || ""}`;
+  const ma = new Map(pa.map((p) => [chave(p), p])), md = new Map(pd.map((p) => [chave(p), p]));
+  const dose = (p) => `${fmtN(num(p.dose))} ${p.unidade || ""}/ha`;
+  for (const [k, p] of md) if (!ma.has(k)) out.push(`+ ${p.nome} ${dose(p)}`);
+  for (const [k, p] of ma) if (!md.has(k)) out.push(`− ${p.nome}`);
+  for (const [k, p] of md) { const a = ma.get(k); if (a && (num(a.dose) !== num(p.dose) || (a.unidade || "") !== (p.unidade || ""))) out.push(`${p.nome}: ${dose(a)} → ${dose(p)}`); }
+  const ta = new Set((antes && antes.talhaoIds) || []), td = new Set((depois && depois.talhaoIds) || []);
+  for (const id of td) if (!ta.has(id)) out.push(`+ talhão ${nt(id)}`);
+  for (const id of ta) if (!td.has(id)) out.push(`− talhão ${nt(id)}`);
+  return out;
+}
 function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, equipe, onFechar, onSalvar, passosPrograma, apls, maquinas, kml, anteriores }) {
   // pulverizadores cadastrados em Máquinas: escolher um preenche o tanque e oferece os bicos dele (opcional)
   const pulverizadores = (maquinas || []).filter(ehPulverizador);
@@ -33198,9 +33226,18 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
   const pulvInicial = ini.id || ini.pulverizadorId || !pulverizadores.length ? null
     : pulverizadores.length === 1 ? pulverizadores[0]
     : (() => { const ult = [...(apls || [])].filter((a) => a && a.pulverizadorId).sort((a, b) => String(b.criadaEm || b.dataRecomendada || "").localeCompare(String(a.criadaEm || a.dataRecomendada || "")))[0]; return ult ? pulverizadores.find((m) => m.id === ult.pulverizadorId) || null : null; })();
-  // Já executada: dose, produto e talhão ficam travados. Mudar isso depois de
-  // aplicado reescreveria o estoque de uma aplicação que já aconteceu.
-  const travado = Object.keys(ini.execucoes || {}).length > 0;
+  // Já executada: dose, produto e talhão ficam travados — mudar reescreve o estoque de uma aplicação que já
+  // aconteceu. Dá para LIBERAR de propósito (Daniel 25/11/2026); aí o que mudar fica registrado na recomendação.
+  const temExecucao = Object.keys(ini.execucoes || {}).length > 0;
+  const [liberarEdicao, setLiberarEdicao] = useState(false);
+  const travado = temExecucao && !liberarEdicao;
+  const salvarRec = (novo) => {
+    if (temExecucao && liberarEdicao) {
+      const mudou = resumoAlteracao(ini, novo, (id) => ((talhoes || []).find((t) => t.id === id) || {}).nome);
+      if (mudou.length) novo = { ...novo, alteradaAposExecucao: true, alteracoes: [...(ini.alteracoes || []), { em: new Date().toISOString(), quem: (usuario && usuario.nomeUsuario) || "", mudou }] };
+    }
+    onSalvar(novo);
+  };
 
   const [tipo, setTipo] = useState(ini.tipo || mod.tipos[0]);
   const [alvo, setAlvo] = useState(ini.alvo || "");
@@ -33528,6 +33565,13 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
         <div style={{ background: C.amareloBg, borderLeft: `4px solid ${C.amarelo}`, borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 4 }}>
           <b style={{ color: C.amarelo }}>Já tem talhão executado.</b> Produtos, doses e talhões ficam travados — mexer neles
           mudaria o estoque de uma aplicação que já foi feita. Data, bico, pulverizador e observação você ainda pode corrigir.
+          <button onClick={() => { if (confirm("Liberar a edição de produtos, doses e talhões desta recomendação já executada?\n\nO estoque é recalculado com a receita nova (também nos talhões já feitos) e a alteração fica registrada na recomendação.")) setLiberarEdicao(true); }}
+            style={{ display: "block", marginTop: 8, padding: "9px 12px", borderRadius: 10, border: "none", background: C.navy, color: "#fff", fontWeight: 800, fontSize: 13 }}>✏️ Liberar edição mesmo assim</button>
+        </div>
+      )}
+      {temExecucao && liberarEdicao && (
+        <div style={{ background: "#FFF1E0", borderLeft: "4px solid #E07B00", borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 4 }}>
+          <b style={{ color: "#B05A00" }}>Edição liberada.</b> O que mudar em produtos, doses e talhões fica registrado na recomendação ("alterada depois de executada") e o estoque é recalculado. Talhão já executado não sai da recomendação.
         </div>
       )}
       {mod.usaCalda && (
@@ -33759,13 +33803,28 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
         {mod.usaSemeadura && (
           <div style={{ flex: 1 }}><label>Fim previsto <span style={{ fontWeight: 500, color: C.cinza }}>(opcional)</span></label><input type="date" value={plantioAte} min={dataRec || undefined} onChange={(e) => setPlantioAte(e.target.value)} /></div>
         )}
-        {mod.usaCalda && (
-          <div style={{ flex: 1 }}><label>Vazão (L/ha)</label><input type="number" inputMode="decimal" value={vazao} onChange={(e) => { setVazao(e.target.value); setHaTanqueTxt(haDeVazao(capacidadeTanque, e.target.value)); }} placeholder="Ex.: 100" /></div>
-        )}
-        {mod.usaCalda && (
-          <div style={{ flex: 1 }}><label>Hectares por tanque</label><input type="number" inputMode="decimal" value={haTanqueTxt} disabled={!(num(capacidadeTanque) > 0)} onChange={(e) => { const v = e.target.value; setHaTanqueTxt(v); if (num(v) > 0 && num(capacidadeTanque) > 0) setVazao(String(Math.round((num(capacidadeTanque) / num(v)) * 10) / 10)); }} placeholder={num(capacidadeTanque) > 0 ? "ex.: 25" : "informe o tanque"} /></div>
-        )}
       </div>
+      {mod.usaCalda && pulverizadores.length > 0 && (
+        <>
+          <label>Pulverizador <span style={{ fontWeight: 500, color: C.cinza }}>(opcional — preenche o tanque e os bicos)</span></label>
+          <select value={pulverizadorId} onChange={(e) => { const id = e.target.value; setPulverizadorId(id); const m = pulverizadores.find((x) => x.id === id); if (m && num(m.capacidadeL) > 0) { setCapacidadeTanque(String(m.capacidadeL)); setHaTanqueTxt(haDeVazao(m.capacidadeL, vazao)); } if (m && (m.bicos || []).length === 1) setBico(m.bicos[0]); if (m && num(m.barraM) > 0) setBarraM(String(m.barraM)); }}>
+            <option value="">— sem escolher —</option>
+            {pulverizadores.map((m) => <option key={m.id} value={m.id}>{m.nome}{num(m.capacidadeL) > 0 ? ` · ${fmtN(m.capacidadeL)} L` : ""}{(m.bicos || []).length ? ` · ${m.bicos.length} bico${m.bicos.length === 1 ? "" : "s"}` : ""}</option>)}
+          </select>
+        </>
+      )}
+      {mod.usaCalda && (
+        <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ flex: 1 }}>
+            <label>Tanque do pulverizador (L)</label>
+            <input type="number" inputMode="decimal" value={capacidadeTanque} onChange={(e) => { setCapacidadeTanque(e.target.value); setHaTanqueTxt(haDeVazao(e.target.value, vazao)); }} placeholder="Ex.: 2500" list="tanques-agrocr" />
+            <datalist id="tanques-agrocr"><option value="2000" /><option value="2500" /><option value="3000" /></datalist>
+          </div>
+          <div style={{ flex: 1 }}><label>Vazão (L/ha)</label><input type="number" inputMode="decimal" value={vazao} onChange={(e) => { setVazao(e.target.value); setHaTanqueTxt(haDeVazao(capacidadeTanque, e.target.value)); }} placeholder="Ex.: 100" /></div>
+          <div style={{ flex: 1 }}><label>Hectares por tanque</label><input type="number" inputMode="decimal" value={haTanqueTxt} disabled={!(num(capacidadeTanque) > 0)} onChange={(e) => { const v = e.target.value; setHaTanqueTxt(v); if (num(v) > 0 && num(capacidadeTanque) > 0) setVazao(String(Math.round((num(capacidadeTanque) / num(v)) * 10) / 10)); }} placeholder={num(capacidadeTanque) > 0 ? "ex.: 25" : "informe o tanque"} /></div>
+
+        </div>
+      )}
       {mod.usaCalda && num(capacidadeTanque) > 0 && num(vazao) > 0 && (() => {
         const ha = num(capacidadeTanque) / num(vazao); const tanques = areaSel > 0 ? areaSel / ha : 0;
         return (
@@ -33791,15 +33850,6 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
           </div>
           {num(cargaKg) > 0 && areaSel > 0 && produtosCalculados.filter((p) => p.nome && num(p.dose) > 0).map((p, i) => { const k = normalizar(num(p.dose), p.unidade); const c = k.base === "kg" ? cargasDoDistribuidor(k.v, cargaKg, areaSel) : null; return c ? <div key={i} style={{ fontSize: 12.5, color: "#7A5C00", marginTop: 4 }}><b>{p.nome}</b>: {fmtN(Math.round(c.haPorCarga * 100) / 100)} ha por carga · {c.cargas} carga{c.cargas === 1 ? "" : "s"} para os {fmtN(areaSel)} ha</div> : null; })}
         </div>
-      )}
-      {mod.usaCalda && pulverizadores.length > 0 && (
-        <>
-          <label>Pulverizador <span style={{ fontWeight: 500, color: C.cinza }}>(opcional — preenche o tanque e os bicos)</span></label>
-          <select value={pulverizadorId} onChange={(e) => { const id = e.target.value; setPulverizadorId(id); const m = pulverizadores.find((x) => x.id === id); if (m && num(m.capacidadeL) > 0) { setCapacidadeTanque(String(m.capacidadeL)); setHaTanqueTxt(haDeVazao(m.capacidadeL, vazao)); } if (m && (m.bicos || []).length === 1) setBico(m.bicos[0]); if (m && num(m.barraM) > 0) setBarraM(String(m.barraM)); }}>
-            <option value="">— sem escolher —</option>
-            {pulverizadores.map((m) => <option key={m.id} value={m.id}>{m.nome}{num(m.capacidadeL) > 0 ? ` · ${fmtN(m.capacidadeL)} L` : ""}{(m.bicos || []).length ? ` · ${m.bicos.length} bico${m.bicos.length === 1 ? "" : "s"}` : ""}</option>)}
-          </select>
-        </>
       )}
       {mod.usaCalda && !mod.usaSemeadura && (
         <div style={{ background: bordadura ? "#FFF8E6" : C.fundo, border: `1.5px solid ${bordadura ? C.amarelo : C.borda}`, borderRadius: 12, padding: "10px 12px", marginTop: 10 }}>
@@ -33842,11 +33892,6 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
             )}
             {(bicosDoPulv.length === 0 || !bicosDoPulv.includes(bico)) && <input value={bico} onChange={(e) => setBico(e.target.value)} placeholder="Ex.: AD-IA 110.02" />}
           </div>
-          <div style={{ flex: 1 }}>
-            <label>Pulverizador (L)</label>
-            <input type="number" inputMode="decimal" value={capacidadeTanque} onChange={(e) => { setCapacidadeTanque(e.target.value); setHaTanqueTxt(haDeVazao(e.target.value, vazao)); }} placeholder="Ex.: 2500" list="tanques-agrocr" />
-            <datalist id="tanques-agrocr"><option value="2000" /><option value="2500" /><option value="3000" /></datalist>
-          </div>
         </div>
       )}
 
@@ -33879,7 +33924,7 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
       <label>Talhões para aplicar ({talhoesSel.length} selecionados{areaSel > 0 ? ` · ${fmtN(areaSel)} ha` : ""})</label>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {talhoes.map((t) => (
-          <button key={t.id} disabled={travado} onClick={() => setSel({ ...sel, [t.id]: !sel[t.id] })} style={{
+          <button key={t.id} disabled={travado || (temExecucao && !!(ini.execucoes || {})[t.id] && !!sel[t.id])} onClick={() => setSel({ ...sel, [t.id]: !sel[t.id] })} style={{
             padding: "8px 12px", borderRadius: 20, fontSize: 13, fontWeight: 800,
             border: sel[t.id] ? `2px solid ${C.verde}` : `1.5px solid ${C.borda}`,
             background: sel[t.id] ? C.verdeBg : "#fff", color: sel[t.id] ? C.verdeEscuro : C.cinza,
@@ -34153,7 +34198,7 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
       </select>
 
       <BotaoSalvar disabled={!ok || lendo} texto={inicial ? "Salvar alterações" : "Enviar recomendação para a fazenda"}
-        onClick={() => onSalvar({
+        onClick={() => salvarRec({
           tipo, alvo, ciclo, dataRecomendada: dataRec, plantioAte: mod.usaSemeadura ? (plantioAte || "") : "",
           vazao: mod.usaCalda ? vazao : "", bico: mod.usaCalda ? bico.trim() : "",
           capacidadeTanque: mod.usaCalda ? capacidadeTanque : "",
