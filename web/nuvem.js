@@ -1181,16 +1181,38 @@ window.NuvemDados = (function () {
       { id: "mt2", nome: "Talhão 2", areaHa: 85, cultura: "Soja", culturaSafrinha: "Milho" },
       { id: "mt3", nome: "Talhão 3", areaHa: 95, cultura: "Soja", culturaSafrinha: "Milho" },
     ];
-    let kmlModelo = null;
+    let kmlModelo = null, copiaModelo = null;
     try {
       const m = await db().collection("plataforma").doc("modelo").get();
       if (m.exists) {
         const md = m.data();
+        if (md.dados) { try { copiaModelo = JSON.parse(md.dados); } catch (e) { copiaModelo = null; } }
         const tl = md.talhoes ? JSON.parse(md.talhoes) : null;
         if (Array.isArray(tl) && tl.length) T = tl.map((x) => ({ id: x.id, nome: x.nome, areaHa: Number(x.areaHa) || 0, cultura: "Soja", culturaSafrinha: "Milho" }));
         if (md.kml) kmlModelo = md.kml;
       }
     } catch (e) { /* segue com os talhões genéricos */ }
+    // Fazenda modelo a partir da CÓPIA LIMPA de uma fazenda real (plataforma/modelo.dados, montada por
+    // ferramentas/modelo-da-gisata.js): talhões, mapa, lavoura, compras, entregas, recomendações e execuções,
+    // chuvas, custos, máquinas, visitas — sem nomes de pessoas, fornecedores reais nem notas fiscais.
+    if (copiaModelo && copiaModelo.fazenda && copiaModelo.listas) {
+      const Sx = copiaModelo.safra || S, fz = copiaModelo.fazenda;
+      const fazendaC = {
+        nome: "Fazenda Modelo (exemplo)", produtor: "Seu João (exemplo)", municipio: fz.municipio || "Peixe/TO",
+        codigo: Math.random().toString(36).slice(2, 8).toUpperCase(), modelo: true,
+        safras: [Sx, safraNova].filter((x, i, a) => x && a.indexOf(x) === i), safraAtual: Sx,
+        talhoes: fz.talhoes || [], pluviometros: fz.pluviometros || [],
+      };
+      for (const k of ["produtividade", "precoSacaCusto", "niveis", "fungicidas"]) if (fz[k]) fazendaC[k] = fz[k];
+      if (conta) fazendaC.conta = conta;
+      await db().collection("fazendas").doc(fid).set(fazendaC);
+      const grav = [];
+      for (const [nome, lista] of Object.entries(copiaModelo.listas)) for (const d of lista || []) { const { id, ...resto } = d; grav.push([col(fid, nome).doc(id || novoId()), resto]); }
+      for (const [nome, d] of Object.entries(copiaModelo.arquivos || {})) grav.push([col(fid, "arquivos").doc(nome), d]);
+      for (let i = 0; i < grav.length; i += 400) { const lote = db().batch(); for (const [ref, d] of grav.slice(i, i + 400)) lote.set(ref, d); await lote.commit(); }
+      await cotacoesDeExemplo(conta, novoId, "Agrônomo (exemplo)");
+      return fid;
+    }
     const areaTotal = T.reduce((s, t) => s + t.areaHa, 0);
     const quem = "Zé Operador (exemplo)";
     const agr = "Agrônomo (exemplo)";
@@ -1394,7 +1416,11 @@ window.NuvemDados = (function () {
 
     await lote.commit();
 
-    // cotações regionais de exemplo (soja e milho), só se a conta ainda não tem nenhuma
+    await cotacoesDeExemplo(conta, novoId, agr);
+    return fid;
+  }
+  // cotações regionais de exemplo (soja e milho), só se a conta ainda não tem nenhuma
+  async function cotacoesDeExemplo(conta, novoId, agr) {
     try {
       const refCot = db().collection("cotacoes").doc(conta ? "regional__" + conta : "regional");
       const atual = await refCot.get();
@@ -1404,7 +1430,6 @@ window.NuvemDados = (function () {
         await refCot.set({ lista: [cot("Soja", 116, "2025-11-10"), cot("Soja", 122, "2026-03-10"), cot("Soja", 125, "2026-08-28"), cot("Milho", 48, "2026-06-15"), cot("Milho", 54, "2026-08-28")] });
       }
     } catch (e) { console.warn("cotações modelo:", e); }
-    return fid;
   }
 
   function observarRecomendacoes(fazendaId, safra, cb) {
