@@ -6221,9 +6221,9 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const funcaoDe = (usuario && usuario.funcao) || "";
   const modoCampo = !consultor && funcaoDeCampo(funcaoDe);
   const modoAgronomo = !!(MARCA_VENDA && usuario && usuario.modoTela === "agronomo");   // só no GerenteAgro (Daniel 12/11/2026)
-  const modoProdutor = !consultor && !modoCampo && !modoAgronomo;
-  const [verTudo, setVerTudo] = useState(() => { try { return localStorage.getItem("agrocr:verTudo:" + fazenda.id) === "1"; } catch (e) { return false; } });
-  const mudarVerTudo = (v) => { setVerTudo(v); try { localStorage.setItem("agrocr:verTudo:" + fazenda.id, v ? "1" : "0"); } catch (e) {} };
+  // Daniel 08/12/2026: tela completa para todo mundo, sem "Mais opções" ("tem gente que não acha, vira um rolo").
+  // Cada pessoa continua vendo só o que Acessos libera para ela.
+  const verTudo = true;
   // voltou ao início (ou entrou por um aviso): esquece de onde tinha vindo
   useEffect(() => { if (secao === "inicio" || abrirInicial) setVoltarPara(null); }, [secao, abrirInicial]);
   // veio de uma notificação (ou de um link #f=…&s=…): abre direto na tela certa
@@ -6722,45 +6722,9 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           consultor={consultor} naNuvem={naNuvem} veFinanceiro={veFinanceiro} compacto={secao === "inicio"} onAbrir={() => setSecao("passos")}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
-      {secao === "inicio" && (modoCampo || modoProdutor) && !modoAgronomo && !verTudo && (() => {
-        // Tela curta do produtor e do operador: só o que se usa todo dia, em botões grandes.
-        // O resto fica atrás de "Mais". O consultor vê o menu completo.
-        const principais = modoCampo
-          ? (funcaoMonitor(funcaoDe) ? ["apl", "visitas", "chuva", "estoque", "ponto"] : ["apl", "chuva", "estoque", "diesel", "ponto"])
-          : ["panorama", "apl", "fungicidas", "chuva", "estoque", "fin", "visitas", "diesel", "ponto"];
-        const cartoes = principais.map((id) => ICONES.find((x) => x[0] === id)).filter(Boolean);
-        const rotulo = { apl: modoCampo ? "O que fazer · Feito" : "Operações no talhão", chuva: "Chuva", estoque: "Estoque", diesel: "Máquinas e diesel", ponto: "Bater ponto" };
-        return (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            {cartoes.map(([id, ico, titulo, sub]) => (
-              <button key={id} onClick={() => setSecao(id)} style={{
-                background: id === "panorama" ? C.verdeBg : "#fff", border: `1.5px solid ${id === "panorama" ? C.verde : C.borda}`, borderRadius: 16, padding: "20px 14px", textAlign: "left", position: "relative", minHeight: modoCampo ? 140 : 116,
-                ...(id === "panorama" ? { gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 16, minHeight: 90 } : {}),
-              }}>
-                <IconeCartao id={id} ico={ico} tam={modoCampo ? 38 : 30} />
-                <div>
-                  <div className="titulo" style={{ fontWeight: 800, fontSize: modoCampo ? 18 : 16, color: C.navy, marginTop: id === "panorama" ? 0 : 8, lineHeight: 1.15 }}>{rotulo[id] || titulo}</div>
-                  <div style={{ fontSize: 12.5, color: C.cinza, marginTop: 2 }}>{sub}</div>
-                </div>
-                {id === "apl" && pendentes > 0 && (
-                  <span style={{ position: "absolute", top: 10, right: 10, background: C.amarelo, color: "#fff", borderRadius: 20, fontSize: 13, fontWeight: 800, padding: "3px 10px" }}>{pendentes}</span>
-                )}
-              </button>
-            ))}
-            <button onClick={() => mudarVerTudo(true)} style={{ gridColumn: "1 / -1", background: "#fff", border: `1.5px dashed ${C.navy}`, borderRadius: 14, padding: "14px", fontWeight: 800, fontSize: 15, color: C.navy }}>
-              ▾ Mais opções <span style={{ fontWeight: 600, fontSize: 12.5, color: C.cinza }}>· {ICONES.length - cartoes.length} telas</span>
-            </button>
-          </div>
-        );
-      })()}
       {secao === "inicio" && (consultor || verTudo || modoAgronomo) && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           {modoAgronomo && <div style={{ gridColumn: "1 / -1", fontSize: 12, color: C.verdeEscuro, fontWeight: 700, marginBottom: -4 }}>🧑‍🌾 Modo engenheiro agrônomo: só a parte técnica. Para ver tudo, toque em "Modo agrônomo" lá em cima.</div>}
-          {!consultor && !modoAgronomo && (
-            <button onClick={() => mudarVerTudo(false)} style={{ gridColumn: "1 / -1", background: C.fundo, border: "none", borderRadius: 12, padding: "10px", fontWeight: 800, fontSize: 13.5, color: C.navy }}>
-              ▴ Mostrar só o principal
-            </button>
-          )}
           {(() => {
             // blocos visuais do menu (pedido do Daniel): campo em cima, dinheiro
             // no meio, acompanhamento embaixo — cada bloco com um traço verde

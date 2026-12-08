@@ -738,7 +738,7 @@ teste("medição pelo GPS: quadrado de ~100 m dá ~1 ha", () => {
 
 teste("entrega sem lote herda o lote da compra, na ordem das compras; dica aponta o que vence antes", () => {
   const fz = { talhoes: [] };
-  const prog = [{ produto: "Mancozebe", qtd: 100, unidade: "kg", data: "2026-09-02", lote: "B", validade: "2027-06-01" }, { produto: "Mancozebe", qtd: 50, unidade: "kg", data: "2026-09-01", lote: "A", validade: "2026-12-01" }];
+  const prog = [{ produto: "Mancozebe", qtd: 100, unidade: "kg", data: "2026-09-02", lote: "B", validade: "2099-06-01" }, { produto: "Mancozebe", qtd: 50, unidade: "kg", data: "2026-09-01", lote: "A", validade: "2099-03-01" }];
   const entregas = [{ produto: "Mancozebe", qtd: 120, base: "kg" }, { produto: "Mancozebe", qtd: 50, base: "kg" }];
   const est = C.calcularEstoqueDe(fz, prog, [], [], entregas);
   const ls = C.lotesComSaldo(est[0]);
