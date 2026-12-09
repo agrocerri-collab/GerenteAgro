@@ -6845,7 +6845,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ...(mostrar("ponto") ? [["ponto", "⏰", "Ponto", (() => { const hj = diaLocal(); const v = batidasValidas((ponto || []).filter((x) => x.dia === hj)); const ult = {}; for (const x of v.slice().sort((p, q) => (minDaHora(p.hora) || 0) - (minDaHora(q.hora) || 0))) ult[x.pessoaId] = x.tipo; const trab = Object.values(ult).filter((tp) => tp === "entrada" || tp === "volta_almoco").length; const n = ((pontoCfg && pontoCfg.pessoas) || []).filter((x) => !x.inativa).length; return n ? `${trab} de ${n} trabalhando agora · bater o ponto` : "Bater o ponto · espelho do mês"; })()]] : []),
     ...(mostrar("relatorios") ? [["rel", "📊", "Relatórios", "Geral, por operação, chuva, mapa…"]] : []),
     // documentos ficam dentro de Dados da fazenda; histórico de safras, no seletor "SAFRA ▾" do topo
-    ...(naNuvem && mostrar("comunidade") ? [["comunidade", "💬", "Comunidade", comunidadeNovas > 0 ? `${comunidadeNovas} mensage${comunidadeNovas > 1 ? "ns novas" : "m nova"} em ${ufDaFazenda(fazenda)}` : `Produtores e consultores de ${ufDaFazenda(fazenda)} · peça, contato, frete`]] : []),
+    ...(naNuvem && mostrar("comunidade") ? [["comunidade", "💬", "Comunidade", comunidadeNovas > 0 ? `${comunidadeNovas} anúncio${comunidadeNovas > 1 ? "s novos" : " novo"} em ${ufDaFazenda(fazenda)}` : `Revenda, posto, mecânico, vagas e frete em ${ufDaFazenda(fazenda)}`]] : []),
     ...(mostrar("suporte") ? [["suporte", "🆘", "Suporte técnico", "Tire dúvidas · vídeos · WhatsApp da equipe"]] : []),
     ...(mostrar("guia") ? [["guia", "📖", "Guia de campo", "Daninhas, pragas, doenças e deficiências — com fotos e identificação"]] : []),
   ];
@@ -9035,62 +9035,192 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
 const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
 const ufDaFazenda = (f) => { const m = String((f && f.municipio) || "").match(/\/\s*([A-Za-z]{2})\s*$/); const u = (m && m[1].toUpperCase()) || ((f && f.fiscal && f.fiscal.uf) || "").toUpperCase(); return UFS.includes(u) ? u : "TO"; };
 const kComunidadeLido = (uf) => `agrocr:comunidade:lido:${uf}`;
+// ---------- Comunidade por categorias (Daniel 08/12/2026) ----------
+// Um anúncio = categoria (+ tipo), nome, o que oferece/precisa, cidade e WhatsApp opcional. Mensagem antiga sem
+// categoria vira "Conversa". Mesma coleção comunidade/{uf}/mensagens (regra: texto ≤ 1000, uid do autor).
+const CATEGORIAS_COMUNIDADE = [
+  { id: "revenda", ico: "🏪", nome: "Revendas", sub: "Insumos, sementes, defensivos", exemplo: "Ex.: Revenda com semente de soja e defensivos, entrega na fazenda" },
+  { id: "posto", ico: "⛽", nome: "Postos e diesel", sub: "Posto, TRR, entrega de diesel", exemplo: "Ex.: Posto com TRR, entrega diesel S10 na fazenda" },
+  { id: "pecas", ico: "🔧", nome: "Mecânico e peças", sub: "Oficina, peças, borracharia, torno", exemplo: "Ex.: Mecânico de trator e pulverizador, atende no campo" },
+  { id: "vagas", ico: "👷", nome: "Vagas e trabalho", sub: "Contratar ou procurar serviço", tipos: ["Estou contratando", "Procuro trabalho"], exemplo: "Ex.: Precisa de operador de plantadeira com experiência" },
+  { id: "frete", ico: "🚚", nome: "Frete", sub: "Caminhão, carreta, grãos", exemplo: "Ex.: Carreta graneleira disponível para a colheita" },
+  { id: "servicos", ico: "🛩️", nome: "Serviços", sub: "Aplicação, colheita, plantio, topografia", exemplo: "Ex.: Aplicação aérea e com drone, região de Gurupi" },
+  { id: "negocios", ico: "🤝", nome: "Compra e venda", sub: "Máquinas, grãos, usados", tipos: ["Vendo", "Compro"], exemplo: "Ex.: Vendo plataforma de milho 12 linhas" },
+  { id: "geral", ico: "💬", nome: "Conversa", sub: "Perguntas e avisos", exemplo: "Ex.: Alguém sabe onde tem calcário mais barato?" },
+];
+const categoriaComunidade = (id) => CATEGORIAS_COMUNIDADE.find((c) => c.id === id) || CATEGORIAS_COMUNIDADE[CATEGORIAS_COMUNIDADE.length - 1];
+// número de WhatsApp como o wa.me quer (55 + DDD + número); "" se não der um telefone do Brasil
+function whatsDaComunidade(numero) {
+  let d = String(numero || "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  d = d.replace(/^0+/, "");
+  return d.length === 10 || d.length === 11 ? "55" + d : "";
+}
+function filtrarComunidade(mensagens, { categoria = "", busca = "", soMeus = false, meuUid = "" } = {}) {
+  const palavras = semAcentoBusca(busca).split(/\s+/).filter(Boolean);
+  return (mensagens || []).filter((m) => {
+    if (categoria && (m.categoria || "geral") !== categoria) return false;
+    if (soMeus && m.uid !== meuUid) return false;
+    if (!palavras.length) return true;
+    const alvo = semAcentoBusca([m.titulo, m.texto, m.cidade, m.municipio, m.quem, m.fazenda, m.tipo, categoriaComunidade(m.categoria).nome].join(" "));
+    return palavras.every((p) => alvo.includes(p));
+  });
+}
 function SecaoComunidade({ fazenda, usuario, naNuvem }) {
   const [uf, setUf] = useState(ufDaFazenda(fazenda));
   const [mensagens, setMensagens] = useState(null);
-  const [texto, setTexto] = useState("");
+  const [categoria, setCategoria] = useState("");
+  const [busca, setBusca] = useState("");
+  const [soMeus, setSoMeus] = useState(false);
+  const [form, setForm] = useState(null);   // null | { categoria, tipo, titulo, texto, cidade, whats }
   const [enviando, setEnviando] = useState(false);
   const [msg, setMsg] = useState("");
   const [apagando, setApagando] = useState(null);
   const meuUid = (Nuvem.usuarioAtual && Nuvem.usuarioAtual() || {}).uid;
+  const nomeApp = MARCA_VENDA ? "GerenteAgro" : "AgroCR Campo";
   useEffect(() => {
     if (!naNuvem) { setMensagens([]); return; }
     setMensagens(null);
     const parar = Nuvem.observarComunidade(uf, (l) => { setMensagens(l); try { if (l.length) localStorage.setItem(kComunidadeLido(uf), l[0].data || ""); } catch (e) {} });
     return () => { try { parar(); } catch (e) {} };
   }, [uf, naNuvem]);
-  const enviar = async () => {
-    const t = texto.trim(); if (!t) return;
+  const novo = (cat) => { setMsg(""); setForm({ categoria: cat || categoria || "", tipo: "", titulo: "", texto: "", cidade: fazenda.municipio || "", whats: "" }); };
+  const cat = form && form.categoria ? categoriaComunidade(form.categoria) : null;
+  const whatsOk = !form || !form.whats.trim() || !!whatsDaComunidade(form.whats);
+  const podePublicar = form && form.categoria && form.texto.trim() && whatsOk && (!cat.tipos || form.tipo);
+  const publicar = async () => {
+    if (!podePublicar) return;
     setEnviando(true); setMsg("");
     try {
-      await Nuvem.enviarComunidade(uf, { texto: t.slice(0, 1000), quem: (usuario && usuario.nomeUsuario) || "", fazenda: fazenda.nome || "", municipio: fazenda.municipio || "", funcao: (usuario && usuario.funcao) || "" });
-      setTexto("");
+      await Nuvem.enviarComunidade(uf, {
+        texto: form.texto.trim().slice(0, 1000), titulo: form.titulo.trim().slice(0, 80), categoria: form.categoria, tipo: form.tipo || "",
+        cidade: form.cidade.trim().slice(0, 60), whats: whatsDaComunidade(form.whats),
+        quem: (usuario && usuario.nomeUsuario) || "", fazenda: fazenda.nome || "", municipio: fazenda.municipio || "", funcao: (usuario && usuario.funcao) || "",
+      });
+      setForm(null); setCategoria(form.categoria);
     } catch (e) { setMsg("Não consegui publicar: " + (e.message || "sem conexão")); }
     setEnviando(false);
   };
   const quando = (iso) => { const d = new Date(iso); const dias = Math.floor((Date.now() - d.getTime()) / 86400000); return dias === 0 ? d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : dias === 1 ? "ontem" : fmtD(iso.slice(0, 10)); };
+  const todas = mensagens || [];
+  const conta = (id) => todas.filter((m) => (m.categoria || "geral") === id).length;
+  const lista = filtrarComunidade(todas, { categoria, busca, soMeus, meuUid });
+  const chip = (on) => ({ padding: "7px 11px", borderRadius: 14, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` });
+  const catSel = categoria ? categoriaComunidade(categoria) : null;
+
+  // ---- publicar: categoria grande primeiro, depois os campos ----
+  if (form) return (
+    <div>
+      <button onClick={() => setForm(null)} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy, marginBottom: 10 }}>← Voltar</button>
+      <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 16 }}>Publicar na comunidade · {uf}</div>
+        <div style={{ fontSize: 12, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 10 }}>1. Sobre o quê?</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 6 }}>
+          {CATEGORIAS_COMUNIDADE.map((c) => (
+            <button key={c.id} onClick={() => setForm({ ...form, categoria: c.id, tipo: "" })} style={{ display: "flex", alignItems: "center", gap: 8, textAlign: "left", padding: "10px 10px", borderRadius: 12,
+              background: form.categoria === c.id ? C.navy : "#fff", color: form.categoria === c.id ? "#fff" : C.navy, border: `1.5px solid ${form.categoria === c.id ? C.navy : C.borda}`, fontWeight: 800, fontSize: 13.5 }}>
+              <span style={{ fontSize: 22, flex: "none" }}>{c.ico}</span>{c.nome}
+            </button>
+          ))}
+        </div>
+        {cat && (<>
+          {cat.tipos && (
+            <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+              {cat.tipos.map((t) => <button key={t} onClick={() => setForm({ ...form, tipo: t })} style={{ ...chip(form.tipo === t), fontSize: 14, padding: "9px 14px" }}>{t}</button>)}
+            </div>
+          )}
+          <div style={{ fontSize: 12, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 12 }}>2. O anúncio</div>
+          <label style={{ marginTop: 4 }}>Nome (empresa ou pessoa)</label>
+          <input value={form.titulo} maxLength={80} onChange={(e) => setForm({ ...form, titulo: e.target.value })} placeholder={form.categoria === "vagas" ? "Ex.: Fazenda Boa Vista" : "Ex.: Auto Peças Gurupi"} />
+          <label>{form.categoria === "geral" ? "Mensagem" : "O que oferece ou precisa"}</label>
+          <textarea rows={3} value={form.texto} onChange={(e) => setForm({ ...form, texto: e.target.value.slice(0, 1000) })} placeholder={cat.exemplo} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><label>Cidade</label><input value={form.cidade} maxLength={60} onChange={(e) => setForm({ ...form, cidade: e.target.value })} placeholder="Ex.: Gurupi" /></div>
+            <div style={{ flex: 1 }}><label>WhatsApp (opcional)</label><input type="tel" inputMode="tel" value={form.whats} onChange={(e) => setForm({ ...form, whats: e.target.value })} placeholder="(63) 99999-0000" /></div>
+          </div>
+          {!whatsOk && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>Confira o WhatsApp: DDD + número (10 ou 11 dígitos).</div>}
+          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Aparece para quem usa o {nomeApp} em {uf}, com o seu nome e a fazenda. O WhatsApp só entra se você escrever.</div>
+          <button disabled={!podePublicar || enviando} onClick={publicar} style={{ width: "100%", marginTop: 10, padding: 13, background: podePublicar ? C.verde : C.borda, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>
+            {enviando ? "publicando…" : cat.tipos && !form.tipo ? `Escolha: ${cat.tipos.join(" ou ")}` : "✓ Publicar"}
+          </button>
+          {msg && <div style={{ marginTop: 6, fontSize: 12.5, color: C.vermelho, fontWeight: 700 }}>{msg}</div>}
+        </>)}
+      </div>
+    </div>
+  );
+
   return (
     <div>
       <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: "10px 14px", marginBottom: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <div style={{ fontWeight: 900, color: C.navy, fontSize: 15, flex: 1 }}>💬 Comunidade · {uf}</div>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 16, flex: 1 }}>💬 Comunidade · {uf}</div>
           <select value={uf} onChange={(e) => setUf(e.target.value)} style={{ width: "auto", marginTop: 0, fontWeight: 800 }}>{UFS.map((u) => <option key={u}>{u}</option>)}</select>
         </div>
-        <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>Produtores e consultores do seu estado que usam o app. Peça contato de peça, funcionário, frete, quem vende o quê. Seu nome e a fazenda aparecem junto da mensagem.</div>
-        {naNuvem ? (
-          <div style={{ marginTop: 8 }}>
-            <textarea rows={2} value={texto} onChange={(e) => setTexto(e.target.value.slice(0, 1000))} placeholder="Ex.: Alguém tem contato de mecânico de pulverizador em Gurupi?" />
-            <button disabled={enviando || !texto.trim()} onClick={enviar} style={{ width: "100%", marginTop: 6, padding: 11, background: texto.trim() ? C.verde : C.borda, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14 }}>{enviando ? "publicando…" : "Publicar para " + uf}</button>
-            {msg && <div style={{ marginTop: 6, fontSize: 12.5, color: C.vermelho, fontWeight: 700 }}>{msg}</div>}
-          </div>
-        ) : <div style={{ marginTop: 8, fontSize: 12.5, color: C.cinza }}>A comunidade funciona com a conta na nuvem.</div>}
+        <div style={{ fontSize: 12.5, color: C.cinza, marginTop: 4 }}>Contatos e anúncios de quem usa o app no seu estado: revenda, posto, mecânico, vaga, frete, serviço.</div>
+        {naNuvem
+          ? <button onClick={() => novo()} style={{ width: "100%", marginTop: 8, padding: 13, background: C.verde, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>+ Publicar{catSel ? ` em ${catSel.nome}` : ""}</button>
+          : <div style={{ marginTop: 8, fontSize: 12.5, color: C.cinza }}>A comunidade funciona com a conta na nuvem.</div>}
       </div>
+
+      {/* categorias em ícones grandes, com quantos anúncios tem em cada */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 10 }}>
+        {CATEGORIAS_COMUNIDADE.map((c) => {
+          const on = categoria === c.id, n = conta(c.id);
+          return (
+            <button key={c.id} onClick={() => setCategoria(on ? "" : c.id)} style={{ textAlign: "left", padding: "12px 12px", borderRadius: 14, minHeight: 86, position: "relative",
+              background: on ? C.navy : "#fff", border: `1.5px solid ${on ? C.navy : C.borda}` }}>
+              <div style={{ fontSize: 26, lineHeight: 1 }}>{c.ico}</div>
+              <div style={{ fontWeight: 900, fontSize: 14, color: on ? "#fff" : C.navy, marginTop: 6 }}>{c.nome}</div>
+              <div style={{ fontSize: 11, color: on ? "#DDE6F0" : C.cinza, marginTop: 1, lineHeight: 1.25 }}>{c.sub}</div>
+              {n > 0 && <span style={{ position: "absolute", top: 8, right: 8, background: on ? "#fff" : C.verdeBg, color: on ? C.navy : C.verdeEscuro, borderRadius: 10, fontSize: 12, fontWeight: 900, padding: "1px 8px" }}>{n}</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="🔎 Buscar nome, cidade, produto…" style={{ flex: "1 1 200px", marginTop: 0 }} />
+        {categoria && <button onClick={() => setCategoria("")} style={chip(false)}>✕ {catSel.ico} {catSel.nome}</button>}
+        {naNuvem && <button onClick={() => setSoMeus(!soMeus)} style={chip(soMeus)}>{soMeus ? "✓ " : ""}Só os meus</button>}
+      </div>
+
       {mensagens === null && <div style={{ textAlign: "center", color: C.cinza, padding: 20 }}>carregando…</div>}
-      {mensagens && mensagens.length === 0 && <div style={{ textAlign: "center", color: C.cinza, padding: 30 }}>Ninguém publicou em {uf} ainda. Seja o primeiro.</div>}
-      {(mensagens || []).map((m) => (
-        <div key={m.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `5px solid ${m.uid === meuUid ? C.verde : C.navy}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, color: C.cinza }}>
-            <span><b style={{ color: C.navy }}>{m.quem || "alguém"}</b>{m.fazenda ? ` · ${m.fazenda}` : ""}{m.municipio ? ` · ${m.municipio}` : ""}</span>
-            <span style={{ flex: "none" }}>{m.data ? quando(m.data) : ""}</span>
+      {mensagens && lista.length === 0 && (
+        <Vazio icone="comunidade" titulo={busca || soMeus ? "Nada encontrado" : catSel ? `Ninguém publicou em ${catSel.nome} ainda` : `Ninguém publicou em ${uf} ainda`}
+          texto={busca || soMeus ? "Tente outra palavra ou tire o filtro." : "Seja o primeiro: toque no botão verde Publicar, aqui em cima."}
+          acao={naNuvem && !busca && !soMeus ? "+ Publicar" : null} aoClicar={naNuvem && !busca && !soMeus ? () => novo(categoria) : null} />
+      )}
+      {lista.map((m) => {
+        const c = categoriaComunidade(m.categoria);
+        const wa = whatsDaComunidade(m.whats);
+        return (
+          <div key={m.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `5px solid ${m.uid === meuUid ? C.verde : C.navy}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+              <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                <span style={{ background: "#EEF2F7", color: C.navy, borderRadius: 8, padding: "2px 8px", fontSize: 12, fontWeight: 800 }}>{c.ico} {c.nome}</span>
+                {m.tipo && <span style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 8, padding: "2px 8px", fontSize: 12, fontWeight: 800 }}>{m.tipo}</span>}
+              </span>
+              <span style={{ flex: "none", fontSize: 12, color: C.cinza }}>{m.data ? quando(m.data) : ""}</span>
+            </div>
+            {m.titulo && <div style={{ fontWeight: 900, color: C.navy, fontSize: 15.5, marginTop: 6 }}>{m.titulo}</div>}
+            <div style={{ fontSize: 14, marginTop: m.titulo ? 2 : 6, whiteSpace: "pre-wrap", color: C.navyEscuro }}>{m.texto}</div>
+            {(m.cidade || m.municipio) && <div style={{ fontSize: 12.5, color: C.navy, marginTop: 4, fontWeight: 700 }}>📍 {m.cidade || m.municipio}</div>}
+            <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>publicado por <b>{m.quem || "alguém"}</b>{m.fazenda ? ` · ${m.fazenda}` : ""}</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+              {wa && <a href={`https://wa.me/${wa}?text=${encodeURIComponent(`Olá! Vi seu anúncio na Comunidade do ${nomeApp}${m.titulo ? `: ${m.titulo}` : ""}.`)}`} target="_blank" rel="noreferrer"
+                style={{ background: "#25D366", color: "#fff", borderRadius: 10, padding: "9px 14px", fontWeight: 900, fontSize: 14, textDecoration: "none" }}>📞 Chamar no WhatsApp</a>}
+              {(m.uid === meuUid || ehDonoPlataforma(usuario) || (!MARCA_VENDA && usuario && usuario.admin)) && (
+                apagando === m.id
+                  ? <span style={{ display: "flex", gap: 6 }}>
+                      <button onClick={async () => { try { await Nuvem.apagarComunidade(uf, m.id); } catch (e) {} setApagando(null); }} style={{ background: C.vermelho, color: "#fff", border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12.5 }}>Sim, apagar</button>
+                      <button onClick={() => setApagando(null)} style={{ background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12.5 }}>Não, voltar</button>
+                    </span>
+                  : <button onClick={() => setApagando(m.id)} style={{ background: "transparent", border: "none", color: C.cinza, fontSize: 12, padding: 0, marginLeft: "auto" }}>apagar</button>
+              )}
+            </div>
           </div>
-          <div style={{ fontSize: 14, marginTop: 4, whiteSpace: "pre-wrap" }}>{m.texto}</div>
-          {(m.uid === meuUid || ehDonoPlataforma(usuario) || (!MARCA_VENDA && usuario && usuario.admin)) && (
-            apagando === m.id
-              ? <div style={{ display: "flex", gap: 6, marginTop: 6 }}><button onClick={async () => { try { await Nuvem.apagarComunidade(uf, m.id); } catch (e) {} setApagando(null); }} style={{ background: C.vermelho, color: "#fff", border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 800 }}>apagar mesmo</button><button onClick={() => setApagando(null)} style={{ background: "#fff", border: `1px solid ${C.borda}`, borderRadius: 8, padding: "5px 10px", fontSize: 12 }}>cancelar</button></div>
-              : <button onClick={() => setApagando(m.id)} style={{ background: "transparent", border: "none", color: C.cinza, fontSize: 11.5, padding: 0, marginTop: 4 }}>apagar</button>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
