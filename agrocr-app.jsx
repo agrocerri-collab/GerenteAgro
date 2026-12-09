@@ -289,6 +289,97 @@ function PerguntaGlobal() {
   );
 }
 
+// ---------- Busca "O que você quer fazer?" na tela da fazenda (Daniel 08/12/2026, melhoria 1) ----------
+// Procura nas telas que a pessoa PODE ver (o menu já vem filtrado por Acessos): nome, descrição e palavras do dia a dia.
+const PALAVRAS_DESTINO = {
+  apl: "recomendacao recomendar pulverizacao pulverizar aplicacao aplicar herbicida fungicida inseticida dessecacao semeadura plantio plantar adubacao adubo feito executado executar ordem de campo tanque calda o que fazer",
+  estoque: "estoque saldo produto chegou chegada entrega receber recebimento insumo quanto tem sobrou",
+  chuva: "chuva chuvas choveu pluviometro milimetros mm lancar chuva",
+  previsao: "previsao tempo vai chover radar frente fria clima",
+  mapa: "ndvi ndre satelite vigor imagem mancha",
+  dados: "dados fazenda talhao talhoes area kml contorno cadastro mapa pluviometro",
+  lavoura: "lavoura variedade plantio emergencia dae dap estande ciclo cultura",
+  solo: "solo analise fertilidade calcario gesso amostra coleta laudo",
+  fungicidas: "fungicida ferrugem programa de fungicida janela",
+  colheita: "colheita colher carga caminhao produtividade sacas descarga balanca",
+  visitas: "visita monitoramento monitorar praga pragas lagarta percevejo spodoptera helicoverpa mosca armadilha bicudo regulagem calda teste do jarro estande",
+  diesel: "diesel abastecimento abastecer combustivel maquina maquinas manutencao trator oleo filtro peca pecas almoxarifado horimetro",
+  fin: "financeiro custo custos dinheiro pagar conta",
+  notas: "nota notas fiscal nf nfe sefaz boleto vencimento pagar emitente xml",
+  prog: "compra compras pedido pedidos comprar fornecedor barter",
+  custos: "custo custos gasto despesa",
+  caixa: "fluxo de caixa entrada saida mes",
+  vendas: "venda vender soja travar trava contrato",
+  dre: "resultado lucro prejuizo dre margem",
+  plano: "planejamento operacional operacoes previstas",
+  planocompras: "planejamento de insumos o que comprar falta comprar",
+  simulacao: "simulacao simular custo por hectare",
+  cotacao: "pedido de cotacao orcamento fornecedor",
+  cotpecas: "cotacao de pecas peca diesel orcamento whatsapp",
+  maq: "inventario maquinas trator implemento",
+  cotacoes: "cotacao preco soja milho dolar chicago mercado",
+  relfin: "relatorio pdf",
+  rel: "relatorio relatorios pdf aplicacoes",
+  panorama: "panorama resumo situacao geral",
+  geral: "resumo geral custo por hectare",
+  guia: "guia identificar identifique foto daninha doenca deficiencia estadio fenologia",
+  doc: "documentos documento arquivo contrato",
+  ponto: "ponto bater ponto funcionario horario",
+  suporte: "suporte ajuda video whatsapp duvida",
+  comunidade: "comunidade mural vizinhos",
+  planoins: "planejamento de insumos programa", compras: "compras pedido", planoop: "planejamento operacional",
+};
+const semAcentoBusca = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function buscarDestinos(consulta, destinos) {
+  const palavras = semAcentoBusca(consulta).split(/[^a-z0-9]+/).filter((p) => p.length >= 2 && !["de", "do", "da", "o", "a", "e", "eu", "um", "uma", "no", "na", "para", "quero", "ver", "fazer", "lancar"].includes(p));
+  if (!palavras.length) return [];
+  const out = [];
+  for (const d of destinos || []) {
+    const tit = semAcentoBusca(d.titulo), sub = semAcentoBusca(d.sub), extra = semAcentoBusca(PALAVRAS_DESTINO[d.id] || "");
+    let pts = 0;
+    for (const p of palavras) {
+      if (tit.split(/[^a-z0-9]+/).some((w) => w.startsWith(p))) pts += 3;
+      else if (extra.split(/[^a-z0-9]+/).some((w) => w.startsWith(p))) pts += 2;
+      else if (sub.includes(p)) pts += 1;
+    }
+    if (pts > 0) out.push({ ...d, pts });
+  }
+  return out.sort((a, b) => b.pts - a.pts || (a.tipo === "secao" ? -1 : 1));
+}
+function BuscaDaFazenda({ destinos, aoIr }) {
+  const [q, setQ] = useState("");
+  const [ouvindo, setOuvindo] = useState(false);
+  const r = q.trim().length >= 2 ? buscarDestinos(q, destinos).slice(0, 6) : [];
+  const falar = () => {
+    if (ouvindo) return;
+    setOuvindo(true);
+    ouvirFala((txt) => { setOuvindo(false); setQ(txt); }, () => setOuvindo(false));
+  };
+  return (
+    <div className="nao-imprimir" style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 O que você quer fazer? (chuva, nota, estoque, praga…)" style={{ flex: 1, marginTop: 0, fontSize: 15, padding: "12px 12px", borderRadius: 12 }} />
+        <button onClick={falar} title="falar" style={{ flex: "none", width: 52, borderRadius: 12, border: `1.5px solid ${C.borda}`, background: ouvindo ? C.verde : "#fff", fontSize: 20 }}>🎤</button>
+      </div>
+      {ouvindo && <div style={{ fontSize: 12.5, color: C.verdeEscuro, fontWeight: 700, marginTop: 4 }}>Ouvindo… diga o que quer fazer</div>}
+      {q.trim().length >= 2 && (
+        <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, marginTop: 6, overflow: "hidden" }}>
+          {!r.length && <div style={{ padding: "10px 12px", fontSize: 13, color: C.cinza }}>Não achei "{q.trim()}". Tente outra palavra, ou veja as telas aqui embaixo.</div>}
+          {r.map((d, i) => (
+            <button key={d.tipo + d.id} onClick={() => { setQ(""); aoIr(d); }} style={{ width: "100%", display: "flex", gap: 10, alignItems: "center", textAlign: "left", background: i === 0 ? C.verdeBg : "#fff", border: "none", borderTop: i ? `1px solid ${C.fundo}` : "none", padding: "11px 12px" }}>
+              <span style={{ fontSize: 22, flex: "none" }}>{d.ico}</span>
+              <span style={{ minWidth: 0 }}>
+                <b style={{ display: "block", color: C.navy, fontSize: 15 }}>{d.titulo}{d.tipo === "fin" ? <span style={{ fontWeight: 600, color: C.cinza, fontSize: 12 }}> · Financeiro</span> : null}</b>
+                {d.sub && <span style={{ display: "block", fontSize: 12, color: C.cinza }}>{d.sub}</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 async function versaoNoServidor() {
   try {
     const r = await fetch("./?v=" + Date.now(), { cache: "no-store" });
@@ -6777,6 +6868,15 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         <PrimeirosPassos funcao={(usuario && usuario.funcao) || ""} visitas={visitas} combustivel={combustivel} programas={programas} funcionarios={funcionarios} fazenda={fazenda} lavoura={lavoura} apls={apls} prog={prog} custos={custos} maquinas={maquinas} kml={kml} chuvas={chuvas}
           consultor={consultor} naNuvem={naNuvem} veFinanceiro={veFinanceiro} compacto={secao === "inicio"} onAbrir={() => setSecao("passos")}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
+      )}
+      {secao === "inicio" && (
+        <BuscaDaFazenda destinos={[...ICONES.map(([id, ico, titulo, sub]) => ({ id, tipo: "secao", ico, titulo, sub })), ...(veFinanceiro ? QUADROS_FIN.filter(([id]) => !ICONES.some((x) => x[0] === id)).map(([id, ico, titulo, sub]) => ({ id, tipo: "fin", ico, titulo, sub })) : [])]}
+          aoIr={(d) => {
+            const aba = d.tipo === "fin" ? d.id : { compras: "prog", planoins: "planocompras", planoop: "plano" }[d.id];
+            if (aba === "cotacoes") { setVoltarPara({ secao: "inicio", rotulo: "Início" }); setSecao("cotacoes"); }
+            else if (aba) { setVoltarPara({ secao: "inicio", rotulo: "Início" }); setSecao("fin"); setAbaFin(aba); }
+            else setSecao(d.id);
+          }} />
       )}
       {secao === "inicio" && (consultor || verTudo || modoAgronomo) && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
