@@ -151,6 +151,9 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.addEventListener("controllerchange", function () {
     if (jaRecarregou) return;
     if (window.__agrocrMonAberto || window.__agrocrVisitaAberta) return;
+    // so recarrega sozinho logo na abertura; com o app em uso a versao nova ESPERA: aparece o botao
+    // "Versao nova - atualizar" e a pessoa atualiza quando terminar (Daniel 08/12/2026)
+    if (Date.now() - (window.__inicioAbrir || Date.now()) > 20000) return;
     jaRecarregou = true;
     window.location.reload();
   });
