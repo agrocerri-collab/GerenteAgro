@@ -11067,6 +11067,71 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
 // =========================== ESTOQUE ===========================
 // categoria fora da lista (veio de planilha/IA) cai em "Outro" em vez de sumir da tela
 const catEstoque = (l) => (CATEGORIAS.includes(l.categoria) ? l.categoria : "Outro");
+// Caminho de UM produto (Daniel 08/12/2026, melhoria 6): pedido → nota fiscal → chegou na fazenda → usado no campo,
+// na unidade base da linha do estoque, e onde ele está parado. Estoque da safra anterior não é pedido nem nota:
+// já estava na fazenda. faturadoQtd fica na unidade do pedido.
+function caminhoDoProduto(linha, prog) {
+  const ch = chaveProduto(linha.produto);
+  let pedido = 0, anterior = 0, comNota = 0;
+  for (const p of prog || []) {
+    if (chaveProduto(p.produto) !== ch || (p.ciclo || "Safra") !== linha.ciclo) continue;
+    const f = normalizar(1, p.unidade).v || 1;
+    if (p.origem === "anterior") { anterior += num(p.qtd) * f; continue; }
+    pedido += num(p.qtd) * f;
+    comNota += Math.min(num(p.faturadoQtd), num(p.qtd)) * f;
+  }
+  const chegou = Math.max(0, num(linha.entregue) - anterior);
+  const usado = num(linha.usado);
+  const naFazenda = num(linha.entregue) - usado + num(linha.ajuste);
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const e = 1e-6, b = linha.base;
+  const parado = [];
+  if (pedido > e && comNota < pedido - e) parado.push({ nivel: "info", texto: `${fmtN(r3(pedido - comNota))} ${b} pedido sem nota fiscal ainda` });
+  if (comNota > chegou + e) parado.push({ nivel: "atencao", texto: `Nota lançada de ${fmtN(r3(comNota - chegou))} ${b} que ainda não chegou na fazenda — quando chegar, toque em 📦 Chegou — receber` });
+  else if (pedido > chegou + e) parado.push({ nivel: "atencao", texto: `Falta chegar ${fmtN(r3(pedido - chegou))} ${b} do pedido` });
+  if (naFazenda < -e) parado.push({ nivel: "erro", texto: `Usou mais do que chegou (${fmtN(r3(-naFazenda))} ${b}) — lance a entrega que faltou ou acerte o estoque` });
+  if (!parado.length) parado.push({ nivel: "ok", texto: pedido > e ? "Tudo certo: o que foi pedido já chegou" : "Sem pedido — só estoque que já estava na fazenda" });
+  return { pedido: r3(pedido), anterior: r3(anterior), comNota: r3(comNota), chegou: r3(chegou), usado: r3(usado), naFazenda: r3(naFazenda), parado };
+}
+function CaminhoDoProduto({ linha, prog }) {
+  const c = caminhoDoProduto(linha, prog);
+  const passos = [
+    ["🛒", "Pedido", c.pedido, null],
+    ["🧾", "Nota", c.comNota, c.pedido],
+    ["📦", "Chegou", c.chegou, c.pedido],
+    ["🚜", "Usado", c.usado, null],
+  ];
+  const cor = { ok: [C.verdeBg, C.verdeEscuro], info: ["#EEF2F7", C.navy], atencao: [C.amareloBg, "#7A5C00"], erro: ["#FDF0ED", C.vermelho] };
+  return (
+    <div style={{ gridColumn: "1 / -1", marginTop: 8, background: C.fundo, borderRadius: 10, padding: "10px 10px 8px" }}>
+      <div style={{ fontSize: 12, fontWeight: 900, color: C.navy, marginBottom: 6 }}>Caminho deste produto ({linha.base})</div>
+      <div style={{ display: "flex", alignItems: "stretch", gap: 4 }}>
+        {passos.map(([ico, rot, q, alvo], k) => {
+          const completo = alvo == null ? q > 0 : alvo > 0 && q >= alvo - 1e-6;
+          const parcial = !completo && q > 0;
+          return (
+            <React.Fragment key={rot}>
+              {k > 0 && <span style={{ alignSelf: "center", color: C.cinza, fontWeight: 900, flex: "none" }}>→</span>}
+              <div style={{ flex: 1, minWidth: 0, textAlign: "center", background: "#fff", borderRadius: 8, padding: "6px 2px", border: `1.5px solid ${completo ? C.verde : parcial ? C.amarelo : C.borda}` }}>
+                <div style={{ fontSize: 17 }}>{ico}</div>
+                <div style={{ fontSize: 11, fontWeight: 800, color: C.cinza }}>{rot}</div>
+                <div style={{ fontSize: 13.5, fontWeight: 900, color: completo ? C.verdeEscuro : parcial ? "#7A5C00" : C.cinza }}>{fmtN(q)}</div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+      {c.anterior > 0 && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 5 }}>+ {fmtN(c.anterior)} {linha.base} da safra anterior (já estavam na fazenda)</div>}
+      <div style={{ fontSize: 12.5, fontWeight: 800, color: C.navy, marginTop: 6 }}>Na fazenda agora: {fmtN(c.naFazenda)} {linha.base}</div>
+      {c.parado.map((p, k) => (
+        <div key={k} style={{ marginTop: 5, background: cor[p.nivel][0], color: cor[p.nivel][1], borderRadius: 6, padding: "5px 8px", fontSize: 12.5, fontWeight: 800 }}>
+          {p.nivel === "ok" ? "✓ " : p.nivel === "erro" ? "⚠ " : "⏳ "}{p.texto}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, fornecedores, onSalvarFornecedores, fazendaNome, consultor, podeCorrigir, onSalvarAjustes, onSalvarEntregas, onLerPedido, irmas, onGravarNaIrma, notas, abrirRelatorio }) {
   // notas que o escritório já lançou e cujo produto ainda não chegou (ou não chegou inteiro)
   const notasAguardando = notasComChegada(notas, entregas, prog).filter((c) => c.aguardando);
@@ -11075,6 +11140,7 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
   const [modal, setModal] = useState(false);
   const [modalEntrega, setModalEntrega] = useState(false);   // false | true (nova) | entrega (corrigindo)
   const [modalNotaEntrega, setModalNotaEntrega] = useState(false);   // entrega pela foto da nota (vários itens de uma vez)
+  const [caminhoAberto, setCaminhoAberto] = useState(null);   // produto||ciclo com o caminho aberto
   const quemCorrige = (usuario && usuario.nomeUsuario) || "";
   const apagarEntrega = async (e) => {
     if (!await perguntaSimNao(`Apagar a entrega de ${fmtN(num(e.qtd))} ${e.base} de ${e.produto} (${fmtD(e.dataEntrega)})? Essa quantidade volta para "a receber".`)) return;
@@ -11199,6 +11265,10 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
                     const sv = situacaoValidade(l.validade); if (!sv) return null; const cor = corDe(sv);
                     return <span style={{ background: cor[0], color: cor[1], borderRadius: 6, padding: "2px 8px", fontWeight: 800 }}>{sv.nivel === "vencido" ? "⚠ " : sv.nivel === "perto" ? "⏳ " : ""}{txt(l.validade, sv)}</span>;
                   })()}
+                  <button className="nao-imprimir" onClick={() => setCaminhoAberto(caminhoAberto === `${l.produto}||${l.ciclo}` ? null : `${l.produto}||${l.ciclo}`)}
+                    style={{ background: caminhoAberto === `${l.produto}||${l.ciclo}` ? C.navy : "#EEF2F7", color: caminhoAberto === `${l.produto}||${l.ciclo}` ? "#fff" : C.navy, border: "none", borderRadius: 6, padding: "2px 8px", fontWeight: 800, fontSize: 12 }}>
+                    🧭 caminho
+                  </button>
                   {/* consulta de bula: abre o Modo IA do Google (udm=50) com a
                       pergunta pronta — sai o resumo direto, como uma bula falada */}
                   <a href={`https://www.google.com/search?udm=50&q=${encodeURIComponent(`bula do defensivo agrícola ${l.produto}: princípio ativo, classe, culturas registradas, dose, carência e cuidados`)}`}
@@ -11212,6 +11282,7 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
                     </span>
                   )}
                 </span>
+                {caminhoAberto === `${l.produto}||${l.ciclo}` && <CaminhoDoProduto linha={l} prog={prog} />}
               </div>
             );
           })}
