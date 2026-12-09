@@ -27845,7 +27845,7 @@ function gruposQuadroRelatorio(quadro) {
   return { grupos, avaliadas, semNada: avaliadas - new Set(grupos.map((g) => g.nome)).size };
 }
 const PRAGAS_PADRAO = {
-  Soja: ["Lagarta-da-soja", "Falsa-medideira", "Helicoverpa", "Spodoptera albula", "Spodoptera cosmioides", "Spodoptera eridania", "Percevejo-marrom (adulto)", "Percevejo-marrom (ninfa)", "Percevejo-verde-pequeno", "Vaquinha", "Mosca-branca", "Ácaro", "Tripes"],
+  Soja: ["Lagarta-da-soja", "Falsa-medideira", "Helicoverpa", "Spodoptera frugiperda", "Spodoptera eridania", "Spodoptera cosmioides", "Spodoptera albula", "Percevejo-marrom (adulto)", "Percevejo-marrom (ninfa)", "Percevejo-verde-pequeno", "Vaquinha", "Mosca-branca", "Ácaro", "Tripes"],
   Milho: ["Lagarta-do-cartucho", "Cigarrinha-do-milho", "Percevejo-barriga-verde", "Pulgão", "Lagarta-elasmo", "Helicoverpa"],
   Algodão: ["Bicudo", "Lagarta-rosada", "Helicoverpa", "Curuquerê", "Mosca-branca", "Pulgão", "Ácaro-rajado", "Percevejo", "Tripes"],
   Feijão: ["Mosca-branca", "Vaquinha", "Cigarrinha-verde", "Lagarta-das-vagens", "Ácaro"],

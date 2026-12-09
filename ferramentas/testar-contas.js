@@ -1607,6 +1607,12 @@ teste("recomendação executada editada: resumo do que mudou (produto a mais, do
     && C.resumoAlteracao(antes, antes).length === 0;
 });
 
+teste("soja: as 4 Spodopteras (frugiperda, eridania, cosmioides, albula) na ficha do pano (pequena/grande) e da presença", () => {
+  const sp = ["Spodoptera frugiperda", "Spodoptera eridania", "Spodoptera cosmioides", "Spodoptera albula"];
+  const pano = C.fichaDe("Soja", "pano").map((i) => i.chave), pres = C.fichaDe("Soja", "presenca").map((i) => i.chave);
+  return sp.every((n) => pano.includes(n + " · pequena") && pano.includes(n + " · grande") && pres.includes(n));
+});
+
 teste("agenda do monitoramento: 1º até 5 DAE (estande); depois soja a cada 10 e algodão a cada 7", () => {
   const A = C.agendaMonitoramento;
   const a = A("2026-11-01", "", "Soja", "2026-11-04");            // DAE 3, nunca monitorado: janela do 1º aberta
