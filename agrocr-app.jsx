@@ -234,6 +234,61 @@ const podeFazenda = (p, chave) => !!p && (p.permissoes && typeof p.permissoes[ch
 
 // ---- versão do aplicativo (só no site publicado: o build grava window.AGROCR_VERSAO) ----
 // lê a versão que está no servidor agora; null = sem internet ou sem versão
+// ---------- Pergunta com botões que dizem o que fazem (Daniel 08/12/2026) ----------
+// No lugar do confirm() do celular ("OK / Cancelar", que já fez apagar mapa inteiro): "Sim, apagar" em vermelho e
+// "Não, voltar". perguntaSimNao(texto, {sim, nao, perigo}) → true/false; perguntarOpcoes(texto, [{rotulo, valor, perigo}]) → valor ou null.
+// Sem a janela montada (tela de login, teste), cai no confirm() antigo.
+let __abrirPergunta = null;
+const VERBOS_DA_PERGUNTA = { apagar: "apagar", excluir: "excluir", tirar: "tirar", remover: "remover", descartar: "descartar", desfazer: "desfazer", limpar: "limpar", substituir: "substituir", desligar: "desligar", gravar: "gravar", "lançar": "lançar", mover: "mover", marcar: "marcar", liberar: "liberar", gerar: "gerar", fechar: "fechar" };
+const VERBOS_PERIGOSOS = ["apagar", "excluir", "tirar", "remover", "descartar", "desfazer", "limpar", "substituir", "desligar"];
+function botoesDaPergunta(texto) {
+  const primeira = String(texto || "").trim().split(/\s+/)[0].replace(/[^\p{L}]/gu, "").toLowerCase();
+  const v = VERBOS_DA_PERGUNTA[primeira];
+  return { sim: v ? `Sim, ${v}` : "Sim, continuar", nao: "Não, voltar", perigo: VERBOS_PERIGOSOS.includes(primeira) };
+}
+function perguntaSimNao(texto, opcoes) {
+  return new Promise((ok) => {
+    if (!__abrirPergunta) { try { ok(window.confirm(texto)); } catch (e) { ok(false); } return; }
+    __abrirPergunta({ texto: String(texto || ""), ...botoesDaPergunta(texto), ...(opcoes || {}), responder: (v) => ok(!!v) });
+  });
+}
+function perguntarOpcoes(texto, escolhas) {
+  return new Promise((ok) => {
+    if (!__abrirPergunta) { try { ok(window.confirm(texto) ? (escolhas[0] || {}).valor : null); } catch (e) { ok(null); } return; }
+    __abrirPergunta({ texto: String(texto || ""), escolhas, nao: "Voltar", responder: (v) => ok(v == null || v === false ? null : v) });
+  });
+}
+function PerguntaGlobal() {
+  const [p, setP] = useState(null);
+  useEffect(() => { __abrirPergunta = setP; return () => { if (__abrirPergunta === setP) __abrirPergunta = null; }; }, []);
+  useEffect(() => {
+    if (!p) return;
+    const tecla = (e) => { if (e.key === "Escape") { setP(null); p.responder(false); } };
+    window.addEventListener("keydown", tecla); return () => window.removeEventListener("keydown", tecla);
+  }, [p]);
+  if (!p) return null;
+  const fechar = (v) => { setP(null); p.responder(v); };
+  const [titulo, ...resto] = p.texto.split(/\n+/);
+  const botao = (rotulo, onClick, perigo, principal) => (
+    <button onClick={onClick} style={{ width: "100%", padding: "14px 12px", borderRadius: 12, fontWeight: 900, fontSize: 15.5, marginTop: 8,
+      background: principal ? (perigo ? "#C0392B" : C.navy) : "#fff", color: principal ? "#fff" : (perigo ? "#C0392B" : C.navy), border: principal ? "none" : `1.5px solid ${perigo ? "#C0392B" : C.borda}` }}>{rotulo}</button>
+  );
+  return (
+    <div className="nao-imprimir" role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, background: "rgba(10,25,45,.55)", zIndex: 10000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: "#fff", borderRadius: 16, padding: "18px 18px 14px", width: "100%", maxWidth: 420, boxShadow: "0 18px 50px rgba(0,0,0,.35)", maxHeight: "90vh", overflowY: "auto" }}>
+        <div style={{ fontWeight: 900, fontSize: 17, color: C.navy, lineHeight: 1.3 }}>{titulo}</div>
+        {resto.length > 0 && <div style={{ fontSize: 14, color: C.navyEscuro, marginTop: 8, whiteSpace: "pre-line", lineHeight: 1.45 }}>{resto.join("\n")}</div>}
+        <div style={{ marginTop: 6 }}>
+          {p.escolhas
+            ? p.escolhas.map((e, i) => <div key={i}>{botao(e.rotulo, () => fechar(e.valor), !!e.perigo, !e.perigo)}</div>)
+            : botao(p.sim, () => fechar(true), p.perigo, true)}
+          {botao(p.nao || "Não, voltar", () => fechar(false), false, false)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 async function versaoNoServidor() {
   try {
     const r = await fetch("./?v=" + Date.now(), { cache: "no-store" });
@@ -1914,6 +1969,7 @@ export default function App() {
   return (
     <div style={{ minHeight: "100vh", background: C.fundo, fontFamily: "'Instrument Sans', 'Segoe UI', system-ui, sans-serif", color: C.navyEscuro }}>
       <style>{css}</style>
+      <PerguntaGlobal />
 
       {/* O cabeçalho tem que caber em QUALQUER largura: em celular estreito
           (ou fonte grande no aparelho) ele quebra linha em vez de empurrar o
@@ -1992,14 +2048,14 @@ export default function App() {
           {filaOutros.length > 0 && (
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "3px 0" }}>
               <span style={{ flex: 1, minWidth: 0 }}>{filaOutros.length} lançamento{filaOutros.length > 1 ? "s" : ""} de <b>outro acesso</b> feito neste aparelho ({[...new Set(filaOutros.map(descreverItemFila))].join("; ")}) — entre com aquele acesso para subir, ou descarte.</span>
-              <button onClick={() => { if (confirm("Descartar os lançamentos de outro acesso guardados neste aparelho? Eles NÃO vão para a nuvem.")) filaOutros.forEach((x) => Nuvem.descartarDaFila(x.id)); }} style={{ background: "#fff", color: C.vermelho, border: `1px solid ${C.vermelho}`, borderRadius: 8, padding: "5px 10px", fontWeight: 700, fontSize: 12 }}>descartar</button>
+              <button onClick={async () => { if (await perguntaSimNao("Descartar os lançamentos de outro acesso guardados neste aparelho? Eles NÃO vão para a nuvem.")) filaOutros.forEach((x) => Nuvem.descartarDaFila(x.id)); }} style={{ background: "#fff", color: C.vermelho, border: `1px solid ${C.vermelho}`, borderRadius: 8, padding: "5px 10px", fontWeight: 700, fontSize: 12 }}>descartar</button>
             </div>
           )}
           {filaMinha.filter((x) => x.permanente).map((x) => (
             <div key={x.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "3px 0" }}>
               <span style={{ flex: 1, minWidth: 0 }}><b>{descreverItemFila(x)}</b> de {fmtDH(x.em)} · {x.motivo || x.erro}</span>
               <button onClick={() => Nuvem.tentarFilaDeNovo(x.id)} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "5px 10px", fontWeight: 800, fontSize: 12 }}>tentar de novo</button>
-              <button onClick={() => { if (confirm("Descartar este lançamento guardado no aparelho? Ele NÃO vai para a nuvem.")) Nuvem.descartarDaFila(x.id); }} style={{ background: "#fff", color: C.vermelho, border: `1px solid ${C.vermelho}`, borderRadius: 8, padding: "5px 10px", fontWeight: 700, fontSize: 12 }}>descartar</button>
+              <button onClick={async () => { if (await perguntaSimNao("Descartar este lançamento guardado no aparelho? Ele NÃO vai para a nuvem.")) Nuvem.descartarDaFila(x.id); }} style={{ background: "#fff", color: C.vermelho, border: `1px solid ${C.vermelho}`, borderRadius: 8, padding: "5px 10px", fontWeight: 700, fontSize: 12 }}>descartar</button>
             </div>
           ))}
         </div>
@@ -3484,7 +3540,7 @@ function ModalEditarCompraGrupo({ produto, base, fazendas, onFechar, onGravou })
   const comum = { produto: nome.trim() !== produto ? nome : "", unidade, categoria, pagamento, vencimento };
   const nTirar = Object.values(linhas).filter((l) => l.tirar).length;
   async function salvar() {
-    if (nTirar && !window.confirm(`Tirar ${nTirar} lançamento${nTirar === 1 ? "" : "s"} de compra? Não dá para desfazer.`)) return;
+    if (nTirar && !await perguntaSimNao(`Tirar ${nTirar} lançamento${nTirar === 1 ? "" : "s"} de compra? Não dá para desfazer.`)) return;
     setGravando(true); setErro("");
     let feitas = 0;
     try {
@@ -3662,10 +3718,10 @@ function SimulacaoSafrinha({ linhas, chave, onAplicar }) {
   const culturasJanela = [...new Set(janelas.map((j) => String(j.cultura || "").trim()).filter(Boolean))];
   const opcoes = [...new Set([...culturasJanela, ...sim.talhoes.map((t) => t.atual).filter(Boolean), ...CULTURAS_SAFRINHA_SUGERIDAS])];
   const mudar = (i, campo, v) => setJanelas(janelas.map((j, k) => (k === i ? { ...j, [campo]: v } : j)));
-  const aplicar = () => {
+  const aplicar = async () => {
     if (!sim.mudam.length) { setMsg("Nada para mudar: o cadastro já está igual à simulação."); return; }
     const nFaz = new Set(sim.mudam.map((t) => t.fazendaId)).size;
-    if (!confirm(`Gravar a safrinha programada em ${sim.mudam.length} talhão(ões)${nFaz > 1 ? ` de ${nFaz} fazendas` : ""}?\n\n${sim.mudam.slice(0, 12).map((t) => `${t.talhao}: ${t.atual || "sem safrinha"} → ${t.final || "sem safrinha"}`).join("\n")}${sim.mudam.length > 12 ? "\n…" : ""}\n\nMuda em Dados da fazenda e no Panorama.`)) return;
+    if (!await perguntaSimNao(`Gravar a safrinha programada em ${sim.mudam.length} talhão(ões)${nFaz > 1 ? ` de ${nFaz} fazendas` : ""}?\n\n${sim.mudam.slice(0, 12).map((t) => `${t.talhao}: ${t.atual || "sem safrinha"} → ${t.final || "sem safrinha"}`).join("\n")}${sim.mudam.length > 12 ? "\n…" : ""}\n\nMuda em Dados da fazenda e no Panorama.`)) return;
     onAplicar(mudancasDaSafrinha(sim));
     setEscolhas({});
     setMsg(`✓ Safrinha gravada em ${sim.mudam.length} talhão(ões). O Panorama e Dados da fazenda já mostram.`);
@@ -4316,7 +4372,7 @@ function DespesasConsultoria({ usuario, naNuvem, trajeto, onFechar }) {
     catch (e) { setMsg("Ficou guardado no aparelho e sobe quando o sinal voltar."); }
   };
   const apagarItem = async (x) => {
-    if (!confirm("Apagar este lançamento?")) return;
+    if (!await perguntaSimNao("Apagar este lançamento?")) return;
     setItens(lista.filter((y) => y.id !== x.id)); setAberto(null);
     try { if (naNuvem) await Nuvem.apagarFrota(x.id); else await sSet("agrocr:frota", lista.filter((y) => y.id !== x.id)); } catch (e) {}
   };
@@ -4347,7 +4403,7 @@ function DespesasConsultoria({ usuario, naNuvem, trajeto, onFechar }) {
   const conferencia = conferenciaFrota(lista, veiculos).filter((c) => String(c.ate).slice(0, 7) === mes && (!motoristaSel || c.quem === motoristaSel));
   // acerto: marca como reembolsado tudo o que a pessoa pagou do bolso neste mês
   const marcarReembolsado = async (b) => {
-    if (!b.idsReembolso.length || !confirm(`Marcar ${fmtMoeda(b.aReembolsar)} como reembolsado para ${b.quem}?`)) return;
+    if (!b.idsReembolso.length || !await perguntaSimNao(`Marcar ${fmtMoeda(b.aReembolsar)} como reembolsado para ${b.quem}?`)) return;
     const agora = new Date().toISOString();
     for (const id of b.idsReembolso) { const x = lista.find((y) => y.id === id); if (x) await salvarItem({ ...x, reembolsadoEm: agora, reembolsadoPor: quem }); }
     setMsg(`✓ ${fmtMoeda(b.aReembolsar)} marcado como reembolsado para ${b.quem}.`);
@@ -5203,7 +5259,7 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
   // pessoa fez nas fazendas dela não são tocados
   async function apagar(r) {
     let ok = true;
-    try { ok = confirm(`Apagar de vez o acesso de ${r.email}? Ele some desta lista e não entra mais. Os dados lançados não são apagados.`); } catch (e) {}
+    try { ok = await perguntaSimNao(`Apagar de vez o acesso de ${r.email}? Ele some desta lista e não entra mais. Os dados lançados não são apagados.`); } catch (e) {}
     if (!ok) return;
     try {
       if (r.l) await Nuvem.apagarLicenca(r.email);
@@ -6499,7 +6555,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   // 2) com internet, confere o mapa no servidor: o que está lá e este aparelho não conhecia, fica.
   async function salvarKml(v) {
     const antes = ((kml && kml.poligonos) || []).length, depois = ((v && v.poligonos) || []).length;
-    if (antes >= 3 && depois < antes - 1 && !confirm(`ATENÇÃO: o mapa da fazenda tem ${antes} contornos e vai ficar com ${depois}.\n\n${antes - depois} talhões vão SAIR do mapa (NDVI, chuva, monitoramento).\n\nOK = sim, tirar do mapa\nCancelar = não gravar`)) return;
+    if (antes >= 3 && depois < antes - 1 && !(await perguntaSimNao(`Atenção: ${antes - depois} talhões vão SAIR do mapa\nO mapa da fazenda tem ${antes} contornos e vai ficar com ${depois}. Eles somem do NDVI, da chuva e do monitoramento.`, { sim: `Sim, tirar ${antes - depois} do mapa`, nao: "Não gravar", perigo: true }))) return;
     let final = v;
     if (naNuvem && navigator.onLine && window.NuvemDados && NuvemDados.lerDocServidor) {
       const srv = await NuvemDados.lerDocServidor(fazenda.id, "kml", 8000);
@@ -6952,11 +7008,11 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "fin" && veFinanceiro && abaFin === "maq" && (
         <GerirMaquinas maquinas={maquinas} registrar={registrar} abertoInicial={true}
           grupoIrmas={fazendas.filter((f) => saoIrmas(fazenda, f)).length}
-          onLancarParcelas={veCustos ? (m) => {
+          onLancarParcelas={veCustos ? async (m) => {
             // uma conta a pagar por mês, ligada à máquina; não repete se já foram lançadas
             const n = Math.min(120, Math.round(num(m.parcelasRestantes))), cada = num(m.valorParcela);
             const jaTem = (custos || []).some((c) => c.maquinaId === m.id && c.origem === "financiamento");
-            if (jaTem && !confirm("Já existem parcelas desta máquina em Custos. Lançar de novo mesmo assim?")) return;
+            if (jaTem && !await perguntaSimNao("Já existem parcelas desta máquina em Custos. Lançar de novo mesmo assim?")) return;
             const quem = (usuario && usuario.nomeUsuario) || "";
             const novas = Array.from({ length: n }, (_, k) => ({ id: idNovo(), descricao: `${m.banco ? m.banco + " — " : ""}prestação ${m.nome} (${k + 1}/${n})`, categoria: "Financiamento / prestação de máquina", valor: cada, data: somarMeses(m.proximoVencimento, k), ciclo: "Ambas", talhaoId: null, maquinaId: m.id, quem, pago: false, vencimento: somarMeses(m.proximoVencimento, k), pagoEm: null, origem: "financiamento" }));
             gravar(kCusto(fazenda.id, safra), [...(custos || []), ...novas], setCustos, custos);
@@ -8037,7 +8093,7 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
               Produtor com mais de uma fazenda? Use este mesmo código nas outras — ele passa a abrir todas.
             </div>
           )}
-          <button onClick={() => { if (confirm("Gerar um código novo? Quem usa o código antigo perde o acesso.")) onAtualizar({ ...fazenda, codigo: codigoNovo() }); }}
+          <button onClick={async () => { if (await perguntaSimNao("Gerar um código novo? Quem usa o código antigo perde o acesso.")) onAtualizar({ ...fazenda, codigo: codigoNovo() }); }}
             style={{ marginTop: 8, background: "rgba(255,255,255,.15)", color: "#fff", border: "1px solid rgba(255,255,255,.35)", borderRadius: 8, padding: "6px 12px", fontSize: 13, fontWeight: 700 }}>
             {fazenda.codigo ? "Gerar novo código" : "Gerar código de acesso"}
           </button>
@@ -8100,7 +8156,7 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
             <div style={{ display: "flex", gap: 6, flex: "none" }}>
               <button onClick={() => setModalTalhao(t)}
                 style={{ background: "#fff", border: `1px solid ${C.navy}`, borderRadius: 8, color: C.navy, padding: "6px 10px", fontSize: 13, fontWeight: 700 }}>Editar</button>
-              <button onClick={() => { if (confirm(`Excluir o talhão ${t.nome}?`)) { onAtualizar({ ...fazenda, talhoes: talhoes.filter((x) => x.id !== t.id) }); registrar && registrar("Talhão excluído", `${t.nome} · ${fmtN(t.areaHa)} ha`); } }}
+              <button onClick={async () => { if (await perguntaSimNao(`Excluir o talhão ${t.nome}?`)) { onAtualizar({ ...fazenda, talhoes: talhoes.filter((x) => x.id !== t.id) }); registrar && registrar("Talhão excluído", `${t.nome} · ${fmtN(t.areaHa)} ha`); } }}
                 style={{ background: "#fff", border: `1px solid ${C.borda}`, borderRadius: 8, color: C.vermelho, padding: "6px 10px", fontSize: 13 }}>Excluir</button>
             </div>
           )}
@@ -9317,11 +9373,21 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
 
   // Aceita VÁRIOS arquivos de uma vez (fazenda com áreas distantes, cada uma
   // no seu KML) e, se já houver mapa, pergunta se junta ou substitui.
-  function importarKML(e) {
+  async function importarKML(e) {
     const files = Array.from((e.target && e.target.files) || []);
     if (!files.length) return;
     const jaTem = kml && (kml.poligonos || []).length > 0;
-    const juntar = jaTem ? confirm("Já existe um mapa nesta fazenda.\n\nOK = ADICIONAR os polígonos destes arquivos ao mapa atual\nCancelar = SUBSTITUIR o mapa inteiro") : false;
+    // nada de "Cancelar = substituir" (foi assim que o mapa da Arara Azul sumiu): cada caminho tem o seu botão
+    let juntar = false;
+    if (jaTem) {
+      const r = await perguntarOpcoes(`Já existe um mapa nesta fazenda (${kml.poligonos.length} contornos).\nO que fazer com os contornos destes arquivos?`, [
+        { rotulo: "➕ Acrescentar ao mapa atual", valor: "juntar" },
+        { rotulo: "Substituir o mapa inteiro", valor: "substituir", perigo: true },
+      ]);
+      if (!r) { try { e.target.value = ""; } catch (er) {} return; }
+      if (r === "substituir" && !(await perguntaSimNao(`Substituir o mapa inteiro?\nOs ${kml.poligonos.length} contornos de hoje saem do mapa e ficam só os destes arquivos.`, { sim: "Sim, substituir o mapa", perigo: true }))) { try { e.target.value = ""; } catch (er) {} return; }
+      juntar = r === "juntar";
+    }
     setLendo(true); setMsg(files.length > 1 ? `Lendo ${files.length} arquivos…` : "Lendo o mapa…");
     const lerArquivo = (f) => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => falha(new Error("abrir")); r.readAsText(f); });
     Promise.all(files.map(lerArquivo)).then((textos) => {
@@ -9988,8 +10054,8 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
             {consultor && onSalvar && (
               <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
                 <button onClick={() => setEditarMapa({ idx: selecionado })} style={{ background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "7px 12px", fontWeight: 800, fontSize: 13 }}>✏️ Corrigir o contorno</button>
-                <button onClick={() => {
-                  if (!confirm(`Tirar ${t ? t.nome : pg.nome} (${fmtN(pg.areaHa)} ha) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
+                <button onClick={async () => {
+                  if (!await perguntaSimNao(`Tirar ${t ? t.nome : pg.nome} (${fmtN(pg.areaHa)} ha) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
                   onSalvar({ ...kml, poligonos: kml.poligonos.filter((_, j) => j !== selecionado) }); setSelecionado(null);
                   registrar && registrar("Talhão tirado do mapa", t ? t.nome : pg.nome);
                 }} style={{ background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 8, padding: "7px 12px", fontWeight: 700, fontSize: 13 }}>🗑 Tirar do mapa</button>
@@ -10097,7 +10163,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
                   <button onClick={() => abrirFoto(f)} className="nao-imprimir"
                     style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700, padding: 0 }}>ampliar</button>
                   {consultor && (
-                    <button onClick={() => { if (confirm("Remover esta imagem do mapa?")) removerFoto(f.id); }} className="nao-imprimir"
+                    <button onClick={async () => { if (await perguntaSimNao("Remover esta imagem do mapa?")) removerFoto(f.id); }} className="nao-imprimir"
                       style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>remover</button>
                   )}
                 </span>
@@ -10133,7 +10199,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
           <input type="file" multiple accept=".kml,application/vnd.google-earth.kml+xml,text/xml" onChange={importarKML} disabled={lendo} />
           <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>Fazenda com áreas distantes: mande o KML de cada área (junto ou um de cada vez). Se já houver mapa, o app pergunta se junta ou substitui.</div>
           {kml && (
-            <button onClick={() => { if (confirm("Remover o mapa desta fazenda?")) { onSalvar(null); setSelecionado(null); } }}
+            <button onClick={async () => { if (await perguntaSimNao("Remover o mapa desta fazenda?")) { onSalvar(null); setSelecionado(null); } }}
               style={{ marginTop: 10, padding: "9px 14px", background: "#fff", color: C.vermelho, border: `1px solid ${C.borda}`, borderRadius: 8, fontSize: 13 }}>Remover mapa</button>
           )}
         </div>
@@ -10645,7 +10711,7 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
                       <button onClick={() => setDividindo(i)} title="dividir entre safra e safrinha"
                         style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700, padding: 0 }}>dividir</button>
                     )}
-                    <button onClick={() => { if (confirm(`Excluir ${i.produto}?`)) { onSalvar(prog.filter((x) => x.id !== i.id)); registrar && registrar("Compra excluída", `${i.produto} · ${fmtN(num(i.qtd))} ${i.unidade}`); } }}
+                    <button onClick={async () => { if (await perguntaSimNao(`Excluir ${i.produto}?`)) { onSalvar(prog.filter((x) => x.id !== i.id)); registrar && registrar("Compra excluída", `${i.produto} · ${fmtN(num(i.qtd))} ${i.unidade}`); } }}
                       style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>excluir</button>
                   </div>
                 )}
@@ -10791,8 +10857,8 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
               <span style={{ color: C.vermelho, fontWeight: 800 }}> · {g.apagar.length + 1}× lançada</span>
             </div>
           ))}
-          {dup.length > 0 && <BotaoSalvar cor={C.vermelho} texto={`🗑 Apagar ${n} cópia${n === 1 ? "" : "s"} (mantém 1 de cada)`} onClick={() => {
-            if (!confirm(`Apagar ${n} compra(s) repetida(s)? Fica uma de cada.`)) return;
+          {dup.length > 0 && <BotaoSalvar cor={C.vermelho} texto={`🗑 Apagar ${n} cópia${n === 1 ? "" : "s"} (mantém 1 de cada)`} onClick={async () => {
+            if (!await perguntaSimNao(`Apagar ${n} compra(s) repetida(s)? Fica uma de cada.`)) return;
             onSalvar(semDuplicadas(prog)); registrar && registrar("Compras duplicadas apagadas", `${n} cópia(s) de ${dup.length} compra(s)`); setVerDup(false);
           }} />}
         </Modal>
@@ -10855,8 +10921,8 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
   const [modalEntrega, setModalEntrega] = useState(false);   // false | true (nova) | entrega (corrigindo)
   const [modalNotaEntrega, setModalNotaEntrega] = useState(false);   // entrega pela foto da nota (vários itens de uma vez)
   const quemCorrige = (usuario && usuario.nomeUsuario) || "";
-  const apagarEntrega = (e) => {
-    if (!confirm(`Apagar a entrega de ${fmtN(num(e.qtd))} ${e.base} de ${e.produto} (${fmtD(e.dataEntrega)})? Essa quantidade volta para "a receber".`)) return;
+  const apagarEntrega = async (e) => {
+    if (!await perguntaSimNao(`Apagar a entrega de ${fmtN(num(e.qtd))} ${e.base} de ${e.produto} (${fmtD(e.dataEntrega)})? Essa quantidade volta para "a receber".`)) return;
     onSalvarEntregas((entregas || []).filter((x) => x.id !== e.id));
     registrar && registrar("Entrega apagada", `${e.produto} +${fmtN(num(e.qtd))} ${e.base} de ${fmtD(e.dataEntrega)} (recebido por ${e.quem}) · apagada por ${quemCorrige}`);
   };
@@ -12228,8 +12294,8 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
     registrar && registrar("Nota fiscal destinada", `NF ${nota.numero || "s/n"} ${nota.emitente || ""} · ${custos.length} custo${custos.length === 1 ? "" : "s"}${compras.length ? ` · ${compras.length} insumo${compras.length === 1 ? "" : "s"} nas compras` : ""}${almoxLanc.length ? ` · ${almoxLanc.length} ${almoxLanc.length === 1 ? "item" : "itens"} no almoxarifado` : ""}`);
     setAberta(null);
   }
-  function desfazer(nota) {
-    if (((nota.lancados || {}).almoxIds || []).length && !confirm("Esta nota deu entrada de peças no almoxarifado. Desfazer tira essas entradas do estoque (retiradas já feitas continuam lançadas nas máquinas). Continuar?")) return;
+  async function desfazer(nota) {
+    if (((nota.lancados || {}).almoxIds || []).length && !await perguntaSimNao("Esta nota deu entrada de peças no almoxarifado. Desfazer tira essas entradas do estoque (retiradas já feitas continuam lançadas nas máquinas). Continuar?")) return;
     onDesfazer(nota.lancados || { custoIds: [], compraIds: [] });
     mudarNota(nota.id, { status: "pendente", lancados: null });
     registrar && registrar("Destino da nota desfeito", `NF ${nota.numero || "s/n"} ${nota.emitente || ""}`);
@@ -12564,11 +12630,11 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                   return (
                     <div className="nao-imprimir" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", background: outra ? C.amareloBg : C.fundo, borderRadius: 10, padding: "6px 10px", marginBottom: 8, fontSize: 12.5 }}>
                       <span style={{ fontWeight: 800, color: C.navyEscuro }}>Safra desta nota</span>
-                      <select value={safra} disabled={movendo || dest} onChange={(e) => { const d = e.target.value; if (d !== safra && confirm(`Mover a NF ${n.numero || "s/n"} para a safra ${d}? Ela sai desta lista e passa a aparecer na safra ${d}.`)) moverNotaParaSafra(n, d); }} style={{ marginTop: 0, width: "auto", padding: "5px 8px", fontSize: 13, fontWeight: 800 }}>
+                      <select value={safra} disabled={movendo || dest} onChange={async (e) => { const d = e.target.value; if (d !== safra && await perguntaSimNao(`Mover a NF ${n.numero || "s/n"} para a safra ${d}? Ela sai desta lista e passa a aparecer na safra ${d}.`)) moverNotaParaSafra(n, d); }} style={{ marginTop: 0, width: "auto", padding: "5px 8px", fontSize: 13, fontWeight: 800 }}>
                         {[...new Set([...lista, safra])].map((s) => <option key={s} value={s}>{s}{s === safraAtualDe(fazenda) ? " (atual)" : ""}</option>)}
                       </select>
                       {outra && !dest && (lista.includes(outra)
-                        ? <button disabled={movendo} onClick={() => confirm(`Mover a NF ${n.numero || "s/n"} para a safra ${outra}?`) && moverNotaParaSafra(n, outra)} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12 }}>nota de {fmtD(n.data)} · parece da safra {outra} → mover</button>
+                        ? <button disabled={movendo} onClick={async () => await perguntaSimNao(`Mover a NF ${n.numero || "s/n"} para a safra ${outra}?`) && moverNotaParaSafra(n, outra)} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12 }}>nota de {fmtD(n.data)} · parece da safra {outra} → mover</button>
                         : <span style={{ color: "#7A5C00", fontWeight: 700 }}>nota de {fmtD(n.data)} · parece da safra {outra} (cadastre em Histórico de safras para mover)</span>)}
                       {dest && <span style={{ color: C.cinza }}>· nota destinada: desfaça o destino para mudar a safra</span>}
                     </div>
@@ -12849,8 +12915,8 @@ function ModalContratacao({ funcionario, fazenda, usuario, naNuvem, onSalvarFunc
     try { const blob = await (await fetch(dados)).blob(); const url = URL.createObjectURL(blob); window.open(url, "_blank"); setTimeout(() => URL.revokeObjectURL(url), 60000); }
     catch (er) { setMsg("Não consegui abrir o arquivo neste aparelho."); }
   }
-  function tirarAnexo(a) {
-    if (!window.confirm(`Tirar "${a.nome}" da ficha? O arquivo é apagado.`)) return;
+  async function tirarAnexo(a) {
+    if (!await perguntaSimNao(`Tirar "${a.nome}" da ficha? O arquivo é apagado.`)) return;
     const lista = anexos.filter((x) => x.id !== a.id);
     setAnexos(lista); salvar({ anexos: lista });
     idbDel("rhanexo:" + a.id);
@@ -13889,7 +13955,7 @@ function SecaoDiesel({ podeApagar, fazenda, maquinas, combustivel, manutencoes, 
               {tanques.map((t) => (
                 <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, borderTop: `1px solid ${C.fundo}`, padding: "5px 0", marginTop: 4 }}>
                   <span>🛢 <b>{t.nome}</b></span>
-                  {consultor && <button onClick={() => { if (confirm(`Tirar o tanque ${t.nome}? Os lançamentos dele continuam guardados.`)) onSalvarComb((combustivel || []).filter((x) => x.id !== t.id)); }}
+                  {consultor && <button onClick={async () => { if (await perguntaSimNao(`Tirar o tanque ${t.nome}? Os lançamentos dele continuam guardados.`)) onSalvarComb((combustivel || []).filter((x) => x.id !== t.id)); }}
                     style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, fontWeight: 700 }}>tirar</button>}
                 </div>
               ))}
@@ -14012,7 +14078,7 @@ function SecaoDiesel({ podeApagar, fazenda, maquinas, combustivel, manutencoes, 
                   <div key={x.id} style={{ borderTop: `1px solid ${C.fundo}`, padding: "5px 0", fontSize: 12 }}>
                     <b>{fmtD(x.data)}</b>{num(x.horimetro) > 0 ? ` · ${fmtN(x.horimetro)} h` : ""} — {x.servico}{x.origem === "almoxarifado" ? <span style={{ background: "#EEF2F7", color: C.navy, fontSize: 10, fontWeight: 800, borderRadius: 20, padding: "1px 7px", marginLeft: 6 }}>📦 almoxarifado</span> : null}
                     {x.oleos ? <div style={{ color: C.cinza, fontSize: 11 }}>óleos/filtros: {x.oleos}</div> : null}
-                    {(consultor || podeApagar) && <button className="nao-imprimir" onClick={() => { if (confirm(`Apagar a manutenção de ${fmtD(x.data)} (${x.servico})?`)) { onSalvarManut((manutencoes || []).filter((y) => y.id !== x.id)); registrar && registrar("Manutenção apagada", `${m.nome} · ${fmtD(x.data)} · ${x.servico}`); } }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11, fontWeight: 700, padding: 0 }}>apagar</button>}
+                    {(consultor || podeApagar) && <button className="nao-imprimir" onClick={async () => { if (await perguntaSimNao(`Apagar a manutenção de ${fmtD(x.data)} (${x.servico})?`)) { onSalvarManut((manutencoes || []).filter((y) => y.id !== x.id)); registrar && registrar("Manutenção apagada", `${m.nome} · ${fmtD(x.data)} · ${x.servico}`); } }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11, fontWeight: 700, padding: 0 }}>apagar</button>}
                   </div>
                 ))}
               </div>
@@ -14460,7 +14526,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     {num(m.valor) > 0 && <span style={{ background: C.verdeBg, color: C.verdeEscuro, fontSize: 10.5, fontWeight: 800, borderRadius: 20, padding: "2px 8px", marginLeft: 6 }}>💰 {fmtMoeda(m.valor)}</span>}
                     {m.financiado && <span style={{ background: "#FFF6DF", color: "#7A5A00", fontSize: 10.5, fontWeight: 800, borderRadius: 20, padding: "2px 8px", marginLeft: 6 }}>🏦 financiada{m.banco ? ` · ${m.banco}` : ""}{m.parcelasRestantes ? ` · ${m.parcelasRestantes}×` : ""}{num(m.valorParcela) > 0 ? ` ${fmtMoeda(m.valorParcela)}` : ""}</span>}
                     {m.financiado && m.parcelasRestantes > 0 && num(m.valorParcela) > 0 && m.proximoVencimento && onLancarParcelas && (
-                      <button className="nao-imprimir" onClick={() => { if (confirm(`Lançar ${m.parcelasRestantes} parcelas de ${fmtMoeda(m.valorParcela)} (${m.banco || "financiamento"}) em Custos, uma por mês a partir de ${fmtD(m.proximoVencimento)}?`)) { onLancarParcelas(m); registrar && registrar("Parcelas de máquina lançadas", `${m.nome} · ${m.parcelasRestantes}× ${fmtMoeda(m.valorParcela)}${m.banco ? ` · ${m.banco}` : ""}`); } }}
+                      <button className="nao-imprimir" onClick={async () => { if (await perguntaSimNao(`Lançar ${m.parcelasRestantes} parcelas de ${fmtMoeda(m.valorParcela)} (${m.banco || "financiamento"}) em Custos, uma por mês a partir de ${fmtD(m.proximoVencimento)}?`)) { onLancarParcelas(m); registrar && registrar("Parcelas de máquina lançadas", `${m.nome} · ${m.parcelasRestantes}× ${fmtMoeda(m.valorParcela)}${m.banco ? ` · ${m.banco}` : ""}`); } }}
                         style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 11.5, textDecoration: "underline", marginLeft: 6 }}>📆 lançar parcelas em Custos</button>
                     )}
                     {m.veioDe && <span style={{ background: "#EEF2F7", color: C.navy, fontSize: 10, fontWeight: 800, borderRadius: 20, padding: "2px 8px", marginLeft: 6 }}>veio de {m.veioDe}</span>}
@@ -15466,7 +15532,7 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
               {fmtD(c.data)} · <b>{c.descricao}</b> <span style={{ color: C.cinza, fontSize: 11 }}>· {c.categoria}{c.talhaoId ? ` · ${(talhoes.find((t) => t.id === c.talhaoId) || {}).nome || "talhão"}` : " · fazenda inteira"}</span>
             </span>
             <span style={{ flex: "none", display: "flex", gap: 8, alignItems: "center" }}>
-              {podeApagar && <button className="nao-imprimir" onClick={() => { if (confirm(`Apagar o custo "${c.descricao}" de ${fmtMoeda(c.valor)}?`)) { onSalvar((custos || []).filter((x) => x.id !== c.id)); registrar && registrar("Custo apagado", `${c.descricao} · ${fmtMoeda(c.valor)}`); } }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>✕</button>}
+              {podeApagar && <button className="nao-imprimir" onClick={async () => { if (await perguntaSimNao(`Apagar o custo "${c.descricao}" de ${fmtMoeda(c.valor)}?`)) { onSalvar((custos || []).filter((x) => x.id !== c.id)); registrar && registrar("Custo apagado", `${c.descricao} · ${fmtMoeda(c.valor)}`); } }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>✕</button>}
               {c.pago === false && c.vencimento && (
                 <button onClick={() => { onSalvar((custos || []).map((x) => (x.id === c.id ? { ...x, pago: true, pagoEm: hojeISO() } : x))); registrar && registrar("Conta paga", `${c.descricao} · ${fmtMoeda(c.valor)}`); }} className="nao-imprimir"
                   style={{ background: c.vencimento < hojeISO() ? "#FFE0E0" : C.amareloBg, color: c.vencimento < hojeISO() ? C.vermelho : C.amarelo, border: "none", borderRadius: 6, padding: "3px 8px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap" }}>
@@ -15691,7 +15757,7 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
   const mudar = (id, campo, valor) => onSalvar((linhas || []).map((l) => (l.id === id ? { ...l, [campo]: campo === "operacao" || campo === "execucao" || campo === "ciclo" ? valor : campo === "vezes" ? Math.max(1, Math.round(num(valor)) || 1) : num(valor) } : l)));
   const rotuloArea = (l) => (l.areaModo === "talhoes" ? `${(l.talhaoIds || []).length} talh${(l.talhaoIds || []).length === 1 ? "ão" : "ões"}` : l.areaModo === "pct" ? `${fmtN(l.areaPct)}% da área` : "");
   const rotuloCiclo = (l) => { const pc = parteCiclo(l); return l.ciclo === "Ambas" ? `Safra ${fmtN(pc.Safra)}% · Safrinha ${fmtN(pc.Safrinha)}%` : l.ciclo || "Safra"; };
-  const apagar = (l) => { if (confirm(`Tirar "${l.operacao}" do planejamento?`)) onSalvar((linhas || []).filter((x) => x.id !== l.id)); };
+  const apagar = async (l) => { if (await perguntaSimNao(`Tirar "${l.operacao}" do planejamento?`)) onSalvar((linhas || []).filter((x) => x.id !== l.id)); };
   const campo = (l, k, largura, step) => {
     const emEdicao = edit && edit.id === l.id && edit.campo === k;
     return <input type="number" inputMode="decimal" step={step || "any"} value={emEdicao ? edit.valor : l[k]} disabled={!podeEditar}
@@ -19375,7 +19441,7 @@ function MapeamentoTalhoes({ fazenda, kml, podeGravar, registrar, onSalvarKml, o
     setDesenhados([...desenhados, novo]); setRascunho([]); setFechando(null); setSelecionado(novo.id);
     setMsg(`✓ Talhão ${nome} com ${fmtN(novo.areaHa)} ha. ${modo === "andar" ? "Vá para o próximo talhão e toque em Começar a gravar." : "Toque nos cantos do próximo, ou grave no mapa da fazenda."}`);
   };
-  const apagarDesenhado = (id) => { const d = desenhados.find((x) => x.id === id); if (d && confirm(`Apagar o talhão ${d.nome} desenhado?`)) { setDesenhados(desenhados.filter((x) => x.id !== id)); if (selecionado === id) setSelecionado(null); } };
+  const apagarDesenhado = async (id) => { const d = desenhados.find((x) => x.id === id); if (d && await perguntaSimNao(`Apagar o talhão ${d.nome} desenhado?`)) { setDesenhados(desenhados.filter((x) => x.id !== id)); if (selecionado === id) setSelecionado(null); } };
   const renomear = (id, nome) => setDesenhados(desenhados.map((d) => (d.id === id ? { ...d, nome } : d)));
 
   // ---- gravar no mapa da fazenda / baixar KML ----
@@ -19399,9 +19465,9 @@ function MapeamentoTalhoes({ fazenda, kml, podeGravar, registrar, onSalvarKml, o
   // ---- editar o mapa que a fazenda já tem ----
   const nomeDoKml = (pg) => { const t = pg.talhaoId && talhoes.find((x) => x.id === pg.talhaoId); return t ? t.nome : null; };
   const nomePg = (pg, i) => nomeDoKml(pg) || pg.nome || `polígono ${i + 1}`;
-  const tirarDoMapa = (i) => {
+  const tirarDoMapa = async (i) => {
     const pg = kml.poligonos[i]; if (!pg) return;
-    if (!confirm(`Tirar ${nomePg(pg, i)} (${fmtN(Math.round((pg.areaHa || areaPoligonoHa(pg.aneis)) * 100) / 100)} ha) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
+    if (!await perguntaSimNao(`Tirar ${nomePg(pg, i)} (${fmtN(Math.round((pg.areaHa || areaPoligonoHa(pg.aneis)) * 100) / 100)} ha) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
     onSalvarKml({ ...kml, poligonos: kml.poligonos.filter((_, j) => j !== i) });
     registrar && registrar("Talhão tirado do mapa", nomePg(pg, i));
     setKmlSel(null); setEditando(null); setMsg(`✓ ${nomePg(pg, i)} saiu do mapa da fazenda.`);
@@ -19615,7 +19681,7 @@ function MapeamentoTalhoes({ fazenda, kml, podeGravar, registrar, onSalvarKml, o
           </>)}
           <button disabled={!rascunho.length} onClick={() => setRascunho(rascunho.slice(0, -1))} style={{ ...btn(false), opacity: rascunho.length ? 1 : 0.5 }}>↶ Desfazer ponto</button>
           <button disabled={rascunho.length < 3} onClick={fechar} style={{ ...btn(true), background: C.verde, border: "none", opacity: rascunho.length >= 3 ? 1 : 0.5 }}>✓ Fechar talhão</button>
-          {rascunho.length > 0 && <button onClick={() => { if (confirm("Descartar o contorno em andamento?")) { setRascunho([]); setGravando(false); } }} style={{ ...btn(false), color: C.vermelho, borderColor: C.vermelho }}>Descartar</button>}
+          {rascunho.length > 0 && <button onClick={async () => { if (await perguntaSimNao("Descartar o contorno em andamento?")) { setRascunho([]); setGravando(false); } }} style={{ ...btn(false), color: C.vermelho, borderColor: C.vermelho }}>Descartar</button>}
         </div>
       )}
       {editando && (
@@ -19778,7 +19844,7 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
       () => { setPegando(false); setMsg("Não consegui pegar a posição — confira o GPS e tente de novo, ou toque no mapa."); },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   };
-  const gerarPontos = () => {
+  const gerarPontos = async () => {
     if (!pg) { setMsg("Este talhão não está ligado ao mapa (KML): carregue o mapa em Dados da fazenda para distribuir os pontos."); return; }
     const g = num(gridHa);
     if (!(g > 0)) { setMsg("Informe o grid em hectares (ex.: 10 = um ponto a cada 10 ha)."); return; }
@@ -19790,7 +19856,7 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
     if (!pts.length) { setMsg("Não consegui distribuir os pontos neste desenho."); return; }
     const n2 = g2 > 0 ? pontosDoGrid(num(t.areaHa), g2) : 0;
     pts = marcarProfundos(pts, pg.aneis[0], n2);
-    if (coleta && coleta.pontos.length && !confirm(`Substituir os ${coleta.pontos.length} pontos já marcados neste talhão por ${pts.length} pontos do grid de ${fmtN(g)} ha?`)) return;
+    if (coleta && coleta.pontos.length && !await perguntaSimNao(`Substituir os ${coleta.pontos.length} pontos já marcados neste talhão por ${pts.length} pontos do grid de ${fmtN(g)} ha?`)) return;
     guardarColeta(pts.map((p) => ({ ...p, origem: "grade" })), "grade", g, g2 > 0 ? g2 : null);
     registrar && registrar("Pontos de coleta de solo gerados", `${t.nome} · ${pts.length} pontos 0–20${n2 ? ` · ${n2} também 20–40 (grid ${fmtN(g2)} ha)` : ""}`);
     setMsg("");
@@ -19808,7 +19874,7 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
       if (!tids.length) { setMsg(`Os ${pts.length} pontos ficaram fora dos talhões do mapa. Escolha o talhão na lista e envie o arquivo de novo para colocar todos nele.`); return; }
       const nomeT = (id) => (talhoes.find((x) => x.id === id) || {}).nome || id;
       const comPontos = tids.filter((id) => coletas.some((c) => c.talhaoId === id && (c.pontos || []).length));
-      if (comPontos.length && !confirm(`${comPontos.map(nomeT).join(", ")} já ${comPontos.length > 1 ? "têm" : "tem"} pontos marcados. Substituir pelos do arquivo?`)) return;
+      if (comPontos.length && !await perguntaSimNao(`${comPontos.map(nomeT).join(", ")} já ${comPontos.length > 1 ? "têm" : "tem"} pontos marcados. Substituir pelos do arquivo?`)) return;
       const agora = new Date().toISOString();
       const novas = tids.map((id) => { const ant = coletas.find((c) => c.talhaoId === id); const fundos = new Set(((ant && ant.pontos) || []).filter((p) => p.profundo).map((p) => p.n)); return { id: (ant && ant.id) || idNovo(), tipo: "coleta", talhaoId: id, data: (ant && ant.data) || agora, atualizadoEm: agora, pontos: porTalhao[id].map((p) => (fundos.has(p.n) ? { ...p, profundo: true } : p)), origem: "kml", gridHa: null, gridHa2040: null, arquivo: arq.name, fixado: !!(ant && ant.fixado), fixadoEm: (ant && ant.fixadoEm) || null }; });
       onSalvar([...(solo || []).filter((c) => !(c.tipo === "coleta" && tids.includes(c.talhaoId))), ...novas]);
@@ -19816,8 +19882,8 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
       setMsg(`✓ ${pts.length - fora.length} pontos importados: ${tids.map((id) => `${nomeT(id)} (${porTalhao[id].length})`).join(", ")}.${fora.length ? ` ${fora.length} ${fora.length === 1 ? "ficou fora dos talhões do mapa e não entrou" : "ficaram fora dos talhões do mapa e não entraram"}.` : ""} Agora envie as análises em "Análise de solo" (Excel ou PDF, com o número do ponto): cada uma vai para o seu ponto e o mapa sai sozinho.`);
     } catch (err) { setMsg("Não consegui ler este arquivo. Envie o KML dos pontos (marcadores)."); }
   };
-  const limparPontos = () => {
-    if (!coleta || !confirm(`Apagar os ${coleta.pontos.length} pontos de coleta do talhão ${t.nome}?`)) return;
+  const limparPontos = async () => {
+    if (!coleta || !await perguntaSimNao(`Apagar os ${coleta.pontos.length} pontos de coleta do talhão ${t.nome}?`)) return;
     onSalvar((solo || []).filter((c) => c.id !== coleta.id));
     setMarcando(false); setMsg("");
   };
@@ -19829,8 +19895,8 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
     if (navigator.share) navigator.share({ title: "Pontos de coleta de solo", text: texto }).catch(() => {});
     else { try { navigator.clipboard.writeText(texto); setMsg("✓ Lista de pontos copiada."); } catch (e) { setMsg(texto); } }
   };
-  const excluir = (a) => {
-    if (!confirm(`Excluir a análise de ${fmtD(a.data)} do talhão ${t ? t.nome : ""}?`)) return;
+  const excluir = async (a) => {
+    if (!await perguntaSimNao(`Excluir a análise de ${fmtD(a.data)} do talhão ${t ? t.nome : ""}?`)) return;
     onSalvar((solo || []).filter((x) => x.id !== a.id));
     registrar && registrar("Análise de solo excluída", `${t ? t.nome : ""} · ${fmtD(a.data)}`);
   };
@@ -19961,7 +20027,7 @@ function SecaoSolo({ podeApagar, fazenda, kml, solo, usuario, consultor, naNuvem
             <div className="nao-imprimir" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
               {!coleta.fixado
                 ? <button onClick={() => fixarPontos(true)} style={{ padding: "9px 14px", background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 13 }}>✓ Pontos no lugar — começar a coleta</button>
-                : <><span style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 800 }}>🔒 Pontos fixados{coleta.fixadoEm ? ` em ${fmtD(coleta.fixadoEm)}` : ""} — não se mexem mais.</span>{consultor && <button onClick={() => { if (confirm("Liberar os pontos para ajuste de novo?")) fixarPontos(false); }} style={{ background: "transparent", border: "none", color: C.cinza, fontSize: 11.5, fontWeight: 700, textDecoration: "underline" }}>liberar ajuste</button>}</>}
+                : <><span style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 800 }}>🔒 Pontos fixados{coleta.fixadoEm ? ` em ${fmtD(coleta.fixadoEm)}` : ""} — não se mexem mais.</span>{consultor && <button onClick={async () => { if (await perguntaSimNao("Liberar os pontos para ajuste de novo?")) fixarPontos(false); }} style={{ background: "transparent", border: "none", color: C.cinza, fontSize: 11.5, fontWeight: 700, textDecoration: "underline" }}>liberar ajuste</button>}</>}
             </div>
           )}
         </div>
@@ -21127,9 +21193,9 @@ function ModalDivisaoTalhao({ talhao, poligono, partes, divisaoInicial, onFechar
       () => setMsg("Não consegui o GPS — toque no mapa."), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   };
   // 🚶 gravar andando: um ponto a cada 8 m com sinal bom (até ±25 m); ao parar, tira os pontos que não mudam a linha
-  const comecarAndar = () => {
+  const comecarAndar = async () => {
     if (!navigator.geolocation) { setMsg("Sem GPS neste aparelho."); return; }
-    if (pts.length && !confirm("Apagar os pontos marcados e gravar a divisa andando?")) return;
+    if (pts.length && !await perguntaSimNao("Apagar os pontos marcados e gravar a divisa andando?")) return;
     setPts([]); setAndando(true); setMsg("Gravando… ande pela divisa, de uma beirada até a outra.");
     vigia.current = navigator.geolocation.watchPosition((p) => {
       const g = [p.coords.longitude, p.coords.latitude], prec = p.coords.accuracy;
@@ -21938,7 +22004,7 @@ function ModalAcessoPonto({ funcionario, fazenda, garantirNoPonto, onSalvarFunci
     setOcupado(false);
   }
   async function tirar() {
-    if (!ac || !window.confirm(`Tirar o acesso do ponto de ${f.nome}? Ele não entra mais pelo celular (as batidas ficam).`)) return;
+    if (!ac || !await perguntaSimNao(`Tirar o acesso do ponto de ${f.nome}? Ele não entra mais pelo celular (as batidas ficam).`)) return;
     setOcupado(true);
     try { await Nuvem.apagarUsuario(ac.uid); } catch (e) {}
     const { acessoPonto, ...resto } = f;
@@ -22105,7 +22171,7 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
                         <div key={l.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, padding: "3px 0", borderTop: `1px solid ${C.fundo}` }}>
                           <span style={{ flex: 1 }}>{fmtD(l.dia)} · {((TIPOS_LANC_BANCO.find((x) => x[0] === l.tipo) || [])[1] || l.tipo)}{l.motivo ? ` — ${l.motivo}` : ""} <span style={{ color: C.cinza }}>({l.quem})</span></span>
                           <b style={{ color: l.min < 0 ? C.vermelho : C.verdeEscuro }}>{fmtSaldo(l.min)}</b>
-                          <button className="nao-imprimir" onClick={() => { if (window.confirm("Tirar este lançamento do banco de horas?")) salvarBanco({ lanc: (banco.lanc || []).filter((x) => x.id !== l.id) }, `${p.nome}: lançamento de ${fmtD(l.dia)} retirado`); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>✕</button>
+                          <button className="nao-imprimir" onClick={async () => { if (await perguntaSimNao("Tirar este lançamento do banco de horas?")) salvarBanco({ lanc: (banco.lanc || []).filter((x) => x.id !== l.id) }, `${p.nome}: lançamento de ${fmtD(l.dia)} retirado`); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, padding: 0 }}>✕</button>
                         </div>
                       ))}
                     </div>
@@ -22145,7 +22211,7 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
           {(cfg.feriados || []).filter((d) => d >= hoje.slice(0, 4) + "-01-01").map((d) => <span key={d} style={{ background: C.fundo, borderRadius: 8, padding: "3px 8px", fontSize: 12 }}>{fmtD(d)} <button onClick={() => onSalvarConfig({ ...cfg, feriados: (cfg.feriados || []).filter((x) => x !== d) })} style={{ background: "transparent", border: "none", color: C.vermelho, padding: 0, fontSize: 12 }}>✕</button></span>)}
         </div>
-        <button onClick={() => { if (window.confirm("Desligar o banco de horas? Os lançamentos ficam guardados e voltam se ligar de novo.")) salvarBanco({ ativo: false }, "desligado"); }} style={{ marginTop: 10, background: "transparent", border: "none", color: C.cinza, fontSize: 12, fontWeight: 700, padding: 0 }}>desligar o banco de horas</button>
+        <button onClick={async () => { if (await perguntaSimNao("Desligar o banco de horas? Os lançamentos ficam guardados e voltam se ligar de novo.")) salvarBanco({ ativo: false }, "desligado"); }} style={{ marginTop: 10, background: "transparent", border: "none", color: C.cinza, fontSize: 12, fontWeight: 700, padding: 0 }}>desligar o banco de horas</button>
       </div>
     </div>
   );
@@ -22403,7 +22469,7 @@ function PessoasPonto({ cfg, funcionarios, onSalvar }) {
           </div>
           <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>Sem senha, qualquer um bate por ele. A senha é simples, só para evitar engano.</div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            {form.id && <button onClick={() => { if (confirm(`Tirar ${form.nome} do ponto? As batidas dele continuam guardadas.`)) { salvar({ pessoas: pessoas.map((p) => (p.id === form.id ? { ...p, inativa: true } : p)) }); setForm(null); } }} style={{ padding: 10, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800 }}>Tirar</button>}
+            {form.id && <button onClick={async () => { if (await perguntaSimNao(`Tirar ${form.nome} do ponto? As batidas dele continuam guardadas.`)) { salvar({ pessoas: pessoas.map((p) => (p.id === form.id ? { ...p, inativa: true } : p)) }); setForm(null); } }} style={{ padding: 10, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800 }}>Tirar</button>}
             <button onClick={() => setForm(null)} style={{ flex: 1, padding: 10, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>Cancelar</button>
             <button disabled={!form.nome.trim()} onClick={() => { const dados = { nome: form.nome.trim(), funcao: form.funcao.trim(), pin: form.pin }; salvar({ pessoas: form.id ? pessoas.map((p) => (p.id === form.id ? { ...p, ...dados } : p)) : [...pessoas, { id: idNovo(), ...dados }] }); setForm(null); }} style={{ flex: 2, padding: 10, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: form.nome.trim() ? 1 : 0.5 }}>Salvar</button>
           </div>
@@ -22491,7 +22557,7 @@ function SecaoCotacaoPecas({ fazenda, usuario, maquinas, fornecedores, onSalvarF
   const cot = aberta ? (cotacoes || []).find((c) => c.id === aberta) : null;
   const salvarCot = (nova) => onSalvar((cotacoes || []).some((c) => c.id === nova.id) ? (cotacoes || []).map((c) => (c.id === nova.id ? nova : c)) : [...(cotacoes || []), nova]);
   if (cot) return <DetalheCotacao cot={cot} fazenda={fazenda} quem={quem} maquinas={maquinas} podeApagar={podeApagar} onVoltar={() => setAberta(null)} onSalvar={salvarCot}
-    onApagar={() => { if (confirm("Apagar esta cotação?")) { onSalvar((cotacoes || []).filter((c) => c.id !== cot.id)); setAberta(null); } }} />;
+    onApagar={async () => { if (await perguntaSimNao("Apagar esta cotação?")) { onSalvar((cotacoes || []).filter((c) => c.id !== cot.id)); setAberta(null); } }} />;
   const abertas = lista.filter((c) => c.status !== "fechada").length;
   return (
     <div>
@@ -22742,7 +22808,7 @@ function ManuaisMaquinas({ maquinas, onSalvarMaquinas }) {
                 {(m.manuais || []).map((mn) => (
                   <div key={mn.id} style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6 }}>
                     <a href={mn.url} target="_blank" rel="noreferrer" style={{ flex: 1, padding: "8px 10px", borderRadius: 8, background: C.verdeBg, color: C.verdeEscuro, fontWeight: 800, fontSize: 13, textDecoration: "none" }}>📘 {mn.nome}</a>
-                    <button onClick={() => { if (confirm(`Tirar "${mn.nome}"?`)) salvarManuais(m, (m.manuais || []).filter((x) => x.id !== mn.id)); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontWeight: 900 }}>✕</button>
+                    <button onClick={async () => { if (await perguntaSimNao(`Tirar "${mn.nome}"?`)) salvarManuais(m, (m.manuais || []).filter((x) => x.id !== mn.id)); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontWeight: 900 }}>✕</button>
                   </div>
                 ))}
                 <div style={{ background: C.fundo, borderRadius: 10, padding: 8 }}>
@@ -22844,7 +22910,7 @@ function SecaoDocumentos({ documentos, consultor, registrar, onSalvar }) {
             <span style={{ display: "block", fontSize: 12, color: C.cinza }}>{d.kb} KB · guardado em {fmtD((d.data || "").slice(0, 10))}</span>
           </button>
           {consultor && (
-            <button onClick={() => { if (confirm(`Remover "${d.nome}"?`)) { onSalvar(documentos.filter((x) => x.id !== d.id)); registrar && registrar("Documento removido", d.nome); } }}
+            <button onClick={async () => { if (await perguntaSimNao(`Remover "${d.nome}"?`)) { onSalvar(documentos.filter((x) => x.id !== d.id)); registrar && registrar("Documento removido", d.nome); } }}
               style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, flex: "none" }}>remover</button>
           )}
         </div>
@@ -26191,7 +26257,7 @@ function GuiaItem({ item, fotos, usuario, fazenda, naNuvem, consultor, onFotos, 
     } catch (err) { setEnviando("Não deu: " + String((err && err.message) || err)); }
   }
   async function apagar(f) {
-    if (!confirm("Tirar esta foto do guia?")) return;
+    if (!await perguntaSimNao("Tirar esta foto do guia?")) return;
     try { await Nuvem.guiaFotoApagar(f.id); onFotos && onFotos((fotos || []).filter((x) => x.id !== f.id)); } catch (err) { alert("Não deu: " + String((err && err.message) || err)); }
   }
   const tipo = GUIA_TIPOS.find((t) => t[0] === item.tipo) || ["", "", ""];
@@ -26899,7 +26965,7 @@ function FotosCampo({ fotos, onMudar, max = 3, jaUsado = 0, rotulo }) {
       for (const d of novas) {
         const a = await assinaturaDaFoto(d);
         const parecida = a && jaTem.some((b) => fotosParecidas(a, b));
-        if (!parecida || window.confirm("Esta foto parece igual a outra que já está aqui (mesmo lugar, mesmo ângulo). Colocar mesmo assim?")) { ficam.push(d); if (a) jaTem.push(a); }
+        if (!parecida || await perguntaSimNao("Esta foto parece igual a outra que já está aqui (mesmo lugar, mesmo ângulo). Colocar mesmo assim?")) { ficam.push(d); if (a) jaTem.push(a); }
       }
       if (!ficam.length) { setErro("Foto parecida não entrou."); return; }
       novas = ficam;
@@ -27480,8 +27546,8 @@ function ChatVisita({ fazenda, lavoura, kml, usuario, onFechar, onSalvar }) {
   const novoItem = (extra) => ({ id: idNovo(), hora: horaLocal(), talhaoId: tAtual ? tAtual.id : null, talhaoNome: tAtual ? tAtual.nome + (parteAtual ? ` (${parteAtual})` : "") : null, parteNome: parteAtual || null, fotos: [], texto: "", ...extra });
   const acrescentar = (it) => mudar((x) => ({ ...x, itens: [...x.itens, it] }));
   const mudarItem = (id, patch) => mudar((x) => ({ ...x, itens: x.itens.map((it) => (it.id === id ? { ...it, ...patch } : it)) }));
-  const tirarItem = (it) => {
-    if (!window.confirm("Tirar este item da visita?")) return;
+  const tirarItem = async (it) => {
+    if (!await perguntaSimNao("Tirar este item da visita?")) return;
     if (it.tipo === "audio") idbDel(kVisitaAudio(fid, it.id));
     mudar((x) => ({ ...x, itens: x.itens.filter((y) => y.id !== it.id) }));
   };
@@ -27566,7 +27632,7 @@ function ChatVisita({ fazenda, lavoura, kml, usuario, onFechar, onSalvar }) {
     salvarAgora(); onFechar();
   };
   const descartar = async () => {
-    if (!window.confirm("Descartar esta visita inteira, com fotos, textos e áudios? Não dá para desfazer.")) return;
+    if (!await perguntaSimNao("Descartar esta visita inteira, com fotos, textos e áudios? Não dá para desfazer.")) return;
     const v = dRef.current;
     await apagarAudiosVisita(fid, v ? v.itens : []); await idbDel(kVisitaRascunho(fid)); avisarVisitaMudou();
     onFechar();
@@ -27575,7 +27641,7 @@ function ChatVisita({ fazenda, lavoura, kml, usuario, onFechar, onSalvar }) {
   const naoEntendidos = d ? d.itens.filter((it) => it.tipo === "audio" && it.estado === "naoEntendeu" && !String(it.texto || "").trim()) : [];
   async function finalizar() {
     const v = dRef.current; if (!v || !v.itens.length || pendentes.length) return;
-    if (naoEntendidos.length && !window.confirm(`${naoEntendidos.length} áudio${naoEntendidos.length === 1 ? "" : "s"} não ${naoEntendidos.length === 1 ? "virou" : "viraram"} texto e ${naoEntendidos.length === 1 ? "fica" : "ficam"} fora do relatório (dá para escrever o que falou no lugar). Finalizar assim?`)) return;
+    if (naoEntendidos.length && !await perguntaSimNao(`${naoEntendidos.length} áudio${naoEntendidos.length === 1 ? "" : "s"} não ${naoEntendidos.length === 1 ? "virou" : "viraram"} texto e ${naoEntendidos.length === 1 ? "fica" : "ficam"} fora do relatório (dá para escrever o que falou no lugar). Finalizar assim?`)) return;
     const final = montarVisitaFinal(v.itens, v.grupos, talhoes, lavoura);
     if (!final.itens.length) { setMsg("Nada para pôr no relatório ainda."); return; }
     onSalvar({ data: diaLocal(new Date(v.inicio || Date.now())), tecnico: (usuario && usuario.nomeUsuario) || "Técnico", inicio: v.inicio || null, ...final });
@@ -28186,9 +28252,9 @@ function MonitoramentoPragas({ fazenda, lavoura, kml, usuario, onFechar, onSalva
     const r = resumoRascunhoMon(d, talhoes);
     setMsg(`✓ Continuando o monitoramento do ${r ? r.talhao : "talhão"}: ${r ? r.pontos : 0} ponto(s) recuperado(s).`);
   };
-  const descartarRasc = (d) => {
+  const descartarRasc = async (d) => {
     const r = resumoRascunhoMon(d, talhoes);
-    if (!confirm(`Descartar o monitoramento não terminado do ${r ? r.talhao : "talhão"} (${r ? r.pontos : 0} pontos)? Não dá para desfazer.`)) return;
+    if (!await perguntaSimNao(`Descartar o monitoramento não terminado do ${r ? r.talhao : "talhão"} (${r ? r.pontos : 0} pontos)? Não dá para desfazer.`)) return;
     idbDel(d._k); setRascunhos((l) => l.filter((x) => x._k !== d._k));
   };
   const escolherTalhao = (tid) => {
@@ -28735,7 +28801,7 @@ function Armadilhas({ fazenda, kml, visitas, usuario, consultor, podeApagar, onS
     setNova(false); setMsg("");
   };
   const mover = (a, lat, lng) => { onSalvar((visitas || []).map((v) => (v.id === a.id ? { ...v, lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) } : v))); setMovendo(null); };
-  const tirar = (a) => { if (!confirm(`Tirar a armadilha ${a.nome}? As contagens dela ficam guardadas no histórico.`)) return; onSalvar((visitas || []).filter((v) => v.id !== a.id)); };
+  const tirar = async (a) => { if (!await perguntaSimNao(`Tirar a armadilha ${a.nome}? As contagens dela ficam guardadas no histórico.`)) return; onSalvar((visitas || []).filter((v) => v.id !== a.id)); };
   const abrirContagem = (a) => { setContando(contando === a.id ? null : a.id); setQtd(""); setDataCont(hojeISO()); setObsCont(""); setMsg(""); };
   const salvarContagem = (a) => {
     if (qtd === "" || !(num(qtd) >= 0)) { setMsg("Digite quantos insetos encontrou (0 se nenhum)."); return; }
@@ -28930,7 +28996,7 @@ function SecaoVisitas({ podeApagar, fazenda, lavoura, kml, visitas, consultor, u
         {podeEditar && (num(v.audiosPendentes) > 0
           ? <span style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, alignSelf: "center" }}>⏳ Ainda transcrevendo áudios — dá para editar quando terminar.</span>
           : <button onClick={() => setEditandoVisita(true)} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "6px 12px", fontWeight: 800, fontSize: 12 }}>✏️ Editar esta visita</button>)}
-        {podeApagar && <button onClick={() => { if (confirm(`Apagar ${rotulo} de vez? Não dá para desfazer.`)) { onSalvar(visitas.filter((x) => x.id !== v.id)); setAberta(null); } }} style={{ background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 8, padding: "6px 12px", fontWeight: 800, fontSize: 12 }}>🗑 Apagar {rotulo}</button>}
+        {podeApagar && <button onClick={async () => { if (await perguntaSimNao(`Apagar ${rotulo} de vez? Não dá para desfazer.`)) { onSalvar(visitas.filter((x) => x.id !== v.id)); setAberta(null); } }} style={{ background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 8, padding: "6px 12px", fontWeight: 800, fontSize: 12 }}>🗑 Apagar {rotulo}</button>}
       </div>
     ) : null;
     const modalEditar = editandoVisita && podeEditar ? (
@@ -29140,7 +29206,7 @@ function ModalEditarVisita({ visita, onFechar, onSalvar }) {
             <span style={{ display: "flex", gap: 4 }}>
               {i > 0 && botaoMini("▲", () => mover(i, -1))}
               {i < itens.length - 1 && botaoMini("▼", () => mover(i, 1))}
-              {botaoMini("tirar", () => { if (confirm(`Tirar a observação "${it.titulo || i + 1}" do relatório?`)) setItens(itens.filter((_, j) => j !== i)); }, C.vermelho)}
+              {botaoMini("tirar", async () => { if (await perguntaSimNao(`Tirar a observação "${it.titulo || i + 1}" do relatório?`)) setItens(itens.filter((_, j) => j !== i)); }, C.vermelho)}
             </span>
           </div>
           <input value={it.titulo} onChange={(e) => setItem(i, "titulo", e.target.value)} placeholder="Título da observação" />
@@ -30524,9 +30590,9 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
   const duplicarDe = (origem) => { const l = lerChave(origem); if (l && l.length) { setPassos(clonar(l)); setMsg("✓ Manejo duplicado. Ajuste o que for diferente neste talhão."); } };
   const temProgramaProprio = (esc) => !!lerChave(chaveCultura + `:${esc}`);
   // limpa o programa em tela (do talhão escolhido ou da cultura inteira): fica vazio até alguém montar de novo
-  const limparTudo = () => {
+  const limparTudo = async () => {
     const alvo = escopo === "cultura" ? `da cultura ${cultura} inteira` : `deste talhão`;
-    if (!confirm(`Limpar todos os ${passos.length} passos do programa ${alvo}? Ele fica vazio — depois dá para montar de novo ou duplicar de outro talhão.`)) return;
+    if (!await perguntaSimNao(`Limpar todos os ${passos.length} passos do programa ${alvo}? Ele fica vazio — depois dá para montar de novo ou duplicar de outro talhão.`)) return;
     setPassos([]); setMsg(`🧹 Programa ${alvo} limpo. Monte os passos de novo ou duplique de outro talhão.`);
     registrar && registrar("Programa de insumos limpo", `${cultura}${escopo === "cultura" ? "" : ` · ${nomeEscopo((escopos || []).find((e) => e.id === escopo) || { t: { nome: escopo } })}`}`);
   };
@@ -31371,9 +31437,9 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
       ((dadosEx.produtosReais || []).length ? ` · gasto real informado` : ""));
   };
   // execução marcada errada (ou de teste): sai, e a recomendação volta a ficar pendente naquele talhão
-  const desfazerExecucao = (apl, tid) => {
+  const desfazerExecucao = async (apl, tid) => {
     const t = (fazenda.talhoes || []).find((x) => x.id === tid);
-    if (!confirm(`Desfazer a execução de ${apl.tipo} em ${t ? t.nome : "talhão"}? O talhão volta a ficar pendente e o estoque volta.`)) return;
+    if (!await perguntaSimNao(`Desfazer a execução de ${apl.tipo} em ${t ? t.nome : "talhão"}? O talhão volta a ficar pendente e o estoque volta.`)) return;
     onSalvar(apls.map((x) => { if (x.id !== apl.id) return x; const ex = { ...(x.execucoes || {}) }; delete ex[tid]; return { ...x, execucoes: ex }; }));
     registrar && registrar("Execução desfeita", `${t ? t.nome : ""} · ${apl.tipo}`);
   };
@@ -31715,7 +31781,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
               <div className="nao-imprimir" style={{ display: "flex", gap: 14, marginTop: 8 }}>
                 <button onClick={() => setModal(a)}
                   style={{ background: "transparent", border: "none", color: C.navy, fontSize: 13, fontWeight: 800, padding: 0 }}>✏️ Editar recomendação</button>
-                <button onClick={() => { if (confirm("Excluir esta recomendação?")) { onSalvar(apls.filter((x) => x.id !== a.id)); registrar && registrar(`${mod.nome} excluída`, `${a.tipo}${a.alvo ? ` (${a.alvo})` : ""} de ${fmtD(a.dataRecomendada)}`); } }}
+                <button onClick={async () => { if (await perguntaSimNao("Excluir esta recomendação?")) { onSalvar(apls.filter((x) => x.id !== a.id)); registrar && registrar(`${mod.nome} excluída`, `${a.tipo}${a.alvo ? ` (${a.alvo})` : ""} de ${fmtD(a.dataRecomendada)}`); } }}
                   style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 13, padding: 0 }}>Excluir recomendação</button>
               </div>
             )}
@@ -33571,7 +33637,7 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
         <div style={{ background: C.amareloBg, borderLeft: `4px solid ${C.amarelo}`, borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 4 }}>
           <b style={{ color: C.amarelo }}>Já tem talhão executado.</b> Produtos, doses e talhões ficam travados — mexer neles
           mudaria o estoque de uma aplicação que já foi feita. Data, bico, pulverizador e observação você ainda pode corrigir.
-          <button onClick={() => { if (confirm("Liberar a edição de produtos, doses e talhões desta recomendação já executada?\n\nO estoque é recalculado com a receita nova (também nos talhões já feitos) e a alteração fica registrada na recomendação.")) setLiberarEdicao(true); }}
+          <button onClick={async () => { if (await perguntaSimNao("Liberar a edição de produtos, doses e talhões desta recomendação já executada?\n\nO estoque é recalculado com a receita nova (também nos talhões já feitos) e a alteração fica registrada na recomendação.")) setLiberarEdicao(true); }}
             style={{ display: "block", marginTop: 8, padding: "9px 12px", borderRadius: 10, border: "none", background: C.navy, color: "#fff", fontWeight: 800, fontSize: 13 }}>✏️ Liberar edição mesmo assim</button>
         </div>
       )}
@@ -34740,8 +34806,8 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
     limparForm(); setFContorno(null); setFUltimoDia(false);
   }
   // fecha o talhão sem inventar hectares: a média fica pelo que foi colhido de verdade
-  function fecharTalhao(t, r) {
-    if (!confirm(`Fechar ${t.nome} com ${fmtN(r.areaColhida)} ha colhidos (cadastro: ${fmtN(r.areaTal)} ha)? A média por hectare fica pelos ${fmtN(r.areaColhida)} ha colhidos.`)) return;
+  async function fecharTalhao(t, r) {
+    if (!await perguntaSimNao(`Fechar ${t.nome} com ${fmtN(r.areaColhida)} ha colhidos (cadastro: ${fmtN(r.areaTal)} ha)? A média por hectare fica pelos ${fmtN(r.areaColhida)} ha colhidos.`)) return;
     onSalvar([...lista, { id: idNovo(), tipo: "fechamento", cultura, talhaoId: t.id, data: fData, quem }]);
     registrar("Colheita — talhão fechado", `${cultura} · ${t.nome} · ${fmtN(r.areaColhida)} de ${fmtN(r.areaTal)} ha`);
   }
@@ -34805,8 +34871,8 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
     }
     setVozConfirma(null);
   }
-  function excluir(item) {
-    if (!confirm("Excluir este lançamento?")) return;
+  async function excluir(item) {
+    if (!await perguntaSimNao("Excluir este lançamento?")) return;
     onSalvar(lista.filter((c) => c.id !== item.id));
   }
 
@@ -35970,7 +36036,7 @@ function SecaoChuva({ fazenda, safra, kml, chuvas, lavoura, consultor, usuario, 
               <span style={{ fontSize: 12, color: C.cinza }}>{c.quem}{c.local ? ` · ${c.local}` : ""}</span>
               <span style={{ display: "flex", gap: 2 }}>
                 <button onClick={() => setModal(c)} title="corrigir" style={{ background: "transparent", border: "none", color: C.navy, fontSize: 14, padding: "0 4px" }}>✏️</button>
-                <button onClick={() => { if (confirm("Excluir este lançamento de chuva?")) { onSalvar(chuvas.filter((x) => x.id !== c.id)); registrar && registrar("Chuva excluída", `${fmtN(num(c.mm))} mm de ${fmtD(c.data)}${c.local ? ` · ${c.local}` : ""} · por ${(usuario && usuario.nomeUsuario) || ""}`); } }}
+                <button onClick={async () => { if (await perguntaSimNao("Excluir este lançamento de chuva?")) { onSalvar(chuvas.filter((x) => x.id !== c.id)); registrar && registrar("Chuva excluída", `${fmtN(num(c.mm))} mm de ${fmtD(c.data)}${c.local ? ` · ${c.local}` : ""} · por ${(usuario && usuario.nomeUsuario) || ""}`); } }}
                   style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 13, padding: "0 2px" }}>✕</button>
               </span>
             </div>
