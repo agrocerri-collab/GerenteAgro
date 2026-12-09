@@ -10762,7 +10762,7 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
         </div>
       )}
 
-      {prog.length === 0 && <Vazio icone="carrinho" titulo="Nenhuma compra lançada" texto="Lance o que foi comprado: o estoque nasce daqui e se desconta sozinho a cada aplicação." />}
+      {prog.length === 0 && <Vazio icone="carrinho" titulo="Nenhuma compra lançada" texto="As compras entram sozinhas quando a nota fiscal é lançada (Financeiro → Notas fiscais), ou lance à mão nos botões acima. O estoque nasce daqui e desconta sozinho a cada aplicação." />}
       {prog.length > 0 && visiveis.length === 0 && (
         <div style={{ textAlign: "center", color: C.cinza, padding: 30 }}>Nenhuma compra com este filtro.</div>
       )}
@@ -29138,7 +29138,7 @@ function SecaoVisitas({ podeApagar, fazenda, lavoura, kml, visitas, consultor, u
               </button>
             </div>
           )}
-          {soVisitas.length === 0 && <Vazio icone="visita" titulo="Nenhuma visita registrada" texto="Registre o que viu no campo, com fotos: praga, doença, daninha, estádio da lavoura. Vira relatório em PDF na hora." />}
+          {soVisitas.length === 0 && <Vazio icone="visita" titulo="Nenhuma visita registrada" texto="Toque no botão verde aqui em cima e registre o que viu no campo, com fotos: praga, doença, daninha, estádio da lavoura. Vira relatório em PDF na hora." />}
           {soVisitas.slice().reverse().map((v) => (
             <button key={v.id} onClick={() => setAberta(v.id)} style={{
               width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${C.navy}`,
@@ -29252,7 +29252,7 @@ function SecaoVisitas({ podeApagar, fazenda, lavoura, kml, visitas, consultor, u
               </div>
             );
           })()}
-          {monitoramentos.length === 0 && <Vazio icone="praga" titulo="Nenhum monitoramento registrado" texto="Escolha o talhão, marque os pontos e conte as pragas — o app compara com o nível de controle e avisa." compacto />}
+          {monitoramentos.length === 0 && <Vazio icone="praga" titulo="Nenhum monitoramento registrado" texto="Toque no botão verde 🐛 Novo monitoramento, aqui em cima: escolha o talhão, marque os pontos e conte as pragas — o app compara com o nível de controle e avisa." compacto />}
           {monitoramentos.slice().reverse().map((m) => {
             const q = quadroPragas(m).filter((x) => x.com > 0).sort((a, b) => (m.metodo === "pano" ? b.media - a.media : b.pct - a.pct));
             const acima = pragasAcima(fazenda, m);
@@ -31720,7 +31720,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
         </div>
       )}
 
-      {daTela.length === 0 && <Vazio icone="trator" titulo={`Nenhuma recomendação de ${mod.nome.toLowerCase()}`} texto="A recomendação nasce aqui, com produto, dose e talhão; o operador marca Feito e o estoque desconta sozinho." />}
+      {daTela.length === 0 && <Vazio icone="trator" titulo={`Nenhuma recomendação de ${mod.nome.toLowerCase()}`} texto="A recomendação nasce no botão verde + Nova recomendação, aqui em cima, com produto, dose e talhão; quem aplica marca Feito e o estoque desconta sozinho." />}
 
       {daTela.length > 0 && listaFiltrada.length === 0 && (
         <div style={{ textAlign: "center", color: C.cinza, padding: 30 }}>
@@ -36122,7 +36122,7 @@ function SecaoChuva({ fazenda, safra, kml, chuvas, lavoura, consultor, usuario, 
       )}
 
       {ordenadas.length === 0 && (
-        <Vazio icone="chuva" titulo="Nenhuma chuva lançada ainda" texto="O pessoal da fazenda lança aqui a leitura do pluviômetro. Com a posição dos pluviômetros, o mapa de chuva aparece sozinho." acao="+ Lançar chuva" aoClicar={() => setModal(true)} />
+        <Vazio icone="chuva" titulo="Nenhuma chuva lançada ainda" texto="Toque em 🌧️ + Lançar chuva, aqui em cima, para lançar a leitura do pluviômetro (dá para falar no 🎤). Com a posição dos pluviômetros, o mapa de chuva aparece sozinho." acao="+ Lançar chuva" aoClicar={() => setModal(true)} />
       )}
 
       {ordenadas.length > 0 && (
