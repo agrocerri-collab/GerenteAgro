@@ -289,6 +289,38 @@ function PerguntaGlobal() {
   );
 }
 
+// ---------- Novidades (Daniel 08/12/2026, melhoria 4) ----------
+// Aparece UMA vez por aparelho no início da fazenda; trocar o id quando houver novidade nova para mostrar de novo.
+// Só texto aqui (constante de módulo não pode chamar função do app — ver armadilha das constantes no topo).
+const NOVIDADES = {
+  id: "2026-12-08",
+  itens: [
+    ["🔎", "Busca no alto da fazenda", "Escreva ou fale o que quer fazer (chuva, nota, lagarta, abastecer…) e o app leva até a tela."],
+    ["?", "Ajuda em cada tela", "Toque no ? lá em cima e o assistente explica como usar aquela tela."],
+    ["🛑", "Perguntas mais claras", "Na hora de apagar, os botões dizem o que fazem: \"Sim, apagar\" em vermelho e \"Não, voltar\"."],
+    ["📦", "Caminho do produto", "No Estoque, toque no produto para ver: pedido → nota → chegou → usado, e onde está parado."],
+    ["🔄", "Sem recarregar no meio do serviço", "Quando sair versão nova, aparece um botão para atualizar quando você terminar."],
+  ],
+};
+const CHAVE_NOVIDADES = "agrocr:novidades-vistas";
+function CartaoNovidades() {
+  const [visto, setVisto] = useState(() => { try { return localStorage.getItem(CHAVE_NOVIDADES) === NOVIDADES.id; } catch (e) { return true; } });
+  if (visto) return null;
+  const fechar = () => { try { localStorage.setItem(CHAVE_NOVIDADES, NOVIDADES.id); } catch (e) {} setVisto(true); };
+  return (
+    <div className="nao-imprimir" style={{ background: C.verdeBg, border: `1.5px solid ${C.verde}`, borderRadius: 14, padding: "12px 14px", marginBottom: 12 }}>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 16, marginBottom: 6 }}>✨ Novidades no aplicativo</div>
+      {NOVIDADES.itens.map(([ico, tit, txt]) => (
+        <div key={tit} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "5px 0" }}>
+          <span style={{ flex: "none", width: 26, textAlign: "center", fontSize: 18, fontWeight: 900, color: C.navy }}>{ico}</span>
+          <span style={{ fontSize: 13.5, lineHeight: 1.35, color: C.navyEscuro }}><b>{tit}.</b> {txt}</span>
+        </div>
+      ))}
+      <button onClick={fechar} style={{ width: "100%", marginTop: 8, padding: 12, borderRadius: 10, border: "none", background: C.verde, color: "#fff", fontWeight: 900, fontSize: 15 }}>Entendi</button>
+    </div>
+  );
+}
+
 // ---------- Busca "O que você quer fazer?" na tela da fazenda (Daniel 08/12/2026, melhoria 1) ----------
 // Procura nas telas que a pessoa PODE ver (o menu já vem filtrado por Acessos): nome, descrição e palavras do dia a dia.
 const PALAVRAS_DESTINO = {
@@ -6884,6 +6916,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           consultor={consultor} naNuvem={naNuvem} veFinanceiro={veFinanceiro} compacto={secao === "inicio"} onAbrir={() => setSecao("passos")}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
+      {secao === "inicio" && <CartaoNovidades />}
       {secao === "inicio" && (
         <BuscaDaFazenda destinos={[...ICONES.map(([id, ico, titulo, sub]) => ({ id, tipo: "secao", ico, titulo, sub })), ...(veFinanceiro ? QUADROS_FIN.filter(([id]) => !ICONES.some((x) => x[0] === id)).map(([id, ico, titulo, sub]) => ({ id, tipo: "fin", ico, titulo, sub })) : [])]}
           aoIr={(d) => {
