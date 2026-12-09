@@ -7317,7 +7317,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
       )}
 
-      {secao === "fin" && veFinanceiro && abaFin === "prog" && <SecaoProgramacao usuario={usuario} notas={notas} onLancarBarter={veCustos ? (c) => gravar(kCusto(fazenda.id, safra), [...(custos || []), { id: idNovo(), ...c }], setCustos, custos) : null} abrirLeitura={abrirLerNota} prog={prog} talhoes={fazenda.talhoes} consultor={podePedidos} registrar={registrar} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores}
+      {secao === "fin" && veFinanceiro && abaFin === "prog" && <SecaoProgramacao usuario={usuario} notas={notas} entregas={entregas} onSalvarEntregas={(v) => gravar(kEnt(fazenda.id, safra), v, setEntregas, entregas)} onLancarBarter={veCustos ? (c) => gravar(kCusto(fazenda.id, safra), [...(custos || []), { id: idNovo(), ...c }], setCustos, custos) : null} abrirLeitura={abrirLerNota} prog={prog} talhoes={fazenda.talhoes} consultor={podePedidos} registrar={registrar} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores}
         produtosCatalogo={produtosCatalogo}
         rateio={(() => {
           // fazenda em grupo: dá para ratear a compra pelas irmãs, pela área
@@ -10802,7 +10802,26 @@ function doseDoComprado(itens, talhoes) {
   }
   return Object.values(g).map((x) => ({ ...x, porHa: x.areaHa > 0 ? x.qtd / x.areaHa : null })).sort((a, b) => a.produto.localeCompare(b.produto) || a.ciclo.localeCompare(b.ciclo));
 }
-function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFornecedores, produtosCatalogo, onSalvar, rateio, abrirLeitura, talhoes, onLancarBarter, usuario, notas }) {
+// Compra que JÁ CHEGOU (Daniel 09/12/2026): além da linha de compra (com preço, custo e pagamento), grava a
+// entrega no estoque na mesma hora — sem precisar ir ao Estoque "receber". Lote/validade vêm da compra (FIFO).
+function entregasDaChegada(itens, info, quem, fornecedores) {
+  return (itens || []).filter((it) => it && it.produto && num(it.qtd) > 0 && it.origem !== "anterior").map((it) => {
+    const n = normalizar(num(it.qtd), it.unidade);
+    const f = (fornecedores || []).find((x) => x.id === it.fornecedorId);
+    return { id: idNovo(), data: new Date().toISOString(), produto: it.produto, ciclo: it.ciclo || "Safra", base: n.base, qtd: Math.round(n.v * 1e6) / 1e6,
+      dataEntrega: (info && info.dataEntrega) || it.data || hojeISO(), quem: quem || "", notaId: "", nf: (info && info.nf) || "", validade: "", lote: "",
+      compraId: it.id || "", fornecedorId: it.fornecedorId || "", fornecedorNome: f ? f.nome : "", junto: "compra" };
+  });
+}
+
+function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFornecedores, produtosCatalogo, onSalvar, rateio, abrirLeitura, talhoes, onLancarBarter, usuario, notas, entregas, onSalvarEntregas }) {
+  const registrarChegada = (itens, info) => {
+    if (!onSalvarEntregas || !info) return;
+    const novas = entregasDaChegada(itens, info, (usuario && usuario.nomeUsuario) || "", fornecedores);
+    if (!novas.length) return;
+    onSalvarEntregas([...(entregas || []), ...novas]);
+    registrar && registrar("Compra que já chegou na fazenda", `${novas.map((e) => `${e.produto} +${fmtN(e.qtd)} ${e.base}`).join(", ")} · no estoque em ${fmtD(novas[0].dataEntrega)}${info.nf ? ` · NF ${info.nf}` : ""}`);
+  };
   const [modal, setModal] = useState(false);
   const [dividindo, setDividindo] = useState(null);   // compra a dividir entre safra e safrinha
   const [modalNota, setModalNota] = useState(false); // leitura de nota com IA
@@ -11235,13 +11254,14 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
       {rateando && rateio && <ModalRateioItens itens={rateando.itens} rateio={rateio} onConfirmar={aplicarRateio} onCancelar={() => { const { itens, resolver } = rateando; setRateando(null); resolver(itens); }} />}
       {modalNota && (
         <ModalLerNota produtosCatalogo={produtosCatalogo} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores} rateio={rateio} notas={notas} prog={prog} onFechar={() => setModalNota(false)}
-          onLancar={async (novos, meta, quererRateio, estoqueAntigo) => {
+          onLancar={async (novos, meta, quererRateio, estoqueAntigo, jaChegou) => {
             let itens = novos.map((n) => ({ id: idNovo(), ...n }));
             if (quererRateio) { setModalNota(false); itens = await ratearPeloGrupo(itens); }
             setModalNota(false);
             const listaFinal = await lancarConferindo(itens);
             if (!listaFinal) return;
             onSalvar(listaFinal);
+            if (jaChegou && !estoqueAntigo) registrarChegada(itens, { dataEntrega: jaChegou.dataEntrega, nf: meta.numeroNota || "" });
             registrar && registrar(estoqueAntigo ? "Estoque antigo lançado por IA" : "Compras lançadas por IA", `${novos.length} itens${meta.numeroNota ? ` · NF ${meta.numeroNota}` : ""}${meta.fornecedor ? ` · ${meta.fornecedor}` : ""}${quererRateio ? " · rateadas pelo grupo" : ""}`);
             setModalNota(false);
           }} />
@@ -11257,13 +11277,14 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
       {modal && (
         <ModalCompra inicial={modal === true ? null : modal} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores} produtosCatalogo={produtosCatalogo} rateio={modal === true ? rateio : null} onFechar={() => setModal(false)}
           onSalvar={async (itemBruto) => {
-            const { __ratear, ...item } = itemBruto;
+            const { __ratear, __jaChegou, ...item } = itemBruto;
             const novo = modal === true;
             let itensAqui = [{ id: idNovo(), ...item }];
             if (novo && __ratear) { setModal(false); itensAqui = await ratearPeloGrupo(itensAqui); }
             let listaFinal = null;
             if (novo) { setModal(false); listaFinal = await lancarConferindo(itensAqui); if (!listaFinal) return; }
             onSalvar(novo ? listaFinal : prog.map((x) => (x.id === modal.id ? { ...x, ...item } : x)));
+            if (novo && __jaChegou) registrarChegada(itensAqui, __jaChegou);
             registrar && registrar(novo ? "Compra lançada" : "Compra editada",
               !novo && Math.abs(num(modal.qtd) - num(item.qtd)) > 1e-9
                 ? `${item.produto} · de ${fmtN(num(modal.qtd))} para ${fmtN(num(item.qtd))} ${item.unidade}`
@@ -32935,6 +32956,8 @@ async function lerPlanilhaComoTexto(arquivo) {
 function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, rateio, onFechar, onLancar, notas, prog }) {
   const [quererRateio, setQuererRateio] = useState(false);
   const [estoqueAntigo, setEstoqueAntigo] = useState(false);   // a lista é o que JÁ está na fazenda (sem custo novo)
+  const [jaChegou, setJaChegou] = useState(false);   // compra que já está na fazenda: lança a entrega junto
+  const [dataChegou, setDataChegou] = useState(hojeISO());
   const [foto, setFoto] = useState(null);
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
@@ -33095,9 +33118,16 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
           <div>
             <label>O que é esta lista?</label>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              <button onClick={() => setEstoqueAntigo(false)} style={chipP(!estoqueAntigo)}>🛒 Compra nova</button>
-              <button onClick={() => setEstoqueAntigo(true)} style={chipP(estoqueAntigo)}>📦 Estoque antigo (já está na fazenda)</button>
+              <button onClick={() => { setEstoqueAntigo(false); setJaChegou(false); }} style={chipP(!estoqueAntigo && !jaChegou)}>🛒 Pedido — vai chegar</button>
+              <button onClick={() => { setEstoqueAntigo(false); setJaChegou(true); }} style={chipP(!estoqueAntigo && jaChegou)}>✅ Já chegou na fazenda</button>
+              <button onClick={() => { setEstoqueAntigo(true); setJaChegou(false); }} style={chipP(estoqueAntigo)}>📦 Estoque antigo</button>
             </div>
+            {!estoqueAntigo && jaChegou && (
+              <div style={{ marginTop: 4 }}>
+                <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>Entra na compra (com preço e custo) e já no estoque, sem precisar receber depois.</div>
+                <label>Chegou na fazenda em</label><input type="date" value={dataChegou} onChange={(e) => setDataChegou(e.target.value)} />
+              </div>
+            )}
             {estoqueAntigo && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 3 }}>Entra como "estoque anterior": já conta como entregue, sem preço, sem vencimento e sem custo novo.</div>}
           </div>
           {rateio && (
@@ -33176,7 +33206,7 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
               preco: barter ? null : (num(it.preco) || null), data: meta.data, ciclo, cultura, fornecedorId: fornFinal || "", origem: "compra",
               barter, pagamento: barter ? "" : pagamento, vencimento: barter || pagamento === "À vista" ? "" : vencimento,
               obs: [meta.numeroNota ? `NF ${meta.numeroNota}` : "", meta.fornecedor].filter(Boolean).join(" · "),
-            })), meta, quererRateio, estoqueAntigo);
+            })), meta, quererRateio && !jaChegou, estoqueAntigo, !estoqueAntigo && jaChegou ? { dataEntrega: dataChegou || meta.data || hojeISO() } : null);
           }} style={{ width: "100%", marginTop: 8, padding: 14, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 15, opacity: escolhidos.length ? 1 : 0.5 }}>
             {notaJaLancada(meta.numeroNota, notas, prog) ? `Lançar mesmo assim (vai duplicar a NF ${meta.numeroNota})` : `✓ Lançar ${escolhidos.length} ${escolhidos.length === 1 ? "item" : "itens"} nas compras`}
           </button>
@@ -33598,6 +33628,10 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
   const [cultura, setCultura] = useState(i.cultura || "");
   const [fornecedorId, setFornecedorId] = useState(i.fornecedorId || "");
   const [origem, setOrigem] = useState(i.origem || "compra");
+  const [chegou, setChegou] = useState(false);            // compra nova que já está na fazenda (só ao lançar)
+  const [dataChegou, setDataChegou] = useState(hojeISO());
+  const [nfChegou, setNfChegou] = useState("");
+  const modoCompra = origem === "anterior" ? "anterior" : chegou ? "chegou" : "pedido";
   const [barter, setBarter] = useState(!!i.barter);
   const [pagamento, setPagamento] = useState(i.pagamento || "");
   const [vencimento, setVencimento] = useState(i.vencimento || "");
@@ -33611,16 +33645,29 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
   const [formForn, setFormForn] = useState(null);   // {modo:'novo'|'editar', nome, whats}
   return (
     <Modal titulo={inicial ? "Editar item comprado" : "Lançar item comprado"} onFechar={onFechar}>
-      <label style={{ marginTop: 0 }}>De onde vem</label>
-      <div style={{ display: "flex", gap: 6 }}>
-        {[["compra", "Compra nova (vai ser entregue)"], ["anterior", "Estoque da safra anterior (já na fazenda)"]].map(([id, rot]) => (
-          <button key={id} onClick={() => setOrigem(id)} style={{
-            flex: 1, padding: "9px 6px", borderRadius: 10, fontWeight: 800, fontSize: 12,
-            background: origem === id ? C.navy : "#fff", color: origem === id ? "#fff" : C.cinza,
-            border: `1.5px solid ${origem === id ? C.navy : C.borda}`,
-          }}>{rot}</button>
-        ))}
+      <label style={{ marginTop: 0 }}>O que é esta compra?</label>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {[["pedido", "🛒", "Pedido — vai chegar", "A revenda ainda vai entregar. Você recebe no Estoque quando chegar."],
+          ...(inicial ? [] : [["chegou", "✅", "Compra que já chegou", "Já está na fazenda: entra no estoque agora, com preço e custo."]]),
+          ["anterior", "📦", "Estoque antigo (safra anterior)", "Já estava na fazenda. Sem custo novo."]].map(([id, ico, tit, sub]) => {
+          const on = modoCompra === id;
+          return (
+            <button key={id} onClick={() => { setOrigem(id === "anterior" ? "anterior" : "compra"); setChegou(id === "chegou"); }} style={{
+              display: "flex", alignItems: "center", gap: 10, textAlign: "left", padding: "9px 11px", borderRadius: 12,
+              background: on ? C.navy : "#fff", border: `1.5px solid ${on ? C.navy : C.borda}`,
+            }}>
+              <span style={{ fontSize: 22, flex: "none" }}>{ico}</span>
+              <span><b style={{ color: on ? "#fff" : C.navy, fontSize: 14 }}>{tit}</b><br /><span style={{ fontSize: 11.5, color: on ? "#DDE6F0" : C.cinza }}>{sub}</span></span>
+            </button>
+          );
+        })}
       </div>
+      {modoCompra === "chegou" && (
+        <div style={{ display: "flex", gap: 8, background: C.verdeBg, borderRadius: 10, padding: "4px 10px 10px", marginTop: 6 }}>
+          <div style={{ flex: 1 }}><label>Chegou na fazenda em</label><input type="date" value={dataChegou} onChange={(e) => setDataChegou(e.target.value)} /></div>
+          <div style={{ flex: 1 }}><label>Nº da nota (opcional)</label><input inputMode="numeric" value={nfChegou} onChange={(e) => setNfChegou(e.target.value)} placeholder="ex.: 12345" /></div>
+        </div>
+      )}
       <label>Produto</label>
       {/* banco de insumos AgroCR + tudo que já foi lançado em QUALQUER
           fazenda; ao escolher um conhecido, categoria e unidade vêm juntas */}
@@ -33781,7 +33828,7 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
       </div>
       <label>Observação (opcional)</label>
       <input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: NF 1234…" />
-      {rateio && origem === "compra" && (
+      {rateio && origem === "compra" && !chegou && (
         <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer", fontWeight: 400, color: C.navyEscuro, background: C.verdeBg, borderRadius: 10, padding: "10px 12px" }}>
           <input type="checkbox" checked={ratear} onChange={(e) => setRatear(e.target.checked)} style={{ width: "auto", marginTop: 2 }} />
           <span>
@@ -33808,7 +33855,8 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
         sementesPorBag: ehSemente && unidade === "bag" && num(sementesPorBag) > 0 ? num(sementesPorBag) : null,
         mlPorDose: unidade === "dose" && num(mlPorDose) > 0 ? num(mlPorDose) : null,
         pms: ehSemente && unidade === "kg" && num(pms) > 0 ? num(pms) : null,
-        __ratear: ratear && origem === "compra",
+        __ratear: ratear && origem === "compra" && !chegou,
+        __jaChegou: !inicial && origem === "compra" && chegou ? { dataEntrega: dataChegou || data, nf: nfChegou.trim() } : null,
       })} />
     </Modal>
   );
