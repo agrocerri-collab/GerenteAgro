@@ -8594,6 +8594,8 @@ function PrimeirosPassos({ fazenda, lavoura, apls, prog, custos, maquinas, kml, 
 // Regra do Daniel: 1ª fungicida aos 25 DAE, as seguintes a cada 15 dias, da
 // emergência até o fim do ciclo. Conta só o que foi EXECUTADO no talhão.
 const FUNG_PRIMEIRA_DAE = 25, FUNG_INTERVALO = 15, FUNG_FIM_DAE = 130;
+// o ÚLTIMO fungicida tem que ser até 25 dias antes da colheita prevista (Daniel 08/12/2026)
+const FUNG_ANTES_COLHEITA = 25;
 // Programa de fungicida por cultura: 1ª aplicação (DAE), intervalo entre elas (dias) e fim do ciclo (DAE).
 // Soja é a regra do Daniel; milho e algodão vêm com um padrão de partida e se ajustam por fazenda em 🛡️ Fungicidas.
 const FUNG_PADRAO = { Soja: { primeira: 25, intervalo: 15, fim: 130 }, Milho: { primeira: 25, intervalo: 15, fim: 110 }, Algodão: { primeira: 30, intervalo: 14, fim: 180 } };
@@ -8601,7 +8603,7 @@ const regraFungicida = (fazenda, cultura) => {
   const base = FUNG_PADRAO[cultura] || FUNG_PADRAO.Soja;
   const propria = ((fazenda && fazenda.fungicidas) || {})[cultura] || {};
   const n = (v, p) => (num(v) > 0 ? num(v) : p);
-  return { primeira: n(propria.primeira, base.primeira), intervalo: n(propria.intervalo, base.intervalo), fim: n(propria.fim, base.fim) };
+  return { primeira: n(propria.primeira, base.primeira), intervalo: n(propria.intervalo, base.intervalo), fim: n(propria.fim, base.fim), antesColheita: n(propria.antesColheita, FUNG_ANTES_COLHEITA) };
 };
 const diasEntreISO = (de, ate) => Math.round((new Date(ate + "T12:00:00") - new Date(de + "T12:00:00")) / 86400000);
 // Monitoramento de pragas: intervalo por cultura (Daniel) — algodão 7 dias, soja/milho/demais 10
@@ -8631,7 +8633,8 @@ function resumoFungicidas(fazenda, apls, lavoura, hoje) {
     if (!lv) continue;
     // talhão plantado em partes (A/B): cada parte tem a sua emergência e o seu calendário
     const pl = partesDaLavoura(lv, t, hoje).filter((p) => p.dataEmergencia);
-    const alvos = pl.length ? pl.map((p) => ({ parte: p.nome, emergencia: p.dataEmergencia, areaHa: p.areaHa || t.areaHa })) : (lv.dataEmergencia ? [{ parte: null, emergencia: lv.dataEmergencia, areaHa: t.areaHa }] : []);
+    const cicloDe = (p) => (num(p && p.cicloDias) > 0 ? num(p.cicloDias) : num(lv.cicloDias));
+    const alvos = pl.length ? pl.map((p) => ({ parte: p.nome, emergencia: p.dataEmergencia, plantio: p.dataPlantio || "", ciclo: cicloDe(p), areaHa: p.areaHa || t.areaHa })) : (lv.dataEmergencia ? [{ parte: null, emergencia: lv.dataEmergencia, plantio: lv.dataPlantio || "", ciclo: cicloDe(null), areaHa: t.areaHa }] : []);
     for (const alvo of alvos) {
       const dae = diasEntreISO(alvo.emergencia, hoje);
       const regra = regraFungicida(fazenda, lv.cultura || t.cultura || "Soja");
@@ -8648,8 +8651,19 @@ function resumoFungicidas(fazenda, apls, lavoura, hoje) {
       const proxima = ultima ? somarDias(ultima.data, regra.intervalo) : somarDias(alvo.emergencia, regra.primeira);
       const diasPara = diasEntreISO(hoje, proxima);
       const diasDesde = ultima ? diasEntreISO(ultima.data, hoje) : null;
-      const encerrado = dae > regra.fim;
+      // colheita prevista (emergência + ciclo): a última aplicação vai até N dias antes dela
+      const prev = previsaoDeColheita(alvo.emergencia, alvo.plantio, alvo.ciclo, hoje);
+      const limiteColheita = prev ? somarDias(prev.data, -regra.antesColheita) : null;
+      const fimDae = somarDias(alvo.emergencia, regra.fim);
+      const limite = limiteColheita && limiteColheita < fimDae ? limiteColheita : fimDae;
+      const aplicarEm = proxima < hoje ? hoje : proxima;
+      const passouColheita = !!limiteColheita && aplicarEm > limiteColheita;
+      const encerrado = dae > regra.fim || passouColheita;
+      let restantes = 0;
+      if (!encerrado && limiteColheita) for (let d = aplicarEm; d <= limite && restantes < 30; d = somarDias(d, regra.intervalo)) restantes++;
+      const totalPrevisto = limiteColheita && restantes > 0 ? feitas.length + restantes : null;
       out.push({ t, parte: alvo.parte, areaHa: alvo.areaHa, cultura: lv.cultura || t.cultura || "", dae, feitas, ultima, diasDesde, proxima, diasPara, encerrado, regra,
+        colheitaPrevista: prev ? prev.data : null, limiteColheita, totalPrevisto, ultimaDoCiclo: restantes === 1, motivoFim: !encerrado ? null : dae > regra.fim ? "dae" : "colheita",
         status: encerrado ? "fim" : diasPara < 0 ? "vencida" : diasPara <= 3 ? "proxima" : "ok" });
     }
   }
@@ -8663,7 +8677,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
   const [ajustando, setAjustando] = useState(false);
   const culturas = [...new Set([...(lavoura || []).map((l) => l.cultura), ...(fazenda.talhoes || []).flatMap((t) => [t.cultura, t.culturaSafrinha])].filter(Boolean))];
   const [regras, setRegras] = useState(() => Object.fromEntries(culturas.map((c) => [c, regraFungicida(fazenda, c)])));
-  const salvarRegras = () => { onAtualizarFazenda && onAtualizarFazenda({ ...fazenda, fungicidas: Object.fromEntries(Object.entries(regras).map(([c, r]) => [c, { primeira: num(r.primeira), intervalo: num(r.intervalo), fim: num(r.fim) }])) }); setAjustando(false); };
+  const salvarRegras = () => { onAtualizarFazenda && onAtualizarFazenda({ ...fazenda, fungicidas: Object.fromEntries(Object.entries(regras).map(([c, r]) => [c, { primeira: num(r.primeira), intervalo: num(r.intervalo), fim: num(r.fim), antesColheita: num(r.antesColheita) }])) }); setAjustando(false); };
   const cor = (st) => (st === "vencida" ? C.vermelho : st === "proxima" ? C.amarelo : st === "fim" ? C.cinza : C.verdeEscuro);
   const fundo = (st) => (st === "vencida" ? "#FFF0F0" : st === "proxima" ? C.amareloBg : st === "fim" ? C.fundo : C.verdeBg);
   return (
@@ -8674,7 +8688,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
           {onAtualizarFazenda && consultor && <button className="nao-imprimir" onClick={() => setAjustando(!ajustando)} style={{ background: C.fundo, border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12, color: C.navy }}>⚙️ Ajustar por cultura</button>}
         </div>
         <div style={{ fontSize: 12, color: C.cinza }}>
-          {culturas.length ? culturas.map((c) => { const r = regraFungicida(fazenda, c); return `${c}: 1ª aos ${r.primeira} DAE, depois a cada ${r.intervalo} dias, até ${r.fim} DAE`; }).join(" · ") : `1ª aplicação aos ${FUNG_PRIMEIRA_DAE} DAE, depois a cada ${FUNG_INTERVALO} dias`}. Conta o que foi feito em Pulverização.
+          {culturas.length ? culturas.map((c) => { const r = regraFungicida(fazenda, c); return `${c}: 1ª aos ${r.primeira} DAE, depois a cada ${r.intervalo} dias, a última até ${r.antesColheita} dias antes da colheita`; }).join(" · ") : `1ª aplicação aos ${FUNG_PRIMEIRA_DAE} DAE, depois a cada ${FUNG_INTERVALO} dias`}. Conta o que foi feito em Pulverização.
         </div>
         {ajustando && (
           <div style={{ marginTop: 8, background: C.fundo, borderRadius: 10, padding: "8px 10px" }}>
@@ -8685,6 +8699,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
                 <div style={{ flex: "1 1 80px" }}><label style={{ marginTop: 0 }}>1ª (DAE)</label><input type="number" inputMode="numeric" value={(regras[c] || {}).primeira} onChange={(e) => setRegras({ ...regras, [c]: { ...regras[c], primeira: e.target.value } })} /></div>
                 <div style={{ flex: "1 1 80px" }}><label style={{ marginTop: 0 }}>Intervalo (dias)</label><input type="number" inputMode="numeric" value={(regras[c] || {}).intervalo} onChange={(e) => setRegras({ ...regras, [c]: { ...regras[c], intervalo: e.target.value } })} /></div>
                 <div style={{ flex: "1 1 80px" }}><label style={{ marginTop: 0 }}>Fim (DAE)</label><input type="number" inputMode="numeric" value={(regras[c] || {}).fim} onChange={(e) => setRegras({ ...regras, [c]: { ...regras[c], fim: e.target.value } })} /></div>
+                <div style={{ flex: "1 1 80px" }}><label style={{ marginTop: 0 }}>Última: dias antes da colheita</label><input type="number" inputMode="numeric" value={(regras[c] || {}).antesColheita} onChange={(e) => setRegras({ ...regras, [c]: { ...regras[c], antesColheita: e.target.value } })} /></div>
               </div>
             ))}
             <button onClick={salvarRegras} style={{ width: "100%", padding: 10, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>Salvar programa de fungicida</button>
@@ -8698,15 +8713,19 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{f.t.nome}{f.parte ? ` · parte ${f.parte}` : ""} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {f.cultura} · {f.dae} DAE · {fmtN(f.areaHa || f.t.areaHa)} ha</span></div>
             <div style={{ flex: "none", textAlign: "right" }}>
               <b style={{ color: cor(f.status), fontSize: 13 }}>
-                {f.encerrado ? "ciclo encerrado" : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
+                {f.encerrado ? (f.motivoFim === "colheita" ? "fungicidas encerrados" : "ciclo encerrado") : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
               </b>
-              {!f.encerrado && <div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>será a {f.feitas.length + 1}ª</div>}
+              {f.encerrado
+                ? (f.motivoFim === "colheita" && <div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>colheita prevista {fmtD(f.colheitaPrevista)}</div>)
+                : <div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>será a {f.feitas.length + 1}ª{f.ultimaDoCiclo ? " (a última)" : f.totalPrevisto ? ` de ${f.totalPrevisto}` : ""}</div>}
             </div>
           </div>
           <div style={{ fontSize: 12.5, marginTop: 4 }}>
             {f.ultima
               ? <>{f.feitas.length}ª feita em <b>{fmtD(f.ultima.data)}</b> (há {f.diasDesde} dias){f.ultima.produtos ? <span style={{ color: C.cinza }}> · {f.ultima.produtos}</span> : null} → próxima <b>{fmtD(f.proxima)}</b></>
               : <>Nenhum fungicida feito ainda. 1ª prevista para <b>{fmtD(f.proxima)}</b> ({f.regra.primeira} DAE)</>}
+            {f.limiteColheita && !f.encerrado && <span style={{ color: C.cinza }}> · última até {fmtD(f.limiteColheita)} ({f.regra.antesColheita} dias antes da colheita)</span>}
+            {f.motivoFim === "colheita" && <span style={{ color: C.cinza }}> · a próxima passaria de {fmtD(f.limiteColheita)}, {f.regra.antesColheita} dias antes da colheita</span>}
           </div>
           {f.feitas.length > 1 && <div style={{ fontSize: 11, color: C.cinza, marginTop: 2 }}>{f.feitas.map((x, i) => `${i + 1}ª ${fmtD(x.data)}`).join(" · ")}</div>}
           {!f.encerrado && f.status !== "ok" && irPara && (

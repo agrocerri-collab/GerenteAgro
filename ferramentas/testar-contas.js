@@ -1702,6 +1702,21 @@ teste("ponto pela lei 5×2: 6×1 até 14/12/2026, 8h24 seg-sex e sábado livre d
   return okLei && okEsc && okH && sem.length === 1 && sem[0].inicio === "2026-12-21" && sem[0].trabalhados === 6;
 });
 
+teste("fungicida: última até 25 dias antes da colheita (conta quantas cabem e encerra quando passa)", () => {
+  const H = "2026-12-08", d = (n) => { const x = new Date(H + "T12:00:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+  const fz = { id: "fz", talhoes: [{ id: "a", nome: "A", areaHa: 10 }, { id: "b", nome: "B", areaHa: 10 }, { id: "c", nome: "C", areaHa: 10 }] };
+  const lav = [
+    { talhaoId: "a", cultura: "Soja", dataEmergencia: d(-60), cicloDias: 115 },   // colheita +55 → última até +30
+    { talhaoId: "b", cultura: "Soja", dataEmergencia: d(-100), cicloDias: 115 },  // colheita +15 → limite já passou
+    { talhaoId: "c", cultura: "Soja", dataEmergencia: d(-60) },                   // sem ciclo → sem limite
+  ];
+  const F = (id, tal, data) => ({ id, modulo: "pulverizacao", tipo: "Fungicida", execucoes: { [tal]: { data } } });
+  const r = Object.fromEntries(C.resumoFungicidas(fz, [F("1", "a", d(-10)), F("2", "b", d(-12)), F("3", "c", d(-10))], lav, H).map((x) => [x.t.id, x]));
+  return r.a.limiteColheita === d(30) && r.a.totalPrevisto === 3 && !r.a.encerrado && r.a.ultimaDoCiclo === false
+    && r.b.encerrado === true && r.b.motivoFim === "colheita" && r.b.status === "fim"
+    && r.c.limiteColheita === null && r.c.totalPrevisto === null && !r.c.encerrado;
+});
+
 teste("agenda do monitoramento: 1º até 5 DAE (estande); depois soja a cada 10 e algodão a cada 7", () => {
   const A = C.agendaMonitoramento;
   const a = A("2026-11-01", "", "Soja", "2026-11-04");            // DAE 3, nunca monitorado: janela do 1º aberta

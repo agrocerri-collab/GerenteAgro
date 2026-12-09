@@ -171,7 +171,8 @@ const regraFungicida = (dadosFazenda, cultura) => {
   const base = FUNG_PADRAO[cultura] || FUNG_PADRAO.Soja;
   const propria = ((dadosFazenda && dadosFazenda.fungicidas) || {})[cultura] || {};
   const n = (v, p) => (Number(v) > 0 ? Number(v) : p);
-  return { primeira: n(propria.primeira, base.primeira), intervalo: n(propria.intervalo, base.intervalo), fim: n(propria.fim, base.fim) };
+  // antesColheita: o último fungicida vai até N dias antes da colheita prevista (Daniel 08/12/2026)
+  return { primeira: n(propria.primeira, base.primeira), intervalo: n(propria.intervalo, base.intervalo), fim: n(propria.fim, base.fim), antesColheita: n(propria.antesColheita, 25) };
 };
 async function mandar(destinos, titulo, corpo, abrir) {
   const unicos = [...new Map(destinos.map((d) => [d.token, d])).values()];
@@ -383,6 +384,10 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
         const regra = regraFungicida(dados, l.cultura || "Soja");
         if (dae < 0 || dae > regra.fim + 30) continue;
         const ultimaFung = ultimaFungPorTalhao[l.talhaoId];
+        // com ciclo lançado: a próxima não pode passar de (colheita − antesColheita) → acabaram os fungicidas, sem aviso
+        const ciclo = Number(l.cicloDias) || 0;
+        const proximaDae = ultimaFung ? diasEntre(l.dataEmergencia, ultimaFung) + regra.intervalo : regra.primeira;
+        if (ciclo > 0 && Math.max(proximaDae, dae) > ciclo - regra.antesColheita) continue;
         if (!ultimaFung && dae === regra.primeira - 2 && !(await jaAvisou(fazendaId, `fung1-${l.talhaoId}-${l.dataEmergencia}`))) {
           await mandar(todos, `1ª fungicida se aproxima — ${nome}`,
             `${nomeTalhao(l.talhaoId)} (${l.cultura || "lavoura"}) está com ${dae} DAE: entra na janela de ${regra.primeira} dias em 2 dias.`, irFung);
