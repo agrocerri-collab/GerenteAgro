@@ -6363,6 +6363,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [secao, setSecao] = useState("inicio");
   // tela aberta de dentro de outra (Cotações pelo Financeiro, Documentos pelos Dados): o "voltar" leva para lá
   const [voltarPara, setVoltarPara] = useState(null);
+  const [ajudaDaTela, setAjudaDaTela] = useState(null);   // pergunta que o ❓ leva para o Suporte
   const [abrirLerNota, setAbrirLerNota] = useState(null);   // Estoque pediu para abrir o leitor de pedido nas Compras
   // função de quem entrou: o operador e o monitor ganham uma tela inicial curta
   const funcaoDe = (usuario && usuario.funcao) || "";
@@ -6825,8 +6826,22 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>{fazenda.nome}</div>
           <div style={{ fontSize: 13, color: C.cinza }}>{fazenda.produtor}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""}</div>
         </div>
+        {secao !== "inicio" && secao !== "suporte" && mostrar("suporte") && (() => {
+          const nomeTela = (secao === "apl" && modulo && MODULOS[modulo] ? MODULOS[modulo].nome
+            : secao === "fin" && abaFin ? ((QUADROS_FIN.find((q) => q[0] === abaFin) || [])[2])
+            : ((ICONES.find((q) => q[0] === secao) || [])[2])) || null;
+          if (!nomeTela) return null;
+          return (
+            <button title="Ajuda desta tela" onClick={() => {
+              setVoltarPara({ secao, aba: abaFin, rotulo: nomeTela.length > 18 ? "Voltar" : nomeTela });
+              setAjudaDaTela(`Como eu uso a tela "${nomeTela}"? Explique o passo a passo do jeito mais simples.`);
+              setModulo(null); setSecao("suporte");
+            }}
+              style={{ marginLeft: "auto", flex: "none", width: 40, height: 40, borderRadius: 20, border: `1.5px solid ${C.borda}`, background: "#fff", color: C.navy, fontWeight: 900, fontSize: 18, padding: 0 }}>?</button>
+          );
+        })()}
         <button onClick={() => { setModulo(null); setSecao("safras"); }}
-          style={{ marginLeft: "auto", textAlign: "right", flex: "none", background: "transparent", border: "none", padding: 0 }}>
+          style={{ marginLeft: secao !== "inicio" && secao !== "suporte" && mostrar("suporte") ? 8 : "auto", textAlign: "right", flex: "none", background: "transparent", border: "none", padding: 0 }}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>SAFRA ▾</div>
           <div style={{ fontWeight: 900, fontSize: 15, color: ehSafraAtual ? C.navy : C.amarelo }}>{safra}</div>
         </button>
@@ -7380,7 +7395,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
 
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
-      {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} />}
+      {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -7980,7 +7995,7 @@ const SUGESTOES_SUPORTE = [
   "Como uso a visita por voz?",
   "Como lanço as cargas da colheita?",
 ];
-function SecaoSuporte({ usuario, naNuvem }) {
+function SecaoSuporte({ usuario, naNuvem, perguntaInicial, aoUsarPergunta }) {
   const [suporte, setSuporte] = useState(null);
   const [pergunta, setPergunta] = useState("");
   const [conversa, setConversa] = useState([]);   // {quem:"eu"|"app", texto}
@@ -8020,6 +8035,13 @@ function SecaoSuporte({ usuario, naNuvem }) {
     }
     setPensando(false);
   }
+
+  // veio do ❓ de uma tela: já pergunta como usar aquela tela (sem internet, deixa escrita na caixa)
+  useEffect(() => {
+    if (!perguntaInicial) return;
+    aoUsarPergunta && aoUsarPergunta();
+    if (naNuvem && navigator.onLine) perguntar(perguntaInicial); else setPergunta(perguntaInicial);
+  }, []);
 
   function falarPergunta() {
     ouvirFala((fala) => perguntar(fala), (erro) => {
