@@ -7171,7 +7171,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       )}
 
       {secao === "fin" && veFinanceiro && abaFin === "notas" && veCustos && (
-        <SecaoNotas fazenda={fazenda} fazendas={fazendas} naNuvem={naNuvem} safra={safra} notas={notas} entregas={entregas} usuario={usuario} registrar={registrar} produtosCatalogo={produtosCatalogo}
+        <SecaoNotas fazenda={fazenda} fazendas={fazendas} naNuvem={naNuvem} safra={safra} notas={notas} entregas={entregas} onSalvarEntregas={(v) => gravar(kEnt(fazenda.id, safra), v, setEntregas, entregas)} usuario={usuario} registrar={registrar} produtosCatalogo={produtosCatalogo}
           maquinas={maquinas} manutencoes={manutencoes} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)}
           onLancarAlmox={(ls) => gravar(kAlmox(fazenda.id), [...(almox || []), ...ls], setAlmox, almox)}
           onAtualizarFazenda={onAtualizarFazenda}
@@ -12430,7 +12430,7 @@ function itensParaUmaMaquina(itens, maquinaId) {
     return { ...it, destino: "Manutenção", maquinaId };
   });
 }
-function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registrar, onSalvar, onLancarCustos, onLancarCompras, onDesfazer, onAtualizarFazenda, produtosCatalogo, maquinas, manutencoes, onSalvarManut, custos, onSalvarCustos, onLancarAlmox, combustivel, onSalvarComb, prog, entregas }) {
+function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registrar, onSalvar, onLancarCustos, onLancarCompras, onDesfazer, onAtualizarFazenda, produtosCatalogo, maquinas, manutencoes, onSalvarManut, custos, onSalvarCustos, onLancarAlmox, combustivel, onSalvarComb, prog, entregas, onSalvarEntregas }) {
   // chegada do produto na fazenda, por nota (só notas com insumo)
   const chegadaDe = (() => { const m = {}; for (const c of notasComChegada(notas, entregas, prog)) m[c.nota.id] = c; return m; })();
   const nomeMaquina = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? m.nome : ""; };
@@ -12678,6 +12678,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
     const porCat = {};
     // diesel: liga esta nota à descarga que a fazenda já lançou (uma descarga por nota)
     const ligacoes = [];
+    const chegadas = [];   // insumo da nota por compra (pedido baixado ou compra criada): vira entrega se já chegou
     // insumos: baixa nos pedidos já programados
     let progAtual = prog || []; const atualizadas = [], baixasFeitas = [];
     const conferencias = {};   // ix do item → {status, pedidos, sobra}: a nota de insumo só confere com a compra
@@ -12708,11 +12709,12 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
             vencimento: p.vencimento || nota.vencimento || "", pagamento: p.pagamento || (FORMAS_A_VISTA.includes(nota.formaPagamento || "") ? "À vista" : (nota.formaPagamento || p.pagamento || "")) };
           progAtual = progAtual.map((x) => (x.id === p.id ? atualizado : x)); atualizadas.push(atualizado);
           baixasFeitas.push(`${p.produto} ${fmtN(b.qtd)} ${p.unidade}`);
+          chegadas.push({ produto: p.produto, ciclo: p.ciclo || "Safra", qtd: b.qtd, unidade: p.unidade, compraId: p.id });
         }
         // sem compra (ou com quantidade a mais): a nota cria a compra do que falta, já ligada a ela
         const falta = aloc.baixas.length ? aloc.sobra : num(it.qtd);
         const nova = falta > 1e-9 ? compraDaNota(it, nota, falta, quem) : null;
-        if (nova) { compras.push(nova); progAtual = [...progAtual, nova]; }
+        if (nova) { compras.push(nova); progAtual = [...progAtual, nova]; chegadas.push({ produto: nova.produto, ciclo: nova.ciclo || "Safra", qtd: nova.qtd, unidade: nova.unidade, compraId: nova.id }); }
         conferencias[ixItem] = { status: !aloc.baixas.length ? (nova ? "criada" : "semCompra") : (aloc.sobra > 0 ? "aMais" : "ok"), sobra: aloc.sobra, unidade: it.unidade || "",
           compraCriada: nova ? { id: nova.id, produto: nova.produto, qtd: nova.qtd, unidade: nova.unidade } : null,
           pedidos: aloc.baixas.map((b) => ({ id: b.id, produto: b.produto, qtd: b.qtd, unidade: b.unidade })), em: new Date().toISOString() };
@@ -12740,12 +12742,23 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
     if (custos.length || removerCustos.length) onLancarCustos(custos, removerCustos);
     if (compras.length || atualizadas.length) onLancarCompras(compras, atualizadas);
     const semCompra = Object.values(conferencias).filter((c) => c.status === "semCompra").length, aMais = Object.values(conferencias).filter((c) => c.status === "aMais").length;
-    if (compras.length) registrar && registrar("Compra lançada pela nota", `NF ${nota.numero || "s/n"}: ${compras.map((c) => `${c.produto} ${fmtN(c.qtd)} ${c.unidade}`).join(" · ")} — em Compras, aguardando a chegada`);
+    // já chegou: a nota dá entrada no estoque junto (uma vez só); senão o Estoque avisa "a chegar"
+    const jaChegou = nota.chegouNaFazenda === true && !!onSalvarEntregas;
+    const entregasNota = jaChegou ? chegadas.map((c) => {
+      const nb = normalizar(num(c.qtd), c.unidade);
+      return { id: idNovo(), data: new Date().toISOString(), produto: c.produto, ciclo: c.ciclo, base: nb.base, qtd: Math.round(nb.v * 1e6) / 1e6, dataEntrega: nota.dataChegada || hojeISO(), quem,
+        notaId: nota.id, nf: nota.numero || "", validade: "", lote: "", compraId: c.compraId || "", fornecedorId: "", fornecedorNome: nota.emitente || "", junto: "nota" };
+    }).filter((e) => e.qtd > 0) : [];
+    if (entregasNota.length) {
+      onSalvarEntregas([...(entregas || []), ...entregasNota]);
+      registrar && registrar("Nota: produto já chegou na fazenda", `NF ${nota.numero || "s/n"}: ${entregasNota.map((e) => `${e.produto} +${fmtN(e.qtd)} ${e.base}`).join(" · ")} · no estoque em ${fmtD(entregasNota[0].dataEntrega)}`);
+    }
+    if (compras.length) registrar && registrar("Compra lançada pela nota", `NF ${nota.numero || "s/n"}: ${compras.map((c) => `${c.produto} ${fmtN(c.qtd)} ${c.unidade}`).join(" · ")} — ${entregasNota.length ? "já no estoque" : "em Compras, aguardando a chegada"}`);
     if (baixasFeitas.length) registrar && registrar("Nota conferida com a compra", `NF ${nota.numero || "s/n"}: ${baixasFeitas.join(" · ")}${aMais ? ` · ${aMais} item(ns) com quantidade a mais que a compra` : ""}`);
     if (semCompra) registrar && registrar("Nota com insumo sem compra lançada", `NF ${nota.numero || "s/n"}: ${semCompra} item(ns) — lance em Compras; a nota não cria compra`);
     if (manuts.length && onSalvarManut) onSalvarManut([...(manutencoes || []), ...manuts]);
     if (almoxLanc.length && onLancarAlmox) onLancarAlmox(almoxLanc);
-    mudarNota(nota.id, { status: "destinada", destinadaEm: new Date().toISOString(), lancados: { custoIds: custos.map((c) => c.id), compraIds: compras.map((c) => c.id), almoxIds: almoxLanc.map((c) => c.id) },
+    mudarNota(nota.id, { status: "destinada", destinadaEm: new Date().toISOString(), lancados: { custoIds: custos.map((c) => c.id), compraIds: compras.map((c) => c.id), almoxIds: almoxLanc.map((c) => c.id), entregaIds: entregasNota.map((e) => e.id) },
       itens: (nota.itens || []).map((it, i) => (conferencias[i] ? { ...it, conferencia: conferencias[i] } : it)) });
     if (ligacoes.length) { const e = (combustivel || []).find((x) => x.id === ligacoes[0].entradaId) || {}; registrar && registrar("Nota ligada à descarga de diesel", `NF ${nota.numero || "s/n"} ↔ descarga de ${fmtD(e.data)} · ${fmtN(e.litros)} L${e.quem ? ` (lançada por ${e.quem})` : ""}`); }
     else if ((nota.itens || []).some(ehItemDiesel)) registrar && registrar("Nota de diesel aguardando descarga", `NF ${nota.numero || "s/n"} ${nota.emitente || ""} — a fazenda liga ao lançar a entrada no tanque`);
@@ -12755,6 +12768,8 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
   async function desfazer(nota) {
     if (((nota.lancados || {}).almoxIds || []).length && !await perguntaSimNao("Esta nota deu entrada de peças no almoxarifado. Desfazer tira essas entradas do estoque (retiradas já feitas continuam lançadas nas máquinas). Continuar?")) return;
     onDesfazer(nota.lancados || { custoIds: [], compraIds: [] });
+    const entIds = ((nota.lancados || {}).entregaIds || []);
+    if (entIds.length && onSalvarEntregas) onSalvarEntregas((entregas || []).filter((e) => !entIds.includes(e.id)));
     mudarNota(nota.id, { status: "pendente", lancados: null });
     registrar && registrar("Destino da nota desfeito", `NF ${nota.numero || "s/n"} ${nota.emitente || ""}`);
   }
@@ -13049,6 +13064,8 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
         const semDestino = (n.itens || []).filter((it) => !it.destino).length;
         const faltaPag = !n.formaPagamento ? "informe como foi pago" : ((n.formaPagamento === "A prazo (vencimento)" || n.formaPagamento === "Boleto") && !n.vencimento) ? "informe o vencimento" : "";
         const totalItens = (n.itens || []).reduce((s, it) => s + num(it.valorTotal), 0);
+        const temInsumo = (n.itens || []).some((it) => it.destino === DESTINO_INSUMO);
+        const faltaChegada = !dest && temInsumo && !!onSalvarEntregas && n.chegouNaFazenda == null;
         return (
           <div key={n.id} style={{ ...cartao, borderColor: dest ? C.borda : C.amarelo, borderLeft: `5px solid ${dest ? C.verde : C.amarelo}` }}>
             <button onClick={() => setAberta(ab ? null : n.id)} style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
@@ -13194,10 +13211,28 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                   <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Itens somam {fmtMoeda(totalItens)}; a nota fecha em {fmtMoeda(n.valorTotal)} (frete, impostos ou desconto na nota).</div>
                 )}
                 {n.destinatario && <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Destinatário: {n.destinatario}{n.ieDest ? ` · IE ${n.ieDest}` : ""}</div>}
+                {!dest && temInsumo && onSalvarEntregas && (
+                  <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", marginTop: 8 }}>
+                    <div style={{ fontWeight: 900, color: C.navy, fontSize: 13.5 }}>O produto já chegou na fazenda?</div>
+                    <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+                      {[[true, "✅ Sim, já está no estoque"], [false, "🚚 Ainda vai chegar"]].map(([v, rot]) => (
+                        <button key={rot} onClick={() => mudarNota(n.id, { chegouNaFazenda: v, ...(v && !n.dataChegada ? { dataChegada: hojeISO() } : {}) })} style={{ flex: "1 1 45%", padding: "9px 8px", borderRadius: 10, fontWeight: 800, fontSize: 13,
+                          background: n.chegouNaFazenda === v ? C.navy : "#fff", color: n.chegouNaFazenda === v ? "#fff" : C.navy, border: `1.5px solid ${n.chegouNaFazenda === v ? C.navy : C.borda}` }}>{rot}</button>
+                      ))}
+                    </div>
+                    {n.chegouNaFazenda === true && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                        <span style={{ fontSize: 12.5, color: C.navyEscuro, fontWeight: 700 }}>Chegou em</span>
+                        <input type="date" value={n.dataChegada || hojeISO()} onChange={(e) => mudarNota(n.id, { dataChegada: e.target.value })} style={{ flex: 1, marginTop: 0 }} />
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>{n.chegouNaFazenda === true ? "A nota lança a compra e já dá entrada no estoque — não precisa lançar de novo." : n.chegouNaFazenda === false ? "Vai para Compras; quando chegar, dê a entrada no Estoque." : "Se já chegou, a nota faz a compra e a entrada no estoque de uma vez."}</div>
+                  </div>
+                )}
                 <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 8 }}>
                   {!dest ? (
-                    <button onClick={() => destinar(n)} disabled={semDestino > 0 || !(n.itens || []).length || !!faltaPag} style={{ flex: 2, padding: 11, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14, opacity: semDestino > 0 || !(n.itens || []).length || faltaPag ? 0.5 : 1 }}>
-                      {!(n.itens || []).length ? "sem itens ainda" : semDestino > 0 ? `${semDestino} ${semDestino === 1 ? "item ainda sem destino" : "itens ainda sem destino"}` : faltaPag ? faltaPag : "✓ Lançar a nota (vira custo e compra)"}
+                    <button onClick={() => destinar(n)} disabled={semDestino > 0 || !(n.itens || []).length || !!faltaPag || faltaChegada} style={{ flex: 2, padding: 11, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14, opacity: semDestino > 0 || !(n.itens || []).length || faltaPag || faltaChegada ? 0.5 : 1 }}>
+                      {!(n.itens || []).length ? "sem itens ainda" : semDestino > 0 ? `${semDestino} ${semDestino === 1 ? "item ainda sem destino" : "itens ainda sem destino"}` : faltaPag ? faltaPag : faltaChegada ? "diga se o produto já chegou" : n.chegouNaFazenda === true ? "✓ Lançar a nota (custo, compra e estoque)" : "✓ Lançar a nota (vira custo e compra)"}
                     </button>
                   ) : (
                     <button onClick={() => desfazer(n)} style={{ flex: 2, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>↩ Desfazer o lançamento da nota (tira dos custos e compras)</button>
