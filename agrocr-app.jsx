@@ -6816,7 +6816,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       const mm = mediaChuva(chuvas.filter((c) => (c.data || "").slice(0, 7) === mes));
       return chuvas.length > 0 ? `Resumo da chuva · ${mm.toFixed(0)} mm no mês` : "Resumo da chuva na fazenda";
     })()]] : []),
-    ...(mostrar("previsao") ? [["previsao", "🌦️", "Previsão do tempo", "Satélite infravermelho · chuva prevista por talhão · 7 dias"]] : []),
+    ...(mostrar("previsao") ? [["previsao", "🌦️", "Previsão do tempo", "Satélite · chuva prevista por talhão · 7 dias"]] : []),
     ...(mostrar("colheita") ? [["colheita", "🌾", "Colheita", (() => {
       const cargas = colheitas.filter((c) => c.tipo === "carga");
       const kg = cargas.reduce((s, c) => s + num(c.pesoDescarga || c.pesoKg), 0);
@@ -35834,7 +35834,7 @@ function MapaChuvaBrasil({ fazenda, kml }) {
   );
 }
 function SecaoPrevisao({ fazenda, kml, onIrChuva }) {
-  const [camadaMapa, setCamadaMapa] = useState("infra");   // abre no satélite infravermelho (Daniel 08/12/2026)
+  const [camadaMapa, setCamadaMapa] = useState("satellite");   // abre no satélite (Daniel 08/12/2026; o infravermelho da NASA saiu — "ficou feio")
   const [mapaCheio, setMapaCheio] = useState(false);   // ⛶ mapa ao vivo ocupando a tela inteira
   const medidores = (fazenda && fazenda.pluviometros) || [];
   return (
@@ -35854,7 +35854,7 @@ function SecaoPrevisao({ fazenda, kml, onIrChuva }) {
             <div style={mapaCheio ? { position: "fixed", inset: 0, zIndex: 80, background: "#fff", padding: 10, display: "flex", flexDirection: "column" } : { background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 10, marginBottom: 14 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
                 <div className="titulo" style={{ fontWeight: 800, color: C.navy, fontSize: 14, flex: "1 1 150px", whiteSpace: "nowrap" }}>Mapa do tempo ao vivo</div>
-                {[["infra", "🛰️ Satélite infravermelho"], ["radar", "🌦️ Radar"], ["satellite", "☁️ Satélite comum"], ["rain", "🌧️ Chuva prevista"]].map(([id, rot]) => (
+                {[["satellite", "🛰️ Satélite"], ["radar", "🌦️ Radar"], ["rain", "🌧️ Chuva prevista"]].map(([id, rot]) => (
                   <button key={id} onClick={() => setCamadaMapa(id)} style={{
                     background: camadaMapa === id ? C.navy : "#fff", color: camadaMapa === id ? "#fff" : C.cinza,
                     border: `1.5px solid ${camadaMapa === id ? C.navy : C.borda}`, borderRadius: 8, padding: "5px 8px", fontWeight: 800, fontSize: 11, flex: "none",
@@ -35862,7 +35862,6 @@ function SecaoPrevisao({ fazenda, kml, onIrChuva }) {
                 ))}
                 <button onClick={() => setMapaCheio(!mapaCheio)} title={mapaCheio ? "voltar ao tamanho normal" : "ver o mapa na tela inteira"} style={{ background: mapaCheio ? C.vermelho : C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "5px 10px", fontWeight: 800, fontSize: 11, flex: "none" }}>{mapaCheio ? "✕ Fechar" : "⛶ Tela cheia"}</button>
               </div>
-              {camadaMapa === "infra" ? <SateliteInfravermelho centro={centro} cheio={mapaCheio} /> : <>
               <iframe title="mapa do tempo"
                 src={`https://embed.windy.com/embed2.html?lat=${(centro ? centro[0] : -10.2).toFixed(3)}&lon=${(centro ? centro[1] : -48.3).toFixed(3)}` +
                   `&detailLat=${(centro ? centro[0] : -10.2).toFixed(3)}&detailLon=${(centro ? centro[1] : -48.3).toFixed(3)}` +
@@ -35872,7 +35871,6 @@ function SecaoPrevisao({ fazenda, kml, onIrChuva }) {
                 Toque no ▶ do mapa para rodar a animação · precisa de internet ·{" "}
                 <a href="https://satelite.inmet.gov.br/BR" target="_blank" rel="noreferrer" style={{ color: C.navy }}>satélite oficial INMET</a>
               </div>
-              </>}
             </div>
             <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
               <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 6 }}>
@@ -35891,84 +35889,6 @@ function SecaoPrevisao({ fazenda, kml, onIrChuva }) {
     </div>
   );
 }
-// ---------- Satélite infravermelho ao vivo (Daniel 08/12/2026) ----------
-// GOES-East banda 13 (infravermelho limpo, colorido nos topos frios) pela NASA GIBS, a cada 10 min, ~20–40 min de
-// atraso. Blocos de 256 px no zoom 6 (o máximo da camada), centrados na fazenda; a lupa só amplia. Divisas por cima.
-const GIBS_IR = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default";
-const GIBS_DIVISAS = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/Reference_Features_15m/default/GoogleMapsCompatible_Level13";
-function horaInfravermelho(agoraMs, atrasoMin) {
-  const d = new Date(agoraMs - atrasoMin * 60000);
-  d.setUTCMinutes(Math.floor(d.getUTCMinutes() / 10) * 10, 0, 0);
-  return d.toISOString().replace(".000Z", "Z");
-}
-function pixelMercator(lat, lng, z) {
-  const n = 256 * Math.pow(2, z), sn = Math.sin((lat * Math.PI) / 180);
-  return [((lng + 180) / 360) * n, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * n];
-}
-function SateliteInfravermelho({ centro, cheio }) {
-  const Z = 6;
-  const ref = useRef(null);
-  const [tam, setTam] = useState([400, 320]);
-  const [escala, setEscala] = useState(2);
-  const [atraso, setAtraso] = useState(30);
-  const [agora, setAgora] = useState(() => Date.now());
-  const [quadro, setQuadro] = useState(null);   // animação da última hora: 0..5, ou null
-  useEffect(() => {
-    const medir = () => ref.current && setTam([ref.current.clientWidth || 400, ref.current.clientHeight || 320]);
-    medir(); window.addEventListener("resize", medir); return () => window.removeEventListener("resize", medir);
-  }, [cheio]);
-  useEffect(() => { if (quadro == null) return; const t = setTimeout(() => setQuadro((q) => (q == null ? null : (q + 1) % 6)), 800); return () => clearTimeout(t); }, [quadro]);
-  const [lat, lng] = centro || [-10.2, -48.3];
-  const [cx, cy] = pixelMercator(lat, lng, Z);
-  const hora = horaInfravermelho(agora, atraso + (quadro != null ? (5 - quadro) * 10 : 0));
-  const rx = Math.ceil(tam[0] / escala / 2 / 256 + 0.5), ry = Math.ceil(tam[1] / escala / 2 / 256 + 0.5);
-  const tx0 = Math.floor(cx / 256), ty0 = Math.floor(cy / 256), lim = Math.pow(2, Z);
-  const blocos = [];
-  for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
-    const tx = (((tx0 + dx) % lim) + lim) % lim, ty = ty0 + dy;
-    if (ty < 0 || ty >= lim) continue;
-    blocos.push({ k: `${dx}_${dy}`, tx, ty, left: (tx0 + dx) * 256 - cx, top: ty * 256 - cy, centro: dx === 0 && dy === 0 });
-  }
-  const horaLocal = new Date(hora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  const semInternet = typeof navigator !== "undefined" && navigator.onLine === false;
-  const botao = { width: 34, height: 34, borderRadius: 8, border: `1.5px solid ${C.borda}`, background: "#fff", color: C.navy, fontWeight: 900, fontSize: 17, padding: 0 };
-  return (
-    <div style={{ display: "flex", flexDirection: "column", flex: cheio ? 1 : "none", minHeight: 0 }}>
-      <div ref={ref} style={{ position: "relative", overflow: "hidden", height: cheio ? "auto" : 320, flex: cheio ? 1 : "none", borderRadius: 10, background: "#3a3a3a" }}>
-        <div style={{ position: "absolute", left: "50%", top: "50%", transform: `scale(${escala})`, transformOrigin: "0 0" }}>
-          {blocos.map((b) => (
-            <React.Fragment key={b.k}>
-              <img alt="" src={`${GIBS_IR}/${hora}/GoogleMapsCompatible_Level6/${Z}/${b.ty}/${b.tx}.png`} draggable={false}
-                onError={b.centro && quadro == null ? () => setAtraso((a) => (a < 120 ? a + 10 : a)) : undefined}
-                style={{ position: "absolute", left: b.left, top: b.top, width: 256, height: 256, maxWidth: "none" }} />
-              <img alt="" src={`${GIBS_DIVISAS}/${Z}/${b.ty}/${b.tx}.png`} draggable={false}
-                style={{ position: "absolute", left: b.left, top: b.top, width: 256, height: 256, maxWidth: "none", pointerEvents: "none" }} />
-            </React.Fragment>
-          ))}
-        </div>
-        {/* a fazenda fica sempre no meio */}
-        <div style={{ position: "absolute", left: "50%", top: "50%", width: 18, height: 18, marginLeft: -9, marginTop: -9, borderRadius: 9, border: "3px solid #fff", boxShadow: "0 0 0 2px #C0392B", pointerEvents: "none" }} />
-        <div style={{ position: "absolute", left: "50%", top: "50%", marginTop: 12, transform: "translateX(-50%)", background: "rgba(0,0,0,.55)", color: "#fff", fontSize: 11, fontWeight: 800, borderRadius: 6, padding: "1px 6px", pointerEvents: "none" }}>fazenda</div>
-        <div style={{ position: "absolute", left: 8, top: 8, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: 12, fontWeight: 800, borderRadius: 8, padding: "4px 8px" }}>
-          {semInternet ? "sem internet" : `imagem das ${horaLocal}${quadro != null ? ` · ${quadro + 1}/6` : ""}`}
-        </div>
-        <div style={{ position: "absolute", right: 8, top: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          <button title="aproximar" onClick={() => setEscala((e) => Math.min(4, e + 1))} style={botao}>+</button>
-          <button title="afastar" onClick={() => setEscala((e) => Math.max(1, e - 1))} style={botao}>−</button>
-        </div>
-      </div>
-      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
-        <button onClick={() => setQuadro(quadro == null ? 0 : null)} style={{ padding: "6px 10px", borderRadius: 8, border: "none", background: quadro == null ? C.navy : C.vermelho, color: "#fff", fontWeight: 800, fontSize: 12 }}>{quadro == null ? "▶ Última hora" : "■ Parar"}</button>
-        <button onClick={() => { setQuadro(null); setAtraso(30); setAgora(Date.now()); }} style={{ padding: "6px 10px", borderRadius: 8, border: `1.5px solid ${C.borda}`, background: "#fff", color: C.navy, fontWeight: 800, fontSize: 12 }}>🔄 Atualizar</button>
-        <div style={{ flex: "1 1 180px", height: 10, borderRadius: 5, background: "linear-gradient(90deg, #d9d9d9, #6b6b6b 30%, #2f6fd1 45%, #1bb34a 60%, #f2e01b 75%, #e8761b 87%, #c4161c)" }} />
-      </div>
-      <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 3, lineHeight: 1.35 }}>
-        Cinza = céu limpo ou nuvem baixa · azul e verde = nuvem alta · amarelo e vermelho = topo muito frio (chuva forte, tempestade). Satélite GOES-East (infravermelho, banda 13) · NASA, a cada 10 min · precisa de internet.
-      </div>
-    </div>
-  );
-}
-
 function SecaoChuva({ abrirLancar, aoAbrirLancar, fazenda, safra, kml, chuvas, lavoura, consultor, usuario, registrar, onAtualizarFazenda, onSalvar, carregarTodas, podeMedidores, abrirRelatorio, irPrevisao }) {
   // Ponto de atenção de seca só faz sentido com LAVOURA NO CAMPO
   // (plantio/emergência nos últimos 150 dias). Solo vazio: contagem cinza.
