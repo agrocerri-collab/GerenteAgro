@@ -11538,6 +11538,23 @@ function notasDieselPendentes(notas, combustivel) {
 // O pedido é lançado na programação antes de faturar; a nota chega aos poucos. Cada item de insumo da nota
 // dá BAIXA no pedido do mesmo produto (mesma família de unidade, mesmo ciclo ou "Ambas"), do mais antigo
 // para o mais novo; o que passar do pedido vira compra nova. faturadoQtd fica na unidade do pedido.
+// Daniel 08/12/2026: a nota de insumo CRIA a compra quando não há compra lançada (ou a parte a mais que ela):
+// o produto entra em Compras ligado à nota (já faturado) e segue o caminho de sempre — Estoque avisa "a chegar"
+// até lançarem a chegada. Antes a nota só conferia e o item ficava "lance em Compras".
+function compraDaNota(item, nota, qtd, quem) {
+  const q = Math.round(num(qtd) * 1000) / 1000;
+  if (!(q > 0)) return null;
+  const precoNota = num(item && item.valorUnit) || (num(item && item.valorTotal) / (num(item && item.qtd) || 1)) || 0;
+  const aVista = FORMAS_A_VISTA.includes((nota && nota.formaPagamento) || "");
+  return {
+    id: idNovo(), produto: String((item && item.descricao) || "insumo").trim(), categoria: (item && item.categoriaInsumo) || "Outro",
+    qtd: q, unidade: unidadeDaNfe(item && item.unidade), preco: precoNota > 0 ? Math.round(precoNota * 100) / 100 : "",
+    data: (nota && nota.data) || hojeISO(), ciclo: (nota && nota.ciclo) || "Safra", cultura: "", barter: false, origem: "compra",
+    deNota: nota && nota.id, notasIds: nota && nota.id ? [nota.id] : [], faturadoQtd: q, nf: (nota && nota.numero) || "",
+    vencimento: (nota && nota.vencimento) || "", pagamento: aVista ? "À vista" : ((nota && nota.formaPagamento) || ""),
+    obs: `Lançada pela NF ${(nota && nota.numero) || "s/n"}${nota && nota.emitente ? ` · ${nota.emitente}` : ""}`, quem: quem || "",
+  };
+}
 function alocarNotaEmPedidos(prog, item, nota) {
   // nome igual; senão, casa pelas palavras ("MAP 11-52-00" → "MAP"), como nas entregas
   let chave = chaveProduto(item && item.descricao);
@@ -11880,6 +11897,15 @@ function DanfeNfe({ fazenda, nota, onVoltar, onCancelar }) {
 }
 
 const DESTINOS_COM_MAQUINA = ["Manutenção", "Combustível", "Operações com máquinas"];
+// "Tudo para uma máquina só" (Daniel 08/12/2026): nota com 20 peças da mesma máquina sem escolher item por item.
+// Insumo e "ignorar" ficam como estão; diesel e operação só ganham a máquina; o resto vira Manutenção dela.
+function itensParaUmaMaquina(itens, maquinaId) {
+  return (itens || []).map((it) => {
+    if (it.destino === DESTINO_INSUMO || it.destino === DESTINO_IGNORAR) return it;
+    if (it.destino === "Combustível" || it.destino === "Operações com máquinas") return { ...it, maquinaId };
+    return { ...it, destino: "Manutenção", maquinaId };
+  });
+}
 function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registrar, onSalvar, onLancarCustos, onLancarCompras, onDesfazer, onAtualizarFazenda, produtosCatalogo, maquinas, manutencoes, onSalvarManut, custos, onSalvarCustos, onLancarAlmox, combustivel, onSalvarComb, prog, entregas }) {
   // chegada do produto na fazenda, por nota (só notas com insumo)
   const chegadaDe = (() => { const m = {}; for (const c of notasComChegada(notas, entregas, prog)) m[c.nota.id] = c; return m; })();
@@ -12159,7 +12185,12 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
           progAtual = progAtual.map((x) => (x.id === p.id ? atualizado : x)); atualizadas.push(atualizado);
           baixasFeitas.push(`${p.produto} ${fmtN(b.qtd)} ${p.unidade}`);
         }
-        conferencias[ixItem] = { status: !aloc.baixas.length ? "semCompra" : (aloc.sobra > 0 ? "aMais" : "ok"), sobra: aloc.sobra, unidade: it.unidade || "",
+        // sem compra (ou com quantidade a mais): a nota cria a compra do que falta, já ligada a ela
+        const falta = aloc.baixas.length ? aloc.sobra : num(it.qtd);
+        const nova = falta > 1e-9 ? compraDaNota(it, nota, falta, quem) : null;
+        if (nova) { compras.push(nova); progAtual = [...progAtual, nova]; }
+        conferencias[ixItem] = { status: !aloc.baixas.length ? (nova ? "criada" : "semCompra") : (aloc.sobra > 0 ? "aMais" : "ok"), sobra: aloc.sobra, unidade: it.unidade || "",
+          compraCriada: nova ? { id: nova.id, produto: nova.produto, qtd: nova.qtd, unidade: nova.unidade } : null,
           pedidos: aloc.baixas.map((b) => ({ id: b.id, produto: b.produto, qtd: b.qtd, unidade: b.unidade })), em: new Date().toISOString() };
         continue;
       } else {
@@ -12185,6 +12216,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
     if (custos.length || removerCustos.length) onLancarCustos(custos, removerCustos);
     if (compras.length || atualizadas.length) onLancarCompras(compras, atualizadas);
     const semCompra = Object.values(conferencias).filter((c) => c.status === "semCompra").length, aMais = Object.values(conferencias).filter((c) => c.status === "aMais").length;
+    if (compras.length) registrar && registrar("Compra lançada pela nota", `NF ${nota.numero || "s/n"}: ${compras.map((c) => `${c.produto} ${fmtN(c.qtd)} ${c.unidade}`).join(" · ")} — em Compras, aguardando a chegada`);
     if (baixasFeitas.length) registrar && registrar("Nota conferida com a compra", `NF ${nota.numero || "s/n"}: ${baixasFeitas.join(" · ")}${aMais ? ` · ${aMais} item(ns) com quantidade a mais que a compra` : ""}`);
     if (semCompra) registrar && registrar("Nota com insumo sem compra lançada", `NF ${nota.numero || "s/n"}: ${semCompra} item(ns) — lance em Compras; a nota não cria compra`);
     if (manuts.length && onSalvarManut) onSalvarManut([...(manutencoes || []), ...manuts]);
@@ -12576,6 +12608,15 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                       <select value={n.ciclo || "Safra"} onChange={(e) => mudarNota(n.id, { ciclo: e.target.value })}>{CICLOS.map((c) => <option key={c}>{c}</option>)}</select></div>
                   </div>
                 )}
+                {!dest && (n.itens || []).length > 1 && (maquinas || []).length > 0 && (
+                  <div className="nao-imprimir" style={{ marginBottom: 6 }}>
+                    <label style={{ marginTop: 0 }}>Tudo para uma máquina só <span style={{ fontWeight: 500, color: C.cinza }}>(peças, filtros, parafusos… viram manutenção desta máquina — insumo e diesel não mudam)</span></label>
+                    <select value="" onChange={(e) => { const mid = e.target.value; if (mid) mudarNota(n.id, { itens: itensParaUmaMaquina(n.itens, mid) }); }}>
+                      <option value="">escolher a máquina…</option>
+                      {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.tipo ? m.tipo + " · " : ""}{m.nome}</option>)}
+                    </select>
+                  </div>
+                )}
                 {(n.itens || []).map((it, ix) => (
                   <div key={ix} style={{ borderTop: `1px solid ${C.fundo}`, padding: "6px 0" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12.5 }}>
@@ -12583,16 +12624,17 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                       <b style={{ whiteSpace: "nowrap" }}>{fmtMoeda(it.valorTotal)}</b>
                     </div>
                     {!dest && it.destino === DESTINO_INSUMO && (() => { const al = alocarNotaEmPedidos(prog, it, n); return (
-                      <div className="nao-imprimir" style={{ fontSize: 11.5, marginTop: 3, color: al.baixas.length ? (al.sobra > 0 ? "#9A7400" : C.verdeEscuro) : C.vermelho, fontWeight: 700 }}>
+                      <div className="nao-imprimir" style={{ fontSize: 11.5, marginTop: 3, color: al.baixas.length ? (al.sobra > 0 ? "#9A7400" : C.verdeEscuro) : C.azul, fontWeight: 700 }}>
                         {al.baixas.length
-                          ? `✓ confere com a compra: ${al.baixas.map((b) => `${b.produto} ${fmtN(b.qtd)} de ${fmtN(b.restaAntes)} ${b.unidade} a faturar`).join(" · ")}${al.sobra > 0 ? ` · ⚠ ${fmtN(al.sobra)} ${unidadeDaNfe(it.unidade)} a mais que a compra — acerte em Compras` : ""}`
-                          : "⚠ sem compra lançada para este item — a nota só confere, não cria compra. Lance em Compras."}
+                          ? `✓ confere com a compra: ${al.baixas.map((b) => `${b.produto} ${fmtN(b.qtd)} de ${fmtN(b.restaAntes)} ${b.unidade} a faturar`).join(" · ")}${al.sobra > 0 ? ` · + ${fmtN(al.sobra)} ${unidadeDaNfe(it.unidade)} a mais viram compra nova` : ""}`
+                          : "🛒 sem compra lançada — ao destinar, a nota CRIA a compra deste item em Compras (fica aguardando a chegada no Estoque)"}
                       </div>
                     ); })()}
                     {dest && it.conferencia && (
-                      <div style={{ fontSize: 11.5, marginTop: 3, fontWeight: 700, color: it.conferencia.status === "ok" ? C.verdeEscuro : it.conferencia.status === "aMais" ? "#9A7400" : C.vermelho }}>
-                        {it.conferencia.status === "semCompra" ? "⚠ sem compra lançada — lance em Compras (a nota não cria compra)"
-                          : `✓ conferido com ${(it.conferencia.pedidos || []).map((p) => `${p.produto} ${fmtN(p.qtd)} ${p.unidade}`).join(" · ")}${it.conferencia.status === "aMais" ? ` · ⚠ ${fmtN(it.conferencia.sobra)} ${unidadeDaNfe(it.conferencia.unidade)} a mais que a compra` : ""}`}
+                      <div style={{ fontSize: 11.5, marginTop: 3, fontWeight: 700, color: it.conferencia.status === "ok" || it.conferencia.status === "criada" ? C.verdeEscuro : it.conferencia.status === "aMais" ? "#9A7400" : C.vermelho }}>
+                        {it.conferencia.status === "criada" ? `🛒 compra lançada pela nota: ${it.conferencia.compraCriada ? `${it.conferencia.compraCriada.produto} ${fmtN(it.conferencia.compraCriada.qtd)} ${it.conferencia.compraCriada.unidade}` : ""} — em Compras, aguardando a chegada`
+                          : it.conferencia.status === "semCompra" ? "⚠ sem compra lançada — lance em Compras"
+                          : `✓ conferido com ${(it.conferencia.pedidos || []).map((p) => `${p.produto} ${fmtN(p.qtd)} ${p.unidade}`).join(" · ")}${it.conferencia.status === "aMais" ? (it.conferencia.compraCriada ? ` · + ${fmtN(it.conferencia.compraCriada.qtd)} ${it.conferencia.compraCriada.unidade} a mais viraram compra nova` : ` · ⚠ ${fmtN(it.conferencia.sobra)} ${unidadeDaNfe(it.conferencia.unidade)} a mais que a compra`) : ""}`}
                       </div>
                     )}
                     {!dest && ehItemDiesel(it) && (() => { const cand = candidatasDescarga(combustivel, it, n); return (
@@ -12652,7 +12694,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
       })}
 
       <div style={{ fontSize: 11, color: C.cinza, marginTop: 8, lineHeight: 1.5 }}>
-        Itens marcados como insumo só CONFEREM com a compra já lançada em Compras (dão baixa no "a faturar" e ficam ligados a ela) — a nota não cria compra; lance os insumos sempre em Compras; peças, filtros e óleo marcados como almoxarifado entram no estoque de peças (Máquinas e diesel → Almoxarifado) e viram custo de Manutenção quando saem para a máquina; os demais entram em Custos, um lançamento por categoria. Só quem vê dinheiro enxerga esta tela.
+        Itens marcados como insumo CONFEREM com a compra já lançada em Compras (dão baixa no "a faturar" e ficam ligados a ela); sem compra lançada, a nota CRIA a compra — ela aparece em Compras e no Estoque como "a chegar" até lançarem a chegada; peças, filtros e óleo marcados como almoxarifado entram no estoque de peças (Máquinas e diesel → Almoxarifado) e viram custo de Manutenção quando saem para a máquina; os demais entram em Custos, um lançamento por categoria. Só quem vê dinheiro enxerga esta tela.
       </div>
     </div>
   );
