@@ -17141,7 +17141,88 @@ function lucroDaSimulacao({ custoHa, areaHa, precoSaca, produtividade }) {
     margem: receitaHa > 0 ? lucroHa / receitaHa : 0,
   };
 }
+// ---- Lista para a revenda cotar (Daniel 09/12/2026) ----
+// Junta o mesmo produto de todas as etapas (mL→L, g→kg) e o adubo do quadro de adubação (kg/ha × área → t).
+// Sem preço e sem custo: é o que vai para a revenda dar o preço.
+function listaCotacaoSim(sim, adubos) {
+  const area = num(sim && sim.areaHa);
+  const mapa = new Map();
+  const somar = (produto, qtd, unidade, doseHa, unDose, categoria, ativo) => {
+    if (!produto || !(qtd > 0)) return;
+    const n = normalizar(qtd, unidade);
+    const k = chaveProduto(produto) + "|" + n.base;
+    const x = mapa.get(k) || { produto: String(produto).trim(), ativo: "", qtd: 0, unidade: n.base, doses: [], categoria: categoria || "" };
+    if (!x.ativo) x.ativo = ativoDoProduto(produto, ativo);
+    x.qtd += n.v;
+    if (doseHa > 0) { const d = `${fmtN(doseHa)} ${unDose}/ha`; if (!x.doses.includes(d)) x.doses.push(d); }
+    mapa.set(k, x);
+  };
+  for (const it of (sim && sim.itens) || []) somar(it.produto, num(it.qtd) > 0 ? num(it.qtd) : num(it.dose) * area, it.unidade, num(it.dose), it.unidade, it.categoria, it.ativo);
+  for (const r of (sim && sim.adubacao) || []) {
+    const a = (adubos || []).find((x) => x.id === r.aduboId);
+    if (a) somar(a.nome || a.produto || "Adubo", num(r.dose) * area, "kg", num(r.dose), "kg", "Fertilizante / Adubo");
+  }
+  return [...mapa.values()].map((x) => {
+    const t = x.unidade === "kg" && /adubo|fertiliz|calc[áa]rio|gesso/i.test(x.categoria) && x.qtd >= 1000;
+    return { ...x, qtd: Math.round((t ? x.qtd / 1000 : x.qtd) * 100) / 100, unidade: t ? "t" : x.unidade };
+  }).sort((a, b) => String(a.categoria).localeCompare(String(b.categoria), "pt-BR") || a.produto.localeCompare(b.produto, "pt-BR"));
+}
+function ListaCotacaoSim({ sim, adubos, onFechar }) {
+  const [titulo, setTitulo] = useState(sim.cultura || sim.nome || "");
+  const folha = useRef(null);
+  const lista = listaCotacaoSim(sim, adubos);
+  const area = num(sim.areaHa);
+  const cabeca = `Pedido de cotação${titulo.trim() ? ` — ${titulo.trim()}` : ""}${area > 0 ? ` · ${fmtN(area)} ha` : ""}`;
+  const texto = [cabeca, "", ...lista.map((x) => `• ${x.produto}${x.ativo ? ` (${x.ativo})` : ""}${x.doses.length ? ` · ${x.doses.join(" / ")}` : ""} · total: ${fmtN(x.qtd)} ${x.unidade}`), "", "Por favor, me passe o preço, o prazo de pagamento e a entrega."].join("\n");
+  const [copiado, setCopiado] = useState(false);
+  const th = { textAlign: "left", padding: "6px 8px", fontSize: 12, color: C.cinza, borderBottom: `2px solid ${C.borda}` };
+  const td = { padding: "7px 8px", fontSize: 14, borderBottom: `1px solid ${C.fundo}` };
+  return (
+    <div>
+      <button onClick={onFechar} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, marginBottom: 10 }}>← Voltar à simulação</button>
+      <div style={{ background: C.fundo, borderRadius: 12, padding: 10, marginBottom: 10 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>🧾 Lista para a revenda cotar</div>
+        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 6 }}>Produto, princípio ativo, dose por hectare e a quantidade total da área. Não vai preço, custo nem o nome da fazenda.</div>
+        <label style={{ marginTop: 0 }}>Título (aparece no topo)</label>
+        <input value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Ex.: Feijão safrinha" />
+      </div>
+      <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 14 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{cabeca}</div>
+        <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>{fmtD(hojeISO())} · {lista.length} produto{lista.length === 1 ? "" : "s"}</div>
+        {lista.length === 0
+          ? <div style={{ color: C.cinza, padding: 16, textAlign: "center" }}>A simulação ainda não tem produtos.</div>
+          : (
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr><th style={th}>Produto</th><th style={th}>Princípio ativo</th><th style={th}>Dose/ha</th><th style={{ ...th, textAlign: "right" }}>Total</th></tr></thead>
+              <tbody>
+                {lista.map((x) => (
+                  <tr key={x.produto + x.unidade}>
+                    <td style={{ ...td, fontWeight: 800, color: C.navyEscuro }}>{x.produto}</td>
+                    <td style={{ ...td, fontSize: 12.5, color: C.navyEscuro }}>{x.ativo || <span style={{ color: C.cinza }}>—</span>}</td>
+                    <td style={{ ...td, fontSize: 12.5, color: C.navyEscuro, whiteSpace: "nowrap" }}>{x.doses.map((d) => d.replace("/ha", "")).join(" / ") || "—"}</td>
+                    <td style={{ ...td, textAlign: "right", fontWeight: 900, color: C.navy, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtN(x.qtd)} {x.unidade}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 10 }}>Por favor, me passe o preço, o prazo de pagamento e a entrega.</div>
+      </div>
+      {lista.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+          <BotaoPdfWhats nome={`cotacao-${titulo || "simulacao"}`} titulo={cabeca} alvo={() => folha.current} />
+          <a href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer"
+            style={{ display: "block", textAlign: "center", padding: 12, background: "#25D366", color: "#fff", borderRadius: 12, fontWeight: 900, fontSize: 14.5, textDecoration: "none" }}>💬 Mandar como texto no WhatsApp</a>
+          <button onClick={async () => { try { await navigator.clipboard.writeText(texto); setCopiado(true); setTimeout(() => setCopiado(false), 2500); } catch (e) {} }}
+            style={{ padding: 11, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, color: C.navy, fontSize: 14 }}>{copiado ? "✓ Copiado" : "📋 Copiar a lista"}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SecaoSimulacoes({ simulacoes, onSalvar, produtosCatalogo, usuario, adubos, onSalvarAdubos, nomeFazenda }) {
+  const [cotacao, setCotacao] = useState(false);   // lista para a revenda cotar
   const [aberta, setAberta] = useState(null);     // id da simulação aberta
   const [criando, setCriando] = useState(false);
   const [nome, setNome] = useState("");
@@ -17168,6 +17249,7 @@ function SecaoSimulacoes({ simulacoes, onSalvar, produtosCatalogo, usuario, adub
     onSalvar(lista.map((s) => (s.id === nova.id ? nova : s)));
   }
 
+  if (sim && cotacao) return <ListaCotacaoSim sim={sim} adubos={adubos} onFechar={() => setCotacao(false)} />;
   if (sim) {
     const itens = sim.itens || [];
     const porCat = {};
@@ -17208,12 +17290,16 @@ function SecaoSimulacoes({ simulacoes, onSalvar, produtosCatalogo, usuario, adub
     };
     return (
       <div>
-        <button onClick={() => setAberta(null)} className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, marginBottom: 10 }}>
+        <button onClick={() => { setAberta(null); setCotacao(false); }} className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, marginBottom: 10 }}>
           ← Simulações
         </button>
         <button onClick={() => window.print()} className="nao-imprimir"
           style={{ width: "100%", padding: 12, marginBottom: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14 }}>
           🖨️ Gerar planilha de custo (PDF) — para apresentar ao produtor
+        </button>
+        <button onClick={() => setCotacao(true)} className="nao-imprimir"
+          style={{ width: "100%", padding: 12, marginTop: -4, marginBottom: 12, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14 }}>
+          🧾 Lista para a revenda cotar — produto, ativo, dose e total
         </button>
         <div className="imprimivel">
         <div className="so-imprimir" style={{ marginBottom: 10 }}>
