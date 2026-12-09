@@ -851,8 +851,19 @@ function pulverizacoesDoTalhao(apls, talhaoId, lavouraDoTalhao) {
     })
     .filter((x) => x.data)
     .sort((x, y) => x.data.localeCompare(y.data));
-  let nf = 0;
-  for (const x of lista) if (x.fungicida) x.nFungicida = ++nf;
+  // Conta por parte: o 1º fungicida no A e o 1º no B são os dois "1º". Aplicação no talhão inteiro conta para
+  // todas as partes; se as partes estiverem em números diferentes, mostra o de cada uma (nFungicidaPartes).
+  const partes = [...new Set([...(l.partes || []).map((p) => p.nome), ...lista.map((x) => x.parte)].filter(Boolean))];
+  const cont = {}; let nf = 0;
+  for (const x of lista) {
+    if (!x.fungicida) continue;
+    if (x.parte) { cont[x.parte] = (cont[x.parte] || 0) + 1; x.nFungicida = cont[x.parte]; continue; }
+    if (!partes.length) { x.nFungicida = ++nf; continue; }
+    for (const p of partes) cont[p] = (cont[p] || 0) + 1;
+    const ns = partes.map((p) => cont[p]);
+    x.nFungicida = Math.max(...ns);
+    if (Math.min(...ns) !== x.nFungicida) x.nFungicidaPartes = partes.map((p) => `${cont[p]}º no ${p}`).join(" · ");
+  }
   return lista;
 }
 
@@ -3790,7 +3801,14 @@ function escalonamentoColheita(linhas, opcoes) {
   }
   const lista = Object.values(grupos).sort((a, b) => a.inicio.localeCompare(b.inicio));
   for (const g of lista) { g.ha = Math.round(g.ha * 100) / 100; g.itens.sort((a, b) => a.previsao.data.localeCompare(b.previsao.data) || String(a.talhao).localeCompare(String(b.talhao), "pt-BR", { numeric: true })); }
-  return { grupos: lista, semPrevisao, colhidos, totalHa: Math.round(lista.reduce((s2, g) => s2 + g.ha, 0) * 100) / 100, talhoes: lista.reduce((s2, g) => s2 + g.itens.length, 0) };
+  // resumo (Daniel 08/12/2026): quanto de cada cultura entra no relatório e o que vai ser de safrinha nessas áreas
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const porCultura = {}, porSafrinha = {};
+  for (const l of [...lista.flatMap((g) => g.itens), ...semPrevisao]) {
+    const c = l.cultura || "—"; porCultura[c] = r2((porCultura[c] || 0) + num(l.areaHa));
+    const sf = l.safrinha || "Sem safrinha definida"; porSafrinha[sf] = r2((porSafrinha[sf] || 0) + num(l.areaHa));
+  }
+  return { grupos: lista, semPrevisao, colhidos, totalHa: Math.round(lista.reduce((s2, g) => s2 + g.ha, 0) * 100) / 100, talhoes: lista.reduce((s2, g) => s2 + g.itens.length, 0), porCultura, porSafrinha };
 }
 // ---------- Simulação da safrinha (Daniel, 18/11/2026) ----------
 // Janelas de plantio por cultura (feijão mungo de tal a tal, milho de tal a tal, pastagem…): cada talhão cai
@@ -3963,6 +3981,20 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
         {simular && <SimulacaoSafrinha chave={chave || titulo} onAplicar={onAplicarSafrinha || null}
           linhas={(linhas || []).filter((l) => !l.semLavoura && (!fazendaId || l.fazendaId === fazendaId) && (!cultura || l.cultura === cultura))} />}
         <div style={{ fontSize: 20, fontWeight: 900, color: C.navy, margin: "4px 0 10px" }}>{fmtN(r.totalHa)} ha para colher <span style={{ fontSize: 13, fontWeight: 700, color: C.cinza }}>· {r.talhoes} talhão(ões) com previsão</span></div>
+        {Object.keys(r.porCultura).length > 0 && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12, breakInside: "avoid" }}>
+            {[["🌱 Safra — o que vai colher", r.porCultura, C.verdeEscuro, C.verdeBg], ["🌽 Safrinha prevista nessas áreas", r.porSafrinha, "#7A5C00", "#FFF7E0"]].map(([tit, mapa, cor, fundo]) => (
+              <div key={tit} style={{ background: fundo, borderRadius: 10, padding: "8px 10px" }}>
+                <div style={{ fontSize: 12, fontWeight: 900, color: cor, marginBottom: 4 }}>{tit}</div>
+                {Object.entries(mapa).sort((a, b) => (a[0] === "Sem safrinha definida") - (b[0] === "Sem safrinha definida") || b[1] - a[1]).map(([c, ha]) => (
+                  <div key={c} style={{ display: "flex", justifyContent: "space-between", gap: 6, fontSize: 13, padding: "2px 0", color: c === "Sem safrinha definida" ? C.cinza : C.navy }}>
+                    <span style={{ fontWeight: 800 }}>{tit.startsWith("🌱") && <span style={{ color: corDe(c) }}>■ </span>}{c}</span><b style={{ whiteSpace: "nowrap" }}>{fmtN(ha)} ha</b>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
         {!r.grupos.length && <div style={{ color: C.cinza, padding: "16px 0" }}>Nenhum talhão com previsão de colheita {de || ate ? "nesse período" : "ainda"}. A previsão sai da emergência + ciclo da variedade, em Dados da lavoura.</div>}
         {r.grupos.map((g) => (
           <div key={g.chave} style={{ marginBottom: 14, breakInside: "avoid" }}>
@@ -4088,7 +4120,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
     return {
       f, safra: safraAtualDe(f), areaHa: talhoes.reduce((s, t) => s + num(t.areaHa), 0),
       culturas, safrinha, colheita, mmTotal, rotuloChuva, seca, diasFung, statusFung, pendencias, idade,
-      linhasLavoura: linhasDaLavoura(talhoes, d.lavoura || []),
+      linhasLavoura: linhasDaLavoura(talhoes, d.lavoura || []).map((l) => ({ ...l, safrinha: (talhoes.find((t) => t.id === l.talhaoId) || {}).culturaSafrinha || "" })),
       // para o escalonamento: de qual fazenda, a safrinha planejada do talhão e se o talhão já foi colhido (≥ 90% da área)
       linhasEscalona: linhasDaLavoura(talhoes, d.lavoura || []).map((l) => {
         const t = talhoes.find((x) => x.id === l.talhaoId) || {};
@@ -4235,7 +4267,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                   <div style={{ overflowX: "auto", borderTop: `1px solid ${C.fundo}`, paddingTop: 4 }}>
                     <table style={{ borderCollapse: "collapse", minWidth: "100%", fontSize: 12.5 }}>
                       <thead><tr>
-                        <th style={{ ...th, textAlign: "left" }}>Talhão</th><th style={th}>Área</th><th style={{ ...th, textAlign: "left" }}>Cultura · variedade</th><th style={th}>DAE</th><th style={th}>Ciclo</th><th style={th}>Colheita prevista</th>
+                        <th style={{ ...th, textAlign: "left" }}>Talhão</th><th style={th}>Área</th><th style={{ ...th, textAlign: "left" }}>Cultura · variedade</th><th style={th}>DAE</th><th style={th}>Ciclo</th><th style={th}>Colheita prevista</th><th style={{ ...th, textAlign: "left" }}>Safrinha prevista</th>
                       </tr></thead>
                       <tbody>{x.linhasLavoura.map((l, i) => (
                         <tr key={i}>
@@ -4245,6 +4277,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                           <td style={{ ...td, fontWeight: 800, color: C.verdeEscuro }}>{l.dae != null ? l.dae : "—"}</td>
                           <td style={td}>{l.cicloDias ? `${l.cicloDias} d` : <span style={{ color: C.amarelo, fontWeight: 700 }}>sem ciclo</span>}</td>
                           <td style={{ ...td, fontWeight: 800, color: l.previsao && l.previsao.faltam <= 10 ? "#B08800" : C.navy }}>{l.previsao ? <>{fmtD(l.previsao.data)} <span style={{ fontWeight: 600, color: C.cinza }}>· {l.previsao.faltam > 0 ? `${l.previsao.faltam} d` : l.previsao.faltam === 0 ? "hoje" : `há ${-l.previsao.faltam} d`}{l.previsao.peloPlantio ? " *" : ""}</span></> : "—"}</td>
+                          <td style={{ ...td, textAlign: "left", fontWeight: 800, color: l.safrinha ? "#7A5C00" : C.cinza }}>{l.safrinha ? `🌽 ${l.safrinha}` : <span style={{ fontWeight: 600 }}>— não definida</span>}</td>
                         </tr>
                       ))}</tbody>
                     </table>
@@ -21697,6 +21730,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                         <div style={{ fontWeight: 800 }}>
                           {x.nFungicida ? <><SeloFungicida n={x.nFungicida} />{x.alvo || ""}</> : <>{x.tipo}{x.alvo ? ` · ${x.alvo}` : ""}</>}
                           {x.parte ? <span style={{ color: C.navy }}> · parte {x.parte}</span> : null}
+                          {x.nFungicidaPartes ? <span style={{ color: C.navy }}> · talhão inteiro ({x.nFungicidaPartes})</span> : null}
                           {x.area != null ? <span style={{ fontWeight: 600, color: C.cinza }}> · {fmtN(x.area)} ha</span> : null}
                           {x.aberto ? <span style={{ fontWeight: 700, color: C.amarelo }}> · em andamento</span> : null}
                         </div>

@@ -1653,6 +1653,28 @@ teste("caminho do produto: pedido 100 L, nota 60 L, chegou 40 L, usou 10 → par
   return ok1 && ok2 && ok3;
 });
 
+teste("fungicida por parte: 1º no A e 1º no B são os dois 1º; talhão inteiro conta para todas as partes", () => {
+  const l = { partes: [{ nome: "A" }, { nome: "B" }] };
+  const F = (id, data, parte) => ({ id, modulo: "pulverizacao", tipo: "Fungicida", ...(parte ? { partesAlvo: { t1: parte } } : {}), execucoes: { t1: { data } } });
+  const r = C.pulverizacoesDoTalhao([F("a1", "2026-11-01", "A"), F("b1", "2026-11-08", "B"), F("a2", "2026-11-15", "A"), F("tudo", "2026-11-25")], "t1", l);
+  const n = Object.fromEntries(r.map((x) => [x.id, x.nFungicida]));
+  const semPartes = C.pulverizacoesDoTalhao([F("x", "2026-11-01"), F("y", "2026-11-10")], "t1", {});
+  return n.a1 === 1 && n.b1 === 1 && n.a2 === 2 && n.tudo === 3 && r[3].nFungicidaPartes === "3º no A · 2º no B" && !r[0].nFungicidaPartes
+    && semPartes[0].nFungicida === 1 && semPartes[1].nFungicida === 2;
+});
+
+teste("escalonamento: resumo por cultura e safrinha prevista (sem safrinha separado)", () => {
+  const L = [
+    { talhao: "1", cultura: "Soja", areaHa: 100, safrinha: "Milho", previsao: { data: "2027-02-10" } },
+    { talhao: "2", cultura: "Soja", areaHa: 50, safrinha: "Feijão mungo preto", previsao: { data: "2027-02-20" } },
+    { talhao: "3", cultura: "Milho", areaHa: 30, safrinha: "", previsao: { data: "2027-03-01" } },
+    { talhao: "4", cultura: "Soja", areaHa: 20, safrinha: "Milho" },
+    { talhao: "5", cultura: "Soja", areaHa: 99, semLavoura: true },
+  ];
+  const r = C.escalonamentoColheita(L, {});
+  return r.porCultura.Soja === 170 && r.porCultura.Milho === 30 && r.porSafrinha.Milho === 120 && r.porSafrinha["Feijão mungo preto"] === 50 && r.porSafrinha["Sem safrinha definida"] === 30;
+});
+
 teste("agenda do monitoramento: 1º até 5 DAE (estande); depois soja a cada 10 e algodão a cada 7", () => {
   const A = C.agendaMonitoramento;
   const a = A("2026-11-01", "", "Soja", "2026-11-04");            // DAE 3, nunca monitorado: janela do 1º aberta
