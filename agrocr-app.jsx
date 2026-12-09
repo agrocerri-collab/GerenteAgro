@@ -8696,9 +8696,12 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
         <div key={f.t.id} style={{ background: fundo(f.status), border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${cor(f.status)}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{f.t.nome}{f.parte ? ` · parte ${f.parte}` : ""} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {f.cultura} · {f.dae} DAE · {fmtN(f.areaHa || f.t.areaHa)} ha</span></div>
-            <b style={{ color: cor(f.status), fontSize: 13, flex: "none" }}>
-              {f.encerrado ? "ciclo encerrado" : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
-            </b>
+            <div style={{ flex: "none", textAlign: "right" }}>
+              <b style={{ color: cor(f.status), fontSize: 13 }}>
+                {f.encerrado ? "ciclo encerrado" : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
+              </b>
+              {!f.encerrado && <div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>será a {f.feitas.length + 1}ª</div>}
+            </div>
           </div>
           <div style={{ fontSize: 12.5, marginTop: 4 }}>
             {f.ultima
@@ -22221,7 +22224,90 @@ function horasDoDia(doDia) {
   if (aberto != null) incompleto = true;
   return { trabalhadoMin: total, incompleto };
 }
-const jornadaDoDia = (dia, jornada) => { const j = { ...PONTO_PADRAO.jornada, ...(jornada || {}) }; if (Array.isArray(j.feriados) && j.feriados.includes(dia)) return 0; const w = new Date(dia + "T12:00:00").getDay(); return w === 0 ? num(j.domingo) : w === 6 ? num(j.sabado) : num(j.semana); };
+// ---- Escala pela lei: fim da 6×1 (Emenda Constitucional 141, promulgada em 16/10/2026) ----
+// 60 dias depois (15/12/2026): 5×2 e no máximo 42 h/semana → 8h24 de seg a sex (as 2 h a mais repartidas).
+// 12 meses depois (dez/2027): 40 h/semana → 8 h de seg a sex. Antes de 15/12/2026 vale a regra antiga (44 h, 6×1).
+const LEI_5X2_INICIO = "2026-12-15", LEI_40H_INICIO = "2027-12-15";
+const JORNADA_ANTIGA = { semana: 480, sabado: 240, domingo: 0 };
+// "lei" (muda sozinha nas datas) ou "propria" (horas que o gestor escreveu). Config antiga sem escala e com as
+// horas padrão de antes (8h + 4h sábado) passa a seguir a lei; horário diferente continua o dele.
+function escalaDoPonto(j) {
+  if (j && j.escala) return j.escala;
+  const x = j || {};
+  return ["semana", "sabado", "domingo"].every((k) => x[k] == null || num(x[k]) === JORNADA_ANTIGA[k]) ? "lei" : "propria";
+}
+function jornadaDaLei(dia) {
+  const d = String(dia || "");
+  if (d < LEI_5X2_INICIO) return { semana: 480, sabado: 240, domingo: 0, horasSemana: 44, nome: "6×1 (antes da lei nova)" };
+  if (d < LEI_40H_INICIO) return { semana: 504, sabado: 0, domingo: 0, horasSemana: 42, nome: "5×2 · 42 horas" };
+  return { semana: 480, sabado: 0, domingo: 0, horasSemana: 40, nome: "5×2 · 40 horas" };
+}
+const jornadaDoDia = (dia, jornada) => {
+  const j0 = { ...PONTO_PADRAO.jornada, ...(jornada || {}) };
+  if (Array.isArray(j0.feriados) && j0.feriados.includes(dia)) return 0;
+  const j = escalaDoPonto(jornada) === "lei" ? jornadaDaLei(dia) : j0;
+  const w = new Date(dia + "T12:00:00").getDay();
+  return w === 0 ? num(j.domingo) : w === 6 ? num(j.sabado) : num(j.semana);
+};
+// frase curta da escala (espelho, banco de horas, cadastro)
+function textoJornada(jornada, dia) {
+  if (escalaDoPonto(jornada) === "lei") {
+    const l = jornadaDaLei(dia || diaLocal());
+    return l.sabado ? `regra antiga: ${fmtHM(l.semana)} seg a sex + ${fmtHM(l.sabado)} sábado (44h)` : `lei 5×2: ${fmtHM(l.semana)} seg a sex, folga sáb e dom (${l.horasSemana}h por semana)`;
+  }
+  const j = { ...PONTO_PADRAO.jornada, ...(jornada || {}) };
+  const total = num(j.semana) * 5 + num(j.sabado) + num(j.domingo);
+  return `escala própria: ${fmtHM(j.semana)} seg a sex${num(j.sabado) ? `, ${fmtHM(j.sabado)} sáb` : ""}${num(j.domingo) ? `, ${fmtHM(j.domingo)} dom` : ""} (${fmtHM(total)} por semana)`;
+}
+// "8:24", "8h24", "8,4", "8" → minutos
+function horasParaMin(t) {
+  const x = String(t == null ? "" : t).trim().toLowerCase().replace(/\s/g, "");
+  if (!x) return 0;
+  const m = /^(\d{1,2})[:h](\d{1,2})?$/.exec(x);
+  if (m) return Number(m[1]) * 60 + Number(m[2] || 0);
+  return Math.round(num(x.replace(",", ".")) * 60);
+}
+const minParaHoras = (m) => { const v = Math.max(0, Math.round(num(m))); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`; };
+// semanas (seg a dom, inteiras no espelho e já na lei nova) em que a pessoa trabalhou mais de 5 dias
+function semanasSemDuasFolgas(dias) {
+  const porDia = Object.fromEntries((dias || []).map((d) => [d.dia, d]));
+  const res = [];
+  for (const d of dias || []) {
+    if (new Date(d.dia + "T12:00:00").getDay() !== 1 || d.dia < LEI_5X2_INICIO) continue;
+    const semana = [];
+    for (let i = 0; i < 7; i++) { const x = new Date(d.dia + "T12:00:00"); x.setDate(x.getDate() + i); semana.push(porDia[diaLocal(x)]); }
+    if (semana.some((x) => !x)) continue;
+    const trab = semana.filter((x) => (x.batidas || []).length > 0).length;
+    if (trab > 5) res.push({ inicio: semana[0].dia, fim: semana[6].dia, trabalhados: trab });
+  }
+  return res;
+}
+// explicação da lei, em palavras simples (fonte: Agência Brasil, 16/10/2026)
+function ExplicaLei5x2({ aberto: abertoInicial }) {
+  const [aberto, setAberto] = useState(!!abertoInicial);
+  const item = (ico, t) => <div style={{ display: "flex", gap: 8, padding: "4px 0", fontSize: 13.5, lineHeight: 1.4, color: C.navyEscuro }}><span style={{ flex: "none" }}>{ico}</span><span>{t}</span></div>;
+  return (
+    <div style={{ background: "#EEF4FB", border: "1.5px solid #C9DBEF", borderRadius: 12, padding: "10px 12px", marginBottom: 10 }}>
+      <button onClick={() => setAberto(!aberto)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
+        <span style={{ fontSize: 20 }}>📜</span>
+        <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>Nova lei: acabou a escala 6×1</b><br /><span style={{ fontSize: 12, color: C.cinza }}>O que muda para quem trabalha na fazenda</span></span>
+        <b style={{ color: C.navy }}>{aberto ? "▴" : "▾"}</b>
+      </button>
+      {aberto && (
+        <div style={{ marginTop: 8 }}>
+          {item("📅", <>A <b>Emenda Constitucional 141</b> foi promulgada em <b>16/10/2026</b> e vale para todos os trabalhadores com carteira, inclusive no campo.</>)}
+          {item("🗓️", <>A partir de <b>15/12/2026</b>: <b>2 folgas por semana (escala 5×2)</b> e no máximo <b>42 horas</b> por semana. Em 5 dias, dá <b>8h24 por dia</b>.</>)}
+          {item("⏬", <>A partir de <b>dezembro de 2027</b>: <b>40 horas</b> por semana, ou <b>8 horas por dia</b> em 5 dias.</>)}
+          {item("💰", <>O <b>salário não pode diminuir</b>. Passou da jornada, é <b>hora extra</b>.</>)}
+          {item("🤝", <>A escala 6×1 só continua com <b>acordo ou convenção coletiva</b> (sindicato). A folga a mais tem que ser dada <b>no mesmo mês</b>: no fim do mês, a média tem que dar 2 folgas por semana, com pelo menos 1 folga em cada semana.</>)}
+          {item("🌾", <>Trabalhou sábado ou domingo (plantio, colheita)? Pode <b>compensar com folga em outro dia</b>, desde que no mesmo mês a média fique em 2 folgas por semana.</>)}
+          {item("📱", <>No app: escolha <b>"Seguir a lei"</b> e o ponto já conta 8h24 por dia a partir de 15/12/2026 e 8h a partir de dez/2027, sozinho. O espelho avisa a semana em que alguém trabalhou mais de 5 dias.</>)}
+          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Resumo para ajudar, não é parecer jurídico. Na dúvida, confirme com o contador ou o sindicato. Fonte: <a href="https://agenciabrasil.ebc.com.br/politica/noticia/2026-10/congresso-promulga-emenda-do-fim-da-6x1-escala-5x2-comeca-em-60-dias" target="_blank" rel="noreferrer" style={{ color: C.navy }}>Agência Brasil</a>.</div>
+        </div>
+      )}
+    </div>
+  );
+}
 // espelho do mês de uma pessoa: um registro por dia até hoje
 function espelhoDoMes(batidas, pessoaId, mes, jornada, hoje) {
   const validas = batidasValidas((batidas || []).filter((b) => b.pessoaId === pessoaId && String(b.dia || "").startsWith(mes)));
@@ -22527,7 +22613,7 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 8 }}>
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>🏦 Banco de horas</div>
-          <div style={{ fontSize: 12, color: C.cinza }}>Desde {fmtD(banco.inicio)} · prazo {prazo === 1 ? "no mesmo mês" : `${prazo} meses`} · jornada {fmtHM(cfg.jornada.semana)} seg–sex, {fmtHM(cfg.jornada.sabado)} sábado</div>
+          <div style={{ fontSize: 12, color: C.cinza }}>Desde {fmtD(banco.inicio)} · prazo {prazo === 1 ? "no mesmo mês" : `${prazo} meses`} · {textoJornada(cfg.jornada)}</div>
         </div>
         <BotaoPdfWhats compacto nome={`banco-de-horas-${fazenda.nome}`} titulo={`Banco de horas · ${fazenda.nome}`} />
       </div>
@@ -22617,24 +22703,54 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
 function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios }) {
   const cfg = { ...PONTO_PADRAO, ...(config || {}), jornada: { ...PONTO_PADRAO.jornada, ...((config || {}).jornada || {}) } };
   const pessoas = (cfg.pessoas || []).filter((p) => !p.inativa);
-  const [aba, setAba] = useState("bater");
-  const chip = (ativo) => ({ flex: "1 1 22%", padding: "9px 6px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, border: "none", background: ativo ? C.navy : C.fundo, color: ativo ? "#fff" : C.navyEscuro });
+  const [aba, setAba] = useState(podeGerir && !pessoas.length ? "pessoas" : "bater");
+  const [comoFunciona, setComoFunciona] = useState(false);
+  const ABAS = [
+    ["bater", "⏰", "Bater ponto", "Chegada, almoço e saída"],
+    ["hoje", "📋", "Hoje", "Quem já chegou"],
+    ["espelho", "📅", "Espelho do mês", "Horas, extras e faltas"],
+    ["pessoas", "👥", "Pessoas e escala", "Cadastro, senha e lei 5×2"],
+  ];
+  const passo = (n, feito, titulo, texto, ir) => (
+    <button onClick={ir} style={{ display: "flex", gap: 10, alignItems: "flex-start", width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${feito ? C.verde : C.borda}`, borderRadius: 12, padding: "9px 11px", marginBottom: 6 }}>
+      <span style={{ flex: "none", width: 26, height: 26, borderRadius: 13, background: feito ? C.verde : C.navy, color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13 }}>{feito ? "✓" : n}</span>
+      <span><b style={{ color: C.navy, fontSize: 14 }}>{titulo}</b><br /><span style={{ fontSize: 12.5, color: C.cinza }}>{texto}</span></span>
+    </button>
+  );
   return (
     <div>
-      <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>⏰ Ponto</div>
-      <div style={{ fontSize: 12, color: C.cinza, marginBottom: 10 }}>Controle de jornada interno da fazenda. A batida guarda a hora, o local{cfg.selfie ? " e uma foto" : ""}. Não substitui o ponto eletrônico oficial (REP-P).</div>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>⏰ Ponto dos funcionários</div>
+      <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 10 }}>Cada um marca a hora que chegou, saiu para o almoço, voltou e foi embora. Funciona sem internet. Controle interno da fazenda (não é o relógio de ponto oficial, REP-P).</div>
       {podeGerir && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-          <button onClick={() => setAba("bater")} style={chip(aba === "bater")}>⏰ Bater</button>
-          <button onClick={() => setAba("hoje")} style={chip(aba === "hoje")}>📋 Hoje</button>
-          <button onClick={() => setAba("espelho")} style={chip(aba === "espelho")}>📅 Espelho</button>
-          <button onClick={() => setAba("pessoas")} style={chip(aba === "pessoas")}>👥 Pessoas</button>
-        </div>
+        <>
+          {(!pessoas.length || comoFunciona) ? (
+            <div style={{ background: C.fundo, borderRadius: 14, padding: 10, marginBottom: 10 }}>
+              <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 6 }}>Como funciona, em 3 passos</div>
+              {passo(1, pessoas.length > 0, "Cadastre quem bate o ponto", pessoas.length ? `${pessoas.length} cadastrado${pessoas.length > 1 ? "s" : ""}` : "Nome e uma senha de 4 números para cada um", () => setAba("pessoas"))}
+              {passo(2, !!(config && config.jornada && config.jornada.escala), "Confira a escala de trabalho", textoJornada(cfg.jornada), () => setAba("pessoas"))}
+              {passo(3, false, "Cada um bate o ponto", "Toca no nome, digita a senha e aperta o botão verde. No fim do mês, veja o Espelho.", () => setAba("bater"))}
+              {pessoas.length > 0 && <button onClick={() => setComoFunciona(false)} style={{ background: "transparent", border: "none", color: C.cinza, fontWeight: 700, fontSize: 12.5, padding: "2px 0" }}>fechar ▴</button>}
+            </div>
+          ) : (
+            <button onClick={() => setComoFunciona(true)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12.5, padding: "0 0 8px", textDecoration: "underline" }}>❓ Como funciona o ponto</button>
+          )}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 12 }}>
+            {ABAS.map(([id, ico, tit, sub]) => {
+              const on = aba === id;
+              return (
+                <button key={id} onClick={() => setAba(id)} style={{ display: "flex", gap: 8, alignItems: "center", textAlign: "left", padding: "9px 10px", borderRadius: 12, background: on ? C.navy : "#fff", border: `1.5px solid ${on ? C.navy : C.borda}` }}>
+                  <span style={{ fontSize: 22, flex: "none" }}>{ico}</span>
+                  <span><b style={{ color: on ? "#fff" : C.navy, fontSize: 13.5 }}>{tit}</b><br /><span style={{ fontSize: 11, color: on ? "#DDE6F0" : C.cinza }}>{sub}</span></span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
       {aba === "bater" && <BaterPonto fazenda={fazenda} kml={kml} usuario={usuario} pessoas={pessoas} cfg={cfg} batidas={batidas} onBater={onBater} podeGerir={podeGerir} irPessoas={() => setAba("pessoas")} />}
       {aba === "hoje" && podeGerir && <PontoHoje pessoas={pessoas} batidas={batidas} />}
       {aba === "espelho" && podeGerir && <EspelhoPonto fazenda={fazenda} pessoas={cfg.pessoas || []} cfg={cfg} batidas={batidas} usuario={usuario} onBater={onBater} />}
-      {aba === "pessoas" && podeGerir && <PessoasPonto cfg={cfg} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
+      {aba === "pessoas" && podeGerir && <PessoasPonto cfg={cfg} config={config} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
     </div>
   );
 }
@@ -22667,6 +22783,13 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
     onBater(rec);
     setUltima(rec); setEstado("pronto"); setSelfie(null); setTipo("");
   }
+  if (!pessoas.length && podeGerir) return (
+    <div style={{ background: C.amareloBg, borderRadius: 12, padding: 14, fontSize: 14, textAlign: "center" }}>
+      <div style={{ fontWeight: 900, color: "#7A5C00" }}>Ninguém cadastrado no ponto ainda.</div>
+      <div style={{ fontSize: 13, color: C.navyEscuro, margin: "4px 0 10px" }}>Primeiro cadastre quem vai bater o ponto (nome e senha).</div>
+      <button onClick={irPessoas} style={{ width: "100%", padding: 13, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>👥 Cadastrar as pessoas</button>
+    </div>
+  );
   if (!pessoas.length) return (
     <div style={{ background: C.amareloBg, borderRadius: 12, padding: 14, fontSize: 13.5 }}>
       Ninguém cadastrado no ponto ainda.{podeGerir ? <> <button onClick={irPessoas} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, textDecoration: "underline", padding: 0 }}>Cadastrar as pessoas</button></> : " Peça para o gestor cadastrar as pessoas."}
@@ -22676,7 +22799,8 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
     const ordenadas = pessoas.slice().sort((a, b) => (a.id === eu ? -1 : b.id === eu ? 1 : String(a.nome).localeCompare(String(b.nome))));
     return (
       <div>
-        <div style={{ fontSize: 14, fontWeight: 800, color: C.navy, marginBottom: 8 }}>Quem vai bater o ponto?</div>
+        <div style={{ fontSize: 16, fontWeight: 900, color: C.navy }}>1. Toque no seu nome</div>
+        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Depois você digita a senha e aperta o botão verde.</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           {ordenadas.map((x) => {
             const ult = batidasValidas((batidas || []).filter((b) => b.pessoaId === x.id && b.dia === hoje)).sort((a, b) => (minDaHora(a.hora) || 0) - (minDaHora(b.hora) || 0)).pop();
@@ -22695,7 +22819,7 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
   if (!liberado) return (
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 16, textAlign: "center" }}>
       <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>{p.nome}</div>
-      <div style={{ fontSize: 13, color: C.cinza, margin: "4px 0 10px" }}>Digite sua senha de 4 números</div>
+      <div style={{ fontSize: 15, fontWeight: 800, color: C.navyEscuro, margin: "4px 0 10px" }}>2. Digite sua senha de 4 números</div>
       <input type="password" inputMode="numeric" autoFocus maxLength={6} value={pin} onChange={(e) => conferirPin(e.target.value.replace(/\D/g, ""))} style={{ fontSize: 28, textAlign: "center", letterSpacing: 10, maxWidth: 200, margin: "0 auto" }} />
       {estado === "pin" && <div style={{ color: C.vermelho, fontWeight: 800, fontSize: 13, marginTop: 6 }}>Senha não confere.</div>}
       <button onClick={sair} style={{ marginTop: 12, background: "transparent", border: "none", color: C.cinza, fontWeight: 700 }}>← não sou eu</button>
@@ -22717,6 +22841,20 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
         <div style={{ flex: 1 }}><div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>{p.nome}</div><div style={{ fontSize: 12.5, color: C.cinza }}>{fmtD(hoje)} · agora {horaLocal()}</div></div>
         <button onClick={sair} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy }}>Trocar</button>
       </div>
+      <div style={{ fontSize: 15, fontWeight: 800, color: C.navyEscuro, marginBottom: 6 }}>3. Aperte o botão verde</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4, marginBottom: 10 }}>
+        {TIPOS_PONTO.map(([id, nome, ico]) => {
+          const feita = doDia.filter((b) => b.tipo === id).pop();
+          const agora = id === escolhido;
+          return (
+            <div key={id} style={{ textAlign: "center", borderRadius: 10, padding: "6px 2px", background: agora ? C.verdeBg : feita ? "#EEF2F7" : "#fff", border: `1.5px solid ${agora ? C.verde : C.borda}` }}>
+              <div style={{ fontSize: 18 }}>{ico}</div>
+              <div style={{ fontSize: 10.5, fontWeight: 800, color: C.navy, lineHeight: 1.15 }}>{{ entrada: "Chegada", saida_almoco: "Almoço", volta_almoco: "Volta", saida: "Saída" }[id]}</div>
+              <div style={{ fontSize: 11.5, fontWeight: 900, color: agora ? C.verdeEscuro : feita ? C.navy : C.cinza }}>{agora ? "agora" : feita ? feita.hora : "—"}</div>
+            </div>
+          );
+        })}
+      </div>
       {doDia.length > 0 && (
         <div style={{ background: C.fundo, borderRadius: 12, padding: "8px 12px", marginBottom: 10, fontSize: 13.5 }}>
           {doDia.map((b) => <div key={b.id} style={{ display: "flex", justifyContent: "space-between" }}><span>{tipoNome(b.tipo)}{b.ajuste ? " (ajuste)" : ""}</span><b>{b.hora}</b></div>)}
@@ -22726,7 +22864,8 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
       <button onClick={bater} disabled={estado === "gps" || (cfg.selfie && !selfie)} style={{ width: "100%", padding: "22px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 16, fontWeight: 900, fontSize: 22, opacity: cfg.selfie && !selfie ? 0.5 : 1 }}>
         {estado === "gps" ? "📍 Pegando o local…" : `${(TIPOS_PONTO.find((x) => x[0] === escolhido) || [])[2] || ""} ${tipoNome(escolhido)}`}
       </button>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+      <div style={{ fontSize: 12, color: C.cinza, marginTop: 10 }}>Não é essa? Escolha a certa:</div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
         {TIPOS_PONTO.filter(([id]) => id !== escolhido).map(([id, r]) => <button key={id} onClick={() => setTipo(id)} style={{ flex: "1 1 30%", padding: "8px 6px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 700, fontSize: 12, color: C.navy }}>{r}</button>)}
       </div>
       {cfg.selfie && (
@@ -22799,10 +22938,15 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
           </div>
           <div ref={folhaRef} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>Espelho de ponto — {p.nome}</div>
-            <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{fazenda.nome} · {mes.slice(5)}/{mes.slice(0, 4)} · jornada {fmtHM(cfg.jornada.semana)} seg–sex, {fmtHM(cfg.jornada.sabado)} sábado · controle interno</div>
+            <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{fazenda.nome} · {mes.slice(5)}/{mes.slice(0, 4)} · {textoJornada(cfg.jornada, `${mes}-28`)} · controle interno</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 8 }}>
               {[["Trabalhado", esp.trabalhadoMin, C.navy], ["Horas extras", esp.extraMin, C.verdeEscuro], ["Faltas / atrasos", esp.faltaMin, C.vermelho]].map(([r, v, c]) => <div key={r} style={{ background: C.fundo, borderRadius: 10, padding: "6px 8px", textAlign: "center" }}><div style={{ fontWeight: 900, fontSize: 17, color: c }}>{fmtHM(v)}</div><div style={{ fontSize: 11, color: C.cinza }}>{r}</div></div>)}
             </div>
+            {semanasSemDuasFolgas(esp.dias).map((w) => (
+              <div key={w.inicio} style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "6px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
+                ⚠️ Semana de {fmtD(w.inicio).slice(0, 5)} a {fmtD(w.fim).slice(0, 5)}: trabalhou {w.trabalhados} dias. Pela lei 5×2 são 2 folgas por semana — dê a folga dentro do mês (com acordo coletivo).
+              </div>
+            ))}
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr>{["Dia", "Entrada", "Almoço", "Volta", "Saída", "Trab.", "Extra", "Falta"].map((h) => <th key={h} style={{ ...td, background: C.navy, color: "#fff", fontWeight: 800 }}>{h}</th>)}</tr></thead>
@@ -22847,47 +22991,93 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
   );
 }
 
-function PessoasPonto({ cfg, funcionarios, onSalvar }) {
+function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
   const [form, setForm] = useState(null);
-  const [jornada, setJornada] = useState({ semana: String(num(cfg.jornada.semana) / 60), sabado: String(num(cfg.jornada.sabado) / 60), domingo: String(num(cfg.jornada.domingo) / 60) });
+  const escalaAtual = escalaDoPonto((config || {}).jornada);
+  const [escala, setEscala] = useState(escalaAtual);
+  const [jornada, setJornada] = useState({ semana: minParaHoras(cfg.jornada.semana), sabado: minParaHoras(cfg.jornada.sabado), domingo: minParaHoras(cfg.jornada.domingo) });
+  const [salvo, setSalvo] = useState("");
   const pessoas = cfg.pessoas || [];
   const salvar = (mud) => onSalvar && onSalvar({ ...cfg, ...mud });
   const faltam = (funcionarios || []).filter((f) => f.nome && !pessoas.some((p) => p.funcionarioId === f.id || String(p.nome).trim().toLowerCase() === String(f.nome).trim().toLowerCase()));
+  const pinOk = !form || !form.pin || /^\d{4,6}$/.test(form.pin);
+  const minJ = { semana: horasParaMin(jornada.semana), sabado: horasParaMin(jornada.sabado), domingo: horasParaMin(jornada.domingo) };
+  const totalSemana = minJ.semana * 5 + minJ.sabado + minJ.domingo;
+  const diasTrab = 5 + (minJ.sabado > 0 ? 1 : 0) + (minJ.domingo > 0 ? 1 : 0);
+  const limiteLei = jornadaDaLei(diaLocal()).horasSemana * 60;
+  const PRESETS = [["5×2 · 8h (40h)", "8:00", "0:00"], ["5×2 · 8h24 (42h)", "8:24", "0:00"], ["5×2 · 8h48 (44h)", "8:48", "0:00"], ["6×1 · 8h + 4h sáb", "8:00", "4:00"]];
+  const card = { background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 12, marginBottom: 12 };
+  const tituloBloco = (t, sub) => <><div style={{ fontWeight: 900, color: C.navy, fontSize: 15.5 }}>{t}</div>{sub && <div style={{ fontSize: 12.5, color: C.cinza, margin: "2px 0 8px" }}>{sub}</div>}</>;
+  const opEscala = (id, ico, tit, sub) => (
+    <button onClick={() => { setEscala(id); setSalvo(""); }} style={{ display: "flex", gap: 10, alignItems: "flex-start", width: "100%", textAlign: "left", padding: "10px 11px", borderRadius: 12, marginBottom: 6, background: escala === id ? C.verdeBg : "#fff", border: `2px solid ${escala === id ? C.verde : C.borda}` }}>
+      <span style={{ fontSize: 22, flex: "none" }}>{ico}</span>
+      <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>{tit}</b><br /><span style={{ fontSize: 12, color: C.navyEscuro }}>{sub}</span></span>
+      <span style={{ fontSize: 18, color: escala === id ? C.verde : C.borda }}>{escala === id ? "●" : "○"}</span>
+    </button>
+  );
   return (
     <div>
-      {!form && <button onClick={() => setForm({ nome: "", funcao: "", pin: "" })} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 800, fontSize: 14, marginBottom: 8 }}>➕ Cadastrar pessoa</button>}
-      {!form && faltam.length > 0 && <button onClick={() => salvar({ pessoas: [...pessoas, ...faltam.map((f) => ({ id: idNovo(), nome: f.nome, funcao: f.cargo || "", pin: "", funcionarioId: f.id }))] })} style={{ width: "100%", padding: 10, background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 12, fontWeight: 800, fontSize: 13, marginBottom: 8 }}>👷 Trazer {faltam.length} da lista de Funcionários</button>}
-      {form && (
-        <div style={{ background: "#fff", border: `1.5px solid ${C.navy}`, borderRadius: 12, padding: 12, marginBottom: 10 }}>
-          <label style={{ marginTop: 0 }}>Nome</label><input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1.3 }}><label>Função</label><input value={form.funcao} onChange={(e) => setForm({ ...form, funcao: e.target.value })} placeholder="Ex.: operador" /></div>
-            <div style={{ flex: 1 }}><label>Senha (4 números)</label><input inputMode="numeric" maxLength={6} value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, "") })} placeholder="ex.: 1234" /></div>
+      {/* ---- quem bate o ponto ---- */}
+      <div style={card}>
+        {tituloBloco("👥 Quem bate o ponto", "Cada funcionário tem o nome e uma senha de 4 números. Na hora de bater, ele toca no nome e digita a senha.")}
+        {!form && <button onClick={() => setForm({ nome: "", funcao: "", pin: String(1000 + Math.floor(Math.random() * 9000)) })} style={{ width: "100%", padding: 13, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15, marginBottom: 8 }}>➕ Cadastrar funcionário</button>}
+        {!form && faltam.length > 0 && <button onClick={() => salvar({ pessoas: [...pessoas, ...faltam.map((f) => ({ id: idNovo(), nome: f.nome, funcao: f.cargo || "", pin: "", funcionarioId: f.id }))] })} style={{ width: "100%", padding: 11, background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 12, fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>⤵ Trazer {faltam.length} do cadastro de Funcionários ({faltam.map((f) => f.nome.split(" ")[0]).slice(0, 3).join(", ")}{faltam.length > 3 ? "…" : ""})</button>}
+        {form && (
+          <div style={{ background: C.fundo, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+            <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{form.id ? `Editar ${form.nome}` : "Novo no ponto"}</div>
+            <label>Nome do funcionário</label><input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Ex.: João da Silva" />
+            <label>O que ele faz (função)</label><input value={form.funcao} onChange={(e) => setForm({ ...form, funcao: e.target.value })} placeholder="Ex.: operador de máquina" />
+            <label>Senha para bater o ponto (4 números)</label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input inputMode="numeric" maxLength={6} value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, "") })} placeholder="ex.: 1234" style={{ flex: 1, fontSize: 20, letterSpacing: 4, fontWeight: 800 }} />
+              <button onClick={() => setForm({ ...form, pin: String(1000 + Math.floor(Math.random() * 9000)) })} style={{ padding: "0 12px", marginTop: 4, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>🎲 outra</button>
+            </div>
+            <div style={{ fontSize: 12, color: pinOk ? C.cinza : C.vermelho, marginTop: 4, fontWeight: pinOk ? 500 : 700 }}>{pinOk ? "Passe essa senha para ele. Sem senha, qualquer um consegue bater no nome dele." : "A senha precisa ter 4 números."}</div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              {form.id && <button onClick={async () => { if (await perguntaSimNao(`Tirar ${form.nome} do ponto? As batidas dele continuam guardadas.`)) { salvar({ pessoas: pessoas.map((p) => (p.id === form.id ? { ...p, inativa: true } : p)) }); setForm(null); } }} style={{ padding: 10, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.vermelho}`, borderRadius: 10, fontWeight: 800 }}>Tirar</button>}
+              <button onClick={() => setForm(null)} style={{ flex: 1, padding: 10, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>Cancelar</button>
+              <button disabled={!form.nome.trim() || !pinOk} onClick={() => { const dados = { nome: form.nome.trim(), funcao: form.funcao.trim(), pin: form.pin }; salvar({ pessoas: form.id ? pessoas.map((p) => (p.id === form.id ? { ...p, ...dados } : p)) : [...pessoas, { id: idNovo(), ...dados }] }); setForm(null); }} style={{ flex: 2, padding: 10, background: form.nome.trim() && pinOk ? C.verde : C.borda, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 15 }}>✓ Salvar</button>
+            </div>
           </div>
-          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>Sem senha, qualquer um bate por ele. A senha é simples, só para evitar engano.</div>
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            {form.id && <button onClick={async () => { if (await perguntaSimNao(`Tirar ${form.nome} do ponto? As batidas dele continuam guardadas.`)) { salvar({ pessoas: pessoas.map((p) => (p.id === form.id ? { ...p, inativa: true } : p)) }); setForm(null); } }} style={{ padding: 10, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800 }}>Tirar</button>}
-            <button onClick={() => setForm(null)} style={{ flex: 1, padding: 10, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>Cancelar</button>
-            <button disabled={!form.nome.trim()} onClick={() => { const dados = { nome: form.nome.trim(), funcao: form.funcao.trim(), pin: form.pin }; salvar({ pessoas: form.id ? pessoas.map((p) => (p.id === form.id ? { ...p, ...dados } : p)) : [...pessoas, { id: idNovo(), ...dados }] }); setForm(null); }} style={{ flex: 2, padding: 10, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: form.nome.trim() ? 1 : 0.5 }}>Salvar</button>
+        )}
+        {pessoas.filter((p) => !p.inativa).map((p) => (
+          <button key={p.id} onClick={() => setForm({ id: p.id, nome: p.nome || "", funcao: p.funcao || "", pin: p.pin || "" })} style={{ width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 6, display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14.5 }}>{p.nome}</b><br /><span style={{ fontSize: 12, color: C.cinza }}>{p.funcao || "sem função"}</span></span>
+            <span style={{ fontSize: 12, color: p.pin ? C.verdeEscuro : "#B08800", fontWeight: 800, textAlign: "right" }}>{p.pin ? "🔒 com senha" : "⚠️ sem senha"}<br /><span style={{ color: C.navy, fontWeight: 700 }}>editar ›</span></span>
+          </button>
+        ))}
+        <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>📲 Para bater no <b>próprio celular</b>, libere o app do ponto em RH → Funcionários. Sem isso, todos batem neste celular.</div>
+      </div>
+
+      {/* ---- escala de trabalho ---- */}
+      <div style={card}>
+        {tituloBloco("🗓️ Escala de trabalho", "Serve para o app calcular hora extra e falta no espelho do mês.")}
+        <ExplicaLei5x2 />
+        {opEscala("lei", "📜", "Seguir a lei (recomendado)", `5×2, folga sábado e domingo. 8h24 por dia a partir de 15/12/2026 e 8h a partir de dez/2027 — o app muda sozinho. Hoje: ${textoJornada({ escala: "lei" })}.`)}
+        {opEscala("propria", "✏️", "Escala própria", "Horário diferente ou escala de acordo coletivo do sindicato.")}
+        {escala === "propria" && (
+          <div style={{ background: C.fundo, borderRadius: 12, padding: 10, marginBottom: 6 }}>
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 6 }}>
+              {PRESETS.map(([r, sem, sab]) => <button key={r} onClick={() => { setJornada({ semana: sem, sabado: sab, domingo: "0:00" }); setSalvo(""); }} style={{ padding: "6px 9px", borderRadius: 12, background: "#fff", border: `1.5px solid ${C.borda}`, fontWeight: 800, fontSize: 12, color: C.navy }}>{r}</button>)}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              {[["semana", "Seg a sex"], ["sabado", "Sábado"], ["domingo", "Domingo"]].map(([k, r]) => <div key={k} style={{ flex: 1 }}><label>{r} (h:min)</label><input inputMode="decimal" value={jornada[k]} onChange={(e) => { setJornada({ ...jornada, [k]: e.target.value }); setSalvo(""); }} placeholder="8:00" /></div>)}
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: C.navy, marginTop: 6 }}>Total: {fmtHM(totalSemana)} por semana · {diasTrab} dias de trabalho</div>
+            {diasTrab > 5 && <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 3 }}>⚠️ Mais de 5 dias por semana: pela lei nova, só com acordo coletivo e folga compensada no mesmo mês.</div>}
+            {totalSemana > limiteLei && <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 3 }}>⚠️ Passa de {limiteLei / 60}h por semana: o que passar é hora extra.</div>}
           </div>
-        </div>
-      )}
-      {pessoas.filter((p) => !p.inativa).map((p) => (
-        <button key={p.id} onClick={() => setForm({ id: p.id, nome: p.nome || "", funcao: p.funcao || "", pin: p.pin || "" })} style={{ width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "9px 12px", marginBottom: 6, display: "flex", gap: 8 }}>
-          <b style={{ flex: 1, color: C.navy }}>{p.nome}<span style={{ fontWeight: 500, color: C.cinza }}>{p.funcao ? ` · ${p.funcao}` : ""}</span></b>
-          <span style={{ fontSize: 12, color: p.pin ? C.verdeEscuro : C.amarelo, fontWeight: 800 }}>{p.pin ? "🔒 com senha" : "sem senha"}</span>
-        </button>
-      ))}
-      <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12, marginTop: 10 }}>
-        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>Regras</div>
-        <div style={{ display: "flex", gap: 8 }}>
-          {[["semana", "Seg a sex (h)"], ["sabado", "Sábado (h)"], ["domingo", "Domingo (h)"]].map(([k, r]) => <div key={k} style={{ flex: 1 }}><label>{r}</label><input type="number" inputMode="decimal" value={jornada[k]} onChange={(e) => setJornada({ ...jornada, [k]: e.target.value })} /></div>)}
-        </div>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-          <input type="checkbox" checked={!!cfg.selfie} onChange={(e) => salvar({ selfie: e.target.checked })} style={{ width: 20, height: 20, margin: 0 }} />
-          Exigir selfie em cada batida
+        )}
+        <button onClick={() => { salvar({ jornada: escala === "lei" ? { ...cfg.jornada, escala: "lei" } : { escala: "propria", ...minJ } }); setSalvo("Escala salva ✓"); }} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 14.5 }}>{salvo || "Salvar a escala"}</button>
+      </div>
+
+      {/* ---- foto ---- */}
+      <div style={card}>
+        {tituloBloco("🤳 Foto na hora de bater", "Ligado, a pessoa tira uma selfie em cada batida. Evita um bater pelo outro.")}
+        <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontWeight: 800, color: C.navy, marginTop: 0 }}>
+          <input type="checkbox" checked={!!cfg.selfie} onChange={(e) => salvar({ selfie: e.target.checked })} style={{ width: 22, height: 22, margin: 0 }} />
+          Exigir a foto em cada batida
         </label>
-        <button onClick={() => salvar({ jornada: { semana: Math.round(num(jornada.semana) * 60), sabado: Math.round(num(jornada.sabado) * 60), domingo: Math.round(num(jornada.domingo) * 60) } })} style={{ marginTop: 10, width: "100%", padding: 10, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>Salvar jornada</button>
       </div>
     </div>
   );
