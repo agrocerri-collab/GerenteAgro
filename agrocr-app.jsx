@@ -4245,7 +4245,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
         );
       })}
       <div style={{ fontSize: 11, color: C.cinza, margin: "4px 0 16px" }}>
-        <span className="nao-imprimir">Toque numa etiqueta para abrir o detalhe (talhão por talhão, chuva, fungicida). </span>Janela de fungicida: alerta a partir de {ALERTA_FUNG} dias da última aplicação executada; acima de {MAX_FUNG} dias conta como atrasada.
+        <span className="nao-imprimir">Toque numa etiqueta para abrir o detalhe (talhão por talhão, chuva, fungicida). </span>Janela de fungicida: alerta a partir de {ALERTA_FUNG} dias da última aplicação feita; acima de {MAX_FUNG} dias conta como atrasada.
       </div>
       </div>
     </div>
@@ -8580,7 +8580,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
           {onAtualizarFazenda && consultor && <button className="nao-imprimir" onClick={() => setAjustando(!ajustando)} style={{ background: C.fundo, border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12, color: C.navy }}>⚙️ Ajustar por cultura</button>}
         </div>
         <div style={{ fontSize: 12, color: C.cinza }}>
-          {culturas.length ? culturas.map((c) => { const r = regraFungicida(fazenda, c); return `${c}: 1ª aos ${r.primeira} DAE, depois a cada ${r.intervalo} dias, até ${r.fim} DAE`; }).join(" · ") : `1ª aplicação aos ${FUNG_PRIMEIRA_DAE} DAE, depois a cada ${FUNG_INTERVALO} dias`}. Conta o que foi executado em Pulverização.
+          {culturas.length ? culturas.map((c) => { const r = regraFungicida(fazenda, c); return `${c}: 1ª aos ${r.primeira} DAE, depois a cada ${r.intervalo} dias, até ${r.fim} DAE`; }).join(" · ") : `1ª aplicação aos ${FUNG_PRIMEIRA_DAE} DAE, depois a cada ${FUNG_INTERVALO} dias`}. Conta o que foi feito em Pulverização.
         </div>
         {ajustando && (
           <div style={{ marginTop: 8, background: C.fundo, borderRadius: 10, padding: "8px 10px" }}>
@@ -8609,7 +8609,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
           <div style={{ fontSize: 12.5, marginTop: 4 }}>
             {f.ultima
               ? <>{f.feitas.length}ª feita em <b>{fmtD(f.ultima.data)}</b> (há {f.diasDesde} dias){f.ultima.produtos ? <span style={{ color: C.cinza }}> · {f.ultima.produtos}</span> : null} → próxima <b>{fmtD(f.proxima)}</b></>
-              : <>Nenhuma fungicida executada. 1ª prevista para <b>{fmtD(f.proxima)}</b> ({f.regra.primeira} DAE)</>}
+              : <>Nenhum fungicida feito ainda. 1ª prevista para <b>{fmtD(f.proxima)}</b> ({f.regra.primeira} DAE)</>}
           </div>
           {f.feitas.length > 1 && <div style={{ fontSize: 11, color: C.cinza, marginTop: 2 }}>{f.feitas.map((x, i) => `${i + 1}ª ${fmtD(x.data)}`).join(" · ")}</div>}
           {!f.encerrado && f.status !== "ok" && irPara && (
@@ -10134,7 +10134,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
               </div>
             )}
             <div style={{ fontSize: 13, marginTop: 4, color: ult ? C.verdeEscuro : C.cinza }}>
-              {ult ? `Última aplicação: ${ult.tipo}${ult.alvo ? ` (${ult.alvo})` : ""} em ${fmtDH(ult.data)} por ${ult.operador}` : "Sem aplicação executada neste talhão."}
+              {ult ? `Última aplicação: ${ult.tipo}${ult.alvo ? ` (${ult.alvo})` : ""} em ${fmtDH(ult.data)} por ${ult.operador}` : "Nenhuma aplicação feita neste talhão."}
             </div>
             {(() => {
               // Centro do talhão -> abre o app do Google Maps já no ponto certo.
@@ -11086,7 +11086,7 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
       <div className="nao-imprimir" style={{ background: C.fundo, borderLeft: `4px solid ${C.navy}`, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, color: C.navyEscuro, marginBottom: 10 }}>
         <b>Todo produto entra pela Compra</b> (Financeiro → Compras), inclusive o estoque antigo que já está na fazenda — nesse caso marque <b>"estoque anterior"</b> ao lançar. Aqui no Estoque você só recebe a entrega, lança ajuste e confere o saldo.
       </div>
-      {linhas.length === 0 && <div style={{ textAlign: "center", color: C.cinza, padding: 40 }}>O estoque monta sozinho a partir da programação e das aplicações executadas.</div>}
+      {linhas.length === 0 && <div style={{ textAlign: "center", color: C.cinza, padding: 40 }}>O estoque monta sozinho a partir das compras e das aplicações feitas.</div>}
 
       {/* separado por tipo: herbicida, fungicida, inseticida… na ordem da programação */}
       {CATEGORIAS.filter((cat) => visiveis.some((l) => catEstoque(l) === cat)).map((cat) => (
@@ -11164,7 +11164,7 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
       ))}
       <div style={{ fontSize: 12, color: C.cinza, marginTop: 10 }}>
         Cada ciclo tem o seu saldo. A baixa vai no estoque do ciclo da recomendação; o comprado para "Ambas" atende os dois.
-        USADO = dose × área executada, ou o volume real informado pelo operador.
+        USADO = dose × área aplicada, ou o volume real informado pelo operador.
       </div>
 
       {ajustes.length > 0 && (
@@ -12746,7 +12746,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                     <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
                       {cert && !n.ciencia && <button disabled={sefazOcupado} onClick={() => darCiencia(n)} style={{ flex: 2, padding: 10, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>✅ Dar ciência e buscar os itens</button>}
                       {cert && n.ciencia && <button disabled={sefazOcupado} onClick={() => buscarSefaz(true)} style={{ flex: 2, padding: 10, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>🔄 Buscar os itens agora</button>}
-                      <button onClick={() => mudarNota(n.id, { itens: [{ n: 1, descricao: n.emitente || "Nota", qtd: 1, unidade: "un", valorUnit: num(n.valorTotal), valorTotal: num(n.valorTotal), destino: destinoSugerido(n.emitente, null), categoriaInsumo: "" }] })} style={{ flex: 1, padding: 10, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 12 }}>Destinar a nota inteira</button>
+                      <button onClick={() => mudarNota(n.id, { itens: [{ n: 1, descricao: n.emitente || "Nota", qtd: 1, unidade: "un", valorUnit: num(n.valorTotal), valorTotal: num(n.valorTotal), destino: destinoSugerido(n.emitente, null), categoriaInsumo: "" }] })} style={{ flex: 1, padding: 10, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 12 }}>Lançar a nota inteira</button>
                     </div>
                   </div>
                 )}
@@ -12792,7 +12792,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                     {!dest && it.destino === DESTINO_INSUMO && (() => { const al = alocarNotaEmPedidos(prog, it, n); return (
                       <div className="nao-imprimir" style={{ fontSize: 11.5, marginTop: 3, color: al.baixas.length ? (al.sobra > 0 ? "#9A7400" : C.verdeEscuro) : C.azul, fontWeight: 700 }}>
                         {al.baixas.length
-                          ? `✓ confere com a compra: ${al.baixas.map((b) => `${b.produto} ${fmtN(b.qtd)} de ${fmtN(b.restaAntes)} ${b.unidade} a faturar`).join(" · ")}${al.sobra > 0 ? ` · + ${fmtN(al.sobra)} ${unidadeDaNfe(it.unidade)} a mais viram compra nova` : ""}`
+                          ? `✓ confere com a compra: ${al.baixas.map((b) => `${b.produto} ${fmtN(b.qtd)} de ${fmtN(b.restaAntes)} ${b.unidade} sem nota ainda`).join(" · ")}${al.sobra > 0 ? ` · + ${fmtN(al.sobra)} ${unidadeDaNfe(it.unidade)} a mais viram compra nova` : ""}`
                           : "🛒 sem compra lançada — ao destinar, a nota CRIA a compra deste item em Compras (fica aguardando a chegada no Estoque)"}
                       </div>
                     ); })()}
@@ -12811,7 +12811,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                     {!dest ? (
                       <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 4 }}>
                         <select value={it.destino || ""} onChange={(e) => mudarItem(n, ix, { destino: e.target.value })} style={{ flex: 1.4, padding: 7, fontSize: 12.5, fontWeight: 700, color: it.destino ? C.navyEscuro : C.vermelho }}>
-                          <option value="">→ destino do item…</option>
+                          <option value="">→ para onde vai este item…</option>
                           {DESTINOS_NOTA.map((d) => <option key={d} value={d}>{d}</option>)}
                         </select>
                         {DESTINOS_COM_MAQUINA.includes(it.destino) && (maquinas || []).length > 0 && (
@@ -12839,10 +12839,10 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                 <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 8 }}>
                   {!dest ? (
                     <button onClick={() => destinar(n)} disabled={semDestino > 0 || !(n.itens || []).length || !!faltaPag} style={{ flex: 2, padding: 11, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14, opacity: semDestino > 0 || !(n.itens || []).length || faltaPag ? 0.5 : 1 }}>
-                      {!(n.itens || []).length ? "sem itens ainda" : semDestino > 0 ? `${semDestino} ${semDestino === 1 ? "item ainda sem destino" : "itens ainda sem destino"}` : faltaPag ? faltaPag : "✓ Destinar nota (vira custo · confere compra)"}
+                      {!(n.itens || []).length ? "sem itens ainda" : semDestino > 0 ? `${semDestino} ${semDestino === 1 ? "item ainda sem destino" : "itens ainda sem destino"}` : faltaPag ? faltaPag : "✓ Lançar a nota (vira custo e compra)"}
                     </button>
                   ) : (
-                    <button onClick={() => desfazer(n)} style={{ flex: 2, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>↩ Desfazer destino (tira dos custos/compras)</button>
+                    <button onClick={() => desfazer(n)} style={{ flex: 2, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>↩ Desfazer o lançamento da nota (tira dos custos e compras)</button>
                   )}
                   {!dest && (tirando === n.id ? (
                     <button onClick={() => { onSalvar((notas || []).filter((x) => x.id !== n.id)); setTirando(null); setAberta(null); registrar && registrar("Nota fiscal removida", `NF ${n.numero || "s/n"} ${n.emitente || ""}`); }} style={{ flex: 1, padding: 11, background: C.vermelho, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>confirmar</button>
@@ -21541,6 +21541,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                 <div style={{ flex: "none", background: C.verdeBg, borderRadius: 12, padding: "8px 14px", textAlign: "center" }}>
                   <div style={{ fontSize: 24, fontWeight: 900, color: C.verdeEscuro, lineHeight: 1 }}>{dae}</div>
                   <div style={{ fontSize: 11, fontWeight: 800, color: C.verdeEscuro }}>DAE</div>
+                  <div style={{ fontSize: 9.5, fontWeight: 700, color: C.verdeEscuro, opacity: 0.8 }}>dias de emergência</div>
                 </div>
               )}
             </div>
@@ -21672,7 +21673,7 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
     <Modal titulo={`Lavoura — ${talhao.nome}`} onFechar={onFechar}>
       {!inicial && sugestao && (
         <div style={{ background: C.verdeBg, borderRadius: 8, padding: "8px 12px", fontSize: 13, color: C.verdeEscuro, fontWeight: 700 }}>
-          Preenchi com a semeadura já executada neste talhão. Confira e informe a emergência.
+          Preenchi com a semeadura já feita neste talhão. Confira e informe a emergência.
         </div>
       )}
 
@@ -21727,7 +21728,7 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
             🌱🌱 Plantado em partes (datas diferentes ou outra variedade)
           </button>
           {sugestao && sugestao.partes && sugestao.partes.length >= 2 && (
-            <div style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700, marginTop: 4 }}>Este talhão teve {sugestao.partes.length} semeaduras executadas — toque acima para trazer as partes.</div>
+            <div style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700, marginTop: 4 }}>Este talhão teve {sugestao.partes.length} semeaduras feitas — toque acima para trazer as partes.</div>
           )}
         </div>
       ) : (
@@ -23338,7 +23339,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                 <b style={{ color: C.verdeEscuro, fontSize: 14 }}>{l.dae != null ? `${l.dae} DAE` : "sem emergência"}</b>
               </div>
               <div style={{ color: C.cinza }}>{l.plantio ? `Plantio ${fmtD(l.plantio)}` : "Plantio não lançado"}{l.emergencia ? ` · emergência ${fmtD(l.emergencia)}` : ""}{l.estande > 0 ? ` · estande ${fmtN(l.estande)} pl/ha` : " · estande não contado"}</div>
-              <div><b>Última aplicação:</b> {l.ultima ? `${fmtD(l.ultima.data)} — ${nomeMod(l.ultima.modulo)}${l.ultima.tipo ? ` ${l.ultima.tipo}` : ""}${l.ultima.alvo ? ` (${l.ultima.alvo})` : ""}${l.ultima.produtos ? `: ${l.ultima.produtos}` : ""}` : "nenhuma executada"}</div>
+              <div><b>Última aplicação:</b> {l.ultima ? `${fmtD(l.ultima.data)} — ${nomeMod(l.ultima.modulo)}${l.ultima.tipo ? ` ${l.ultima.tipo}` : ""}${l.ultima.alvo ? ` (${l.ultima.alvo})` : ""}${l.ultima.produtos ? `: ${l.ultima.produtos}` : ""}` : "nenhuma feita"}</div>
               <div><b>Fungicidas:</b> {l.fungicidas} {l.fungicidas === 1 ? "aplicação feita" : "aplicações feitas"}{f ? <span style={{ color: f.status === "vencida" ? C.vermelho : f.status === "proxima" ? "#7A5C00" : C.verdeEscuro, fontWeight: 800 }}> · próxima {fmtD(f.data)}{f.status === "vencida" ? " (ATRASADA)" : f.status === "proxima" ? " (chegando)" : ""}</span> : null}</div>
               <div><b>Monitoramento:</b> {m ? <>{fmtD(m.data)} (há {m.dias} dia{m.dias === 1 ? "" : "s"}) <span style={{ color: m.emDia ? C.verdeEscuro : C.vermelho, fontWeight: 800 }}>{m.emDia ? `✓ em dia${l.agenda ? ` · próximo ${fmtD(l.agenda.proxima)}` : ""}` : l.agenda && l.agenda.primeiro ? `⚠ falta o 1º monitoramento (estande) — era até ${fmtD(l.agenda.proxima)}` : `⚠ atrasado (a cada ${l.intervalo} dias)`}</span></> : <span style={{ color: l.monitorar ? (l.agenda && l.agenda.status === "primeiro" ? "#7A5C00" : C.vermelho) : C.cinza, fontWeight: l.monitorar ? 800 : 500 }}>{l.monitorar ? (l.agenda && l.agenda.status === "primeiro" ? `🌱 1º monitoramento (estande) até ${fmtD(l.agenda.proxima)}` : l.agenda && l.agenda.primeiro ? `⚠ falta o 1º monitoramento (estande) — era até ${fmtD(l.agenda.proxima)}` : "⚠ nunca monitorado") : "—"}</span>}
                 {m && m.acima.length > 0 && <span style={{ color: C.vermelho, fontWeight: 800 }}> · acima do nível: {m.acima.map((a) => `${a.nome} ${fmtN(a.valor)}${a.unidade}`).join(", ")}</span>}</div>
@@ -23591,8 +23592,8 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
 
       <Folha fazenda={fazenda} titulo={`Relatório de ${m.nome.toLowerCase()}`} onVoltar={voltar}
         subtitulo={todos
-          ? `${doModulo.length} recomendações · fazenda inteira · recomendado × executado`
-          : `${escolhidos.map((t) => t.nome).join(", ")} · recomendado × executado`}>
+          ? `${doModulo.length} recomendações · fazenda inteira · recomendado × feito`
+          : `${escolhidos.map((t) => t.nome).join(", ")} · recomendado × feito`}>
         {escolhidos.map((t) => {
           const doTalhao = doModulo.filter((a) => (a.talhaoIds || []).includes(t.id))
             .slice().sort((x, y) => (x.dataRecomendada || "").localeCompare(y.dataRecomendada || ""));
@@ -23609,7 +23610,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                     {fung && <SeloFungicida n={nFung[a.id]} />}
                     <b style={{ color: fung ? C.azul : "inherit" }}>{a.tipo}</b>{a.alvo ? ` (${a.alvo})` : ""} · recomendada {fmtD(a.dataRecomendada)}
                     {a.recomendadoPor ? ` por ${a.recomendadoPor}` : ""} ·{" "}
-                    {ex ? <span style={{ color: C.ok, fontWeight: 800 }}>executada {fmtDH(ex.data)} por {ex.operador}</span>
+                    {ex ? <span style={{ color: C.ok, fontWeight: 800 }}>feita {fmtDH(ex.data)} por {ex.operador}</span>
                         : <span style={{ color: C.amarelo, fontWeight: 800 }}>pendente</span>}
                     {areaAplicada(a, t) < (t.areaHa || 0) - 1e-9 && (
                       <span style={{ color: C.amarelo, fontWeight: 800 }}> · em {fmtN(areaAplicada(a, t))} ha do talhão</span>
@@ -28734,7 +28735,7 @@ function EvolucaoPragas({ fazenda, monitoramentos, apls, onVoltar }) {
         </div>
         <div style={{ fontSize: 15, marginBottom: 6 }}><b>{fazenda.nome}</b> — {fazenda.produtor}{fazenda.municipio ? ` — ${fazenda.municipio}` : ""}</div>
         {t && <div style={{ fontWeight: 900, color: C.navy, fontSize: 16, marginBottom: 2 }}>🐛 {t.nome}{ev.cultura ? ` · ${ev.cultura}` : ""}</div>}
-        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 12 }}>{ev.mons.length} monitoramento{ev.mons.length === 1 ? "" : "s"}{ev.mons.length ? ` (${fmtD(ev.mons[0].data)} a ${fmtD(ev.mons[ev.mons.length - 1].data)})` : ""} · {ev.aplicacoes.length} pulverizaç{ev.aplicacoes.length === 1 ? "ão" : "ões"} executada{ev.aplicacoes.length === 1 ? "" : "s"} no talhão</div>
+        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 12 }}>{ev.mons.length} monitoramento{ev.mons.length === 1 ? "" : "s"}{ev.mons.length ? ` (${fmtD(ev.mons[0].data)} a ${fmtD(ev.mons[ev.mons.length - 1].data)})` : ""} · {ev.aplicacoes.length} pulverizaç{ev.aplicacoes.length === 1 ? "ão" : "ões"} feita{ev.aplicacoes.length === 1 ? "" : "s"} no talhão</div>
         {ev.mons.length < 2 && <div style={{ background: C.amareloBg, color: "#9A7400", borderRadius: 10, padding: "8px 12px", fontSize: 13, fontWeight: 700, marginBottom: 10 }}>Com um monitoramento só ainda não dá para ver evolução — a partir do segundo o gráfico aparece.</div>}
 
         {ev.avaliacoes.length > 0 && (
@@ -28765,7 +28766,7 @@ function EvolucaoPragas({ fazenda, monitoramentos, apls, onVoltar }) {
           </div>
         ))}
         {ev.mons.length >= 2 && ev.pragas.length === 0 && <div style={{ color: C.cinza, fontSize: 13 }}>Nenhuma praga encontrada nos monitoramentos deste talhão.</div>}
-        <div style={{ fontSize: 11, color: C.cinza }}>Pontos vermelhos = acima do nível de controle. Linhas verdes tracejadas = pulverizações executadas no talhão (Operações no talhão). Pano: média por metro; presença/ausência: % dos pontos com a praga.</div>
+        <div style={{ fontSize: 11, color: C.cinza }}>Pontos vermelhos = acima do nível de controle. Linhas verdes tracejadas = pulverizações feitas no talhão (Operações no talhão). Pano: média por metro; presença/ausência: % dos pontos com a praga.</div>
       </div>
     </div>
   );
@@ -30416,7 +30417,7 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
 
         {comAlgo.length === 0 && (
           <div style={{ color: C.cinza, padding: 24, textAlign: "center" }}>
-            Nada a mostrar {soPendentes ? "— está tudo executado." : "nesta operação."}
+            Nada a mostrar {soPendentes ? "— está tudo feito." : "nesta operação."}
           </div>
         )}
         {comAlgo.length > 0 && <MapaLocalTalhoes kml={kml} talhoes={fazenda.talhoes || []} ids={comAlgo.map((x) => x.id)} altura={340} />}
@@ -31496,7 +31497,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
       {!planejando && !ro && previasAntigas.length > 0 && (
         <button className="nao-imprimir" onClick={() => { onSalvar((apls || []).filter((a) => !previasAntigas.some((x) => x.id === a.id))); registrar && registrar("Prévias tiradas das operações", `${cultura} · ${previasAntigas.length}`); setMsg(`✓ ${previasAntigas.length} prévia${previasAntigas.length > 1 ? "s" : ""} tirada${previasAntigas.length > 1 ? "s" : ""} das operações. O programa continua aqui como guia.`); }}
           style={{ width: "100%", padding: 12, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.vermelho}`, borderRadius: 12, fontWeight: 800, fontSize: 13 }}>
-          🗑 Tirar das operações as {previasAntigas.length} recomendações "prévia" ainda não executadas
+          🗑 Tirar das operações as {previasAntigas.length} recomendações "prévia" ainda não feitas
         </button>
       )}
       <div className="nao-imprimir" style={{ fontSize: 11.5, color: C.cinza, marginTop: 6, lineHeight: 1.5 }}>
@@ -31639,7 +31640,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
 
       {!consultor && (
         <div className="nao-imprimir" style={{ background: C.verdeBg, color: C.navy, borderRadius: 10, padding: "9px 12px", fontSize: 13, marginBottom: 12 }}>
-          As recomendações são feitas pela consultoria. Aqui você marca cada talhão como executado. (A consultoria pode liberar "Fazer recomendações" no seu acesso.)
+          As recomendações são feitas pela consultoria. Aqui você marca cada talhão como feito. (A consultoria pode liberar "Fazer recomendações" no seu acesso.)
         </div>
       )}
 
@@ -31724,8 +31725,8 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
       {daTela.length > 0 && listaFiltrada.length === 0 && (
         <div style={{ textAlign: "center", color: C.cinza, padding: 30 }}>
           {filtro === "pendentes"
-            ? `✓ Nada pendente de ${mod.nome.toLowerCase()}. Está tudo executado.`
-            : "Nenhuma recomendação executada ainda."}
+            ? `✓ Nada pendente de ${mod.nome.toLowerCase()}. Está tudo feito.`
+            : "Nenhuma recomendação feita ainda."}
         </div>
       )}
 
@@ -31750,7 +31751,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                 </div>
                 {a.recomendadoPor && <div style={{ fontSize: 12, color: C.navy, fontWeight: 700 }}>Recomendado por {a.recomendadoPor} · AgroCR</div>}
                 {(a.alteracoes || []).map((alt, k) => (
-                  <div key={k} style={{ fontSize: 12, color: "#B05A00", fontWeight: 700, background: "#FFF1E0", borderRadius: 6, padding: "3px 7px", marginTop: 3 }}>✏️ Alterada depois de executada · {fmtDH(alt.em)}{alt.quem ? ` · ${alt.quem}` : ""}: {(alt.mudou || []).join("; ")}</div>
+                  <div key={k} style={{ fontSize: 12, color: "#B05A00", fontWeight: 700, background: "#FFF1E0", borderRadius: 6, padding: "3px 7px", marginTop: 3 }}>✏️ Alterada depois de aplicada · {fmtDH(alt.em)}{alt.quem ? ` · ${alt.quem}` : ""}: {(alt.mudou || []).join("; ")}</div>
                 ))}
               </div>
               <span style={{ fontSize: 12, fontWeight: 800, padding: "4px 10px", borderRadius: 20, background: completa ? C.okBg : C.amareloBg, color: completa ? C.ok : C.amarelo }}>
@@ -31805,7 +31806,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                   viram uma linha só — o operador olha o que falta */}
               {filtro === "pendentes" && feitos > 0 && (
                 <div style={{ fontSize: 12, color: C.ok, fontWeight: 700 }}>
-                  ✓ {feitos} de {total} talhões já executados
+                  ✓ {feitos} de {total} talhões já feitos
                 </div>
               )}
               {(a.talhaoIds || []).filter((tid) => !(filtro === "pendentes" && execs[tid] && !execs[tid].aberto)).map((tid) => {
@@ -31913,7 +31914,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
               // id, execuções e módulo são da recomendação original: o que muda é o conteúdo
               onSalvar(apls.map((x) => (x.id === modal.id ? { ...x, ...r } : x)));
               const novaAlt = (r.alteracoes || []).length > (modal.alteracoes || []).length ? r.alteracoes[r.alteracoes.length - 1] : null;
-              if (novaAlt && registrar) registrar(`${mod.nome} alterada depois de executada`, `${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} · ${novaAlt.mudou.join("; ")}`);
+              if (novaAlt && registrar) registrar(`${mod.nome} alterada depois de aplicada`, `${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} · ${novaAlt.mudou.join("; ")}`);
               registrar && registrar(`${mod.nome} editada`,
                 `${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} de ${fmtD(modal.dataRecomendada)}` +
                 (modal.dataRecomendada !== r.dataRecomendada ? ` · data para ${fmtD(r.dataRecomendada)}` : ""));
@@ -33735,15 +33736,15 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
       )}
       {travado && (
         <div style={{ background: C.amareloBg, borderLeft: `4px solid ${C.amarelo}`, borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 4 }}>
-          <b style={{ color: C.amarelo }}>Já tem talhão executado.</b> Produtos, doses e talhões ficam travados — mexer neles
+          <b style={{ color: C.amarelo }}>Já tem talhão feito (aplicado).</b> Produtos, doses e talhões ficam travados — mexer neles
           mudaria o estoque de uma aplicação que já foi feita. Data, bico, pulverizador e observação você ainda pode corrigir.
-          <button onClick={async () => { if (await perguntaSimNao("Liberar a edição de produtos, doses e talhões desta recomendação já executada?\n\nO estoque é recalculado com a receita nova (também nos talhões já feitos) e a alteração fica registrada na recomendação.")) setLiberarEdicao(true); }}
+          <button onClick={async () => { if (await perguntaSimNao("Liberar a edição de produtos, doses e talhões desta recomendação já aplicada?\n\nO estoque é recalculado com a receita nova (também nos talhões já feitos) e a alteração fica registrada na recomendação.")) setLiberarEdicao(true); }}
             style={{ display: "block", marginTop: 8, padding: "9px 12px", borderRadius: 10, border: "none", background: C.navy, color: "#fff", fontWeight: 800, fontSize: 13 }}>✏️ Liberar edição mesmo assim</button>
         </div>
       )}
       {temExecucao && liberarEdicao && (
         <div style={{ background: "#FFF1E0", borderLeft: "4px solid #E07B00", borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 4 }}>
-          <b style={{ color: "#B05A00" }}>Edição liberada.</b> O que mudar em produtos, doses e talhões fica registrado na recomendação ("alterada depois de executada") e o estoque é recalculado. Talhão já executado não sai da recomendação.
+          <b style={{ color: "#B05A00" }}>Edição liberada.</b> O que mudar em produtos, doses e talhões fica registrado na recomendação ("alterada depois de aplicada") e o estoque é recalculado. Talhão já feito não sai da recomendação.
         </div>
       )}
       {mod.usaCalda && (
@@ -36715,7 +36716,7 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
       <input value={operador} onChange={(e) => setOperador(e.target.value)} placeholder="Nome do operador" />
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}>
-          <label>Área executada (ha)</label>
+          <label>Área feita (ha)</label>
           <input type="number" inputMode="decimal" value={areaExec} onChange={(e) => mudarArea(e.target.value)} placeholder={fmtN(areaHa || 0)} />
         </div>
         <div style={{ flex: 1 }}>
@@ -36729,7 +36730,7 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
       </div>
 
       <div style={{ marginTop: 14, border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
-        <div style={{ fontWeight: 800, fontSize: 14, color: C.navy }}>Volume real executado</div>
+        <div style={{ fontWeight: 800, fontSize: 14, color: C.navy }}>Volume real usado</div>
         {(
           <div style={{ marginTop: 4 }}>
             <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>
@@ -36754,7 +36755,7 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
       <label>Fotos (opcional, até 3)</label>
       <input type="file" accept="image/*" capture="environment" multiple onChange={addFotos} />
       {fotos.length > 0 && <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>{fotos.map((f, i) => <img key={i} src={f} style={{ width: 84, borderRadius: 8 }} />)}</div>}
-      <BotaoSalvar disabled={!operador} cor={C.ok} texto="✓ Marcar como executado"
+      <BotaoSalvar disabled={!operador} cor={C.ok} texto="✓ Marcar como feito"
         onClick={() => onSalvar({
           operador, obs, fotos, produtosReais: informarReal ? reais : null,
           areaExecutada: num(areaExec) > 0 ? num(areaExec) : null,
