@@ -8670,6 +8670,24 @@ function resumoFungicidas(fazenda, apls, lavoura, hoje) {
   return out.sort((a, b) => (a.encerrado ? 999 : a.diasPara) - (b.encerrado ? 999 : b.diasPara));
 }
 
+// Aviso (Daniel 08/12/2026): a menos de 25 dias da colheita não precisa aplicar fungicida.
+// Devolve [{talhao, parte, faltam, colheita, antes}] dos talhões escolhidos que já entraram nessa janela.
+function fungicidaPertoDaColheita(fazenda, talhoes, lavoura, talhaoIds, hoje) {
+  const dia = hoje || hojeISO(), out = [];
+  for (const tid of talhaoIds || []) {
+    const t = (talhoes || []).find((x) => x.id === tid); const lv = (lavoura || []).find((l) => l.talhaoId === tid);
+    if (!t || !lv) continue;
+    const antes = regraFungicida(fazenda, lv.cultura || t.cultura || "Soja").antesColheita;
+    const pl = partesDaLavoura(lv, t, dia);
+    const alvos = pl.length ? pl.map((p) => ({ parte: p.nome, em: p.dataEmergencia, pl: p.dataPlantio, ciclo: num(p.cicloDias) > 0 ? p.cicloDias : lv.cicloDias })) : [{ parte: null, em: lv.dataEmergencia, pl: lv.dataPlantio, ciclo: lv.cicloDias }];
+    for (const a of alvos) {
+      const prev = previsaoDeColheita(a.em || "", a.pl || "", a.ciclo, dia);
+      if (prev && prev.faltam >= 0 && prev.faltam < antes) out.push({ talhao: t.nome, parte: a.parte, faltam: prev.faltam, colheita: prev.data, antes });
+    }
+  }
+  return out;
+}
+
 function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, consultor }) {
   const hoje = hojeISO();
   const lista = resumoFungicidas(fazenda, apls, lavoura, hoje);
@@ -8713,7 +8731,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{f.t.nome}{f.parte ? ` · parte ${f.parte}` : ""} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {f.cultura} · {f.dae} DAE · {fmtN(f.areaHa || f.t.areaHa)} ha</span></div>
             <div style={{ flex: "none", textAlign: "right" }}>
               <b style={{ color: cor(f.status), fontSize: 13 }}>
-                {f.encerrado ? (f.motivoFim === "colheita" ? "fungicidas encerrados" : "ciclo encerrado") : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
+                {f.encerrado ? (f.motivoFim === "colheita" ? "não precisa mais" : "ciclo encerrado") : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
               </b>
               {f.encerrado
                 ? (f.motivoFim === "colheita" && <div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>colheita prevista {fmtD(f.colheitaPrevista)}</div>)
@@ -8722,10 +8740,12 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
           </div>
           <div style={{ fontSize: 12.5, marginTop: 4 }}>
             {f.ultima
-              ? <>{f.feitas.length}ª feita em <b>{fmtD(f.ultima.data)}</b> (há {f.diasDesde} dias){f.ultima.produtos ? <span style={{ color: C.cinza }}> · {f.ultima.produtos}</span> : null} → próxima <b>{fmtD(f.proxima)}</b></>
+              ? <>{f.feitas.length}ª feita em <b>{fmtD(f.ultima.data)}</b> (há {f.diasDesde} dias){f.ultima.produtos ? <span style={{ color: C.cinza }}> · {f.ultima.produtos}</span> : null}{!f.encerrado && <> → próxima <b>{fmtD(f.proxima)}</b></>}</>
               : <>Nenhum fungicida feito ainda. 1ª prevista para <b>{fmtD(f.proxima)}</b> ({f.regra.primeira} DAE)</>}
             {f.limiteColheita && !f.encerrado && <span style={{ color: C.cinza }}> · última até {fmtD(f.limiteColheita)} ({f.regra.antesColheita} dias antes da colheita)</span>}
-            {f.motivoFim === "colheita" && <span style={{ color: C.cinza }}> · a próxima passaria de {fmtD(f.limiteColheita)}, {f.regra.antesColheita} dias antes da colheita</span>}
+            {f.motivoFim === "colheita" && (() => { const falta = diasEntreISO(hojeISO(), f.colheitaPrevista); return (
+              <div style={{ marginTop: 4, color: "#7A5C00", fontWeight: 700 }}>⚠️ {falta < f.regra.antesColheita ? `Faltam ${falta} dias para a colheita (${fmtD(f.colheitaPrevista)}).` : `A próxima cairia a menos de ${f.regra.antesColheita} dias da colheita (${fmtD(f.colheitaPrevista)}).`} Não precisa mais aplicar fungicida — o máximo é até {f.regra.antesColheita} dias antes.</div>
+            ); })()}
           </div>
           {f.feitas.length > 1 && <div style={{ fontSize: 11, color: C.cinza, marginTop: 2 }}>{f.feitas.map((x, i) => `${i + 1}ª ${fmtD(x.data)}`).join(" · ")}</div>}
           {!f.encerrado && f.status !== "ok" && irPara && (
@@ -32396,7 +32416,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
       })}
 
       {modal && (
-        <ModalRecomendacao kml={kml} maquinas={maquinas} talhoes={talhoes} estoque={estoque} mod={mod} usuario={usuario} lavoura={lavoura} equipe={equipe} apls={apls} anteriores={recomendacoesAnteriores(apls, modulo)}
+        <ModalRecomendacao fazenda={fazenda} kml={kml} maquinas={maquinas} talhoes={talhoes} estoque={estoque} mod={mod} usuario={usuario} lavoura={lavoura} equipe={equipe} apls={apls} anteriores={recomendacoesAnteriores(apls, modulo)}
           passosPrograma={(() => {
             // passos do programa prévio desta operação, de todas as culturas da fazenda (guardados no aparelho)
             const culturas = [...new Set(talhoes.flatMap((t) => [t.cultura, t.culturaSafrinha]).filter(Boolean))];
@@ -33887,7 +33907,7 @@ function resumoAlteracao(antes, depois, nomeTalhao) {
   for (const id of ta) if (!td.has(id)) out.push(`− talhão ${nt(id)}`);
   return out;
 }
-function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, equipe, onFechar, onSalvar, passosPrograma, apls, maquinas, kml, anteriores }) {
+function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, lavoura, equipe, onFechar, onSalvar, passosPrograma, apls, maquinas, kml, anteriores }) {
   // pulverizadores cadastrados em Máquinas: escolher um preenche o tanque e oferece os bicos dele (opcional)
   const pulverizadores = (maquinas || []).filter(ehPulverizador);
   const distribuidores = (maquinas || []).filter(ehDistribuidor);
@@ -34308,6 +34328,11 @@ function ModalRecomendacao({ talhoes, estoque, mod, inicial, usuario, lavoura, e
         A baixa vai no estoque deste ciclo. O que foi comprado para "Ambas" serve aos dois.
       </div>
 
+      {mod === MODULOS.pulverizacao && /fungicida/i.test(tipo || "") && fungicidaPertoDaColheita(fazenda, talhoes, lavoura, talhoesSel).map((x) => (
+        <div key={x.talhao + (x.parte || "")} style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginTop: 6 }}>
+          ⚠️ {x.talhao}{x.parte ? ` · parte ${x.parte}` : ""}: faltam {x.faltam} dias para a colheita ({fmtD(x.colheita)}). Com menos de {x.antes} dias, não precisa aplicar fungicida.
+        </div>
+      ))}
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}>
           <label>{mod.rotuloTipo}</label>
