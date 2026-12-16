@@ -12661,9 +12661,11 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
     setMovendo(true);
     try {
       const movida = { ...nota, safra: destino, safraMovidaDe: safra, safraMovidaEm: new Date().toISOString() };
+      // Na nuvem as notas de TODAS as safras ficam numa coleção só (campo safra). Regravar com a safra nova já tira
+      // a nota da lista desta safra; chamar onSalvar sem ela APAGAVA o documento — a nota sumia de todas as safras
+      // (Daniel 16/12/2026: "lançou para a safra anterior… você não acha a nota"). No aparelho cada safra é uma lista.
       if (naNuvem && window.NuvemDados) await NuvemDados.gravarColecao(fazenda.id, "notas", destino, [], [movida]);
-      else { const la = await sGet(kNotas(fazenda.id, destino), []); await sSet(kNotas(fazenda.id, destino), [...(la || []).filter((x) => x.id !== nota.id), movida]); }
-      onSalvar((notas || []).filter((x) => x.id !== nota.id));
+      else { const la = await sGet(kNotas(fazenda.id, destino), []); await sSet(kNotas(fazenda.id, destino), [...(la || []).filter((x) => x.id !== nota.id), movida]); onSalvar((notas || []).filter((x) => x.id !== nota.id)); }
       setAberta(null);
       registrar && registrar("Nota movida de safra", `NF ${nota.numero || "s/n"} ${nota.emitente || ""} · ${safra} → ${destino}`);
       setAviso(`NF ${nota.numero || "s/n"} agora está na safra ${destino}. Para vê-la, troque a safra no seletor do topo.`);
