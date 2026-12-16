@@ -6877,7 +6877,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ["maq", "🛠️", "Inventário de máquinas", `${(maquinas || []).length} cadastradas`],
     ["cotpecas", "📲", "Cotação de peças e diesel", (() => { const a = (cotPecas || []).filter((c) => c.status !== "fechada").length; return a ? `${a} em aberto · WhatsApp para várias empresas` : "Peças, diesel, óleo, pneus · WhatsApp e manuais das máquinas"; })()],
     ...(mostrar("cotacoes") ? [["cotacoes", "💹", "Cotações do mercado", "Dólar, Chicago e preços da região"]] : []),
-    ...(veCustos ? [["relfin", "📊", "Relatórios", "Cotação de compras, custos e vendas em PDF"]] : []),
+    ...(veCustos ? [["relfin", "📊", "Relatórios", "Notas a pagar e pagas, cotação, custos e vendas em PDF"]] : []),
   ];
 
   return (
@@ -7241,7 +7241,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "fin" && veFinanceiro && abaFin === "relfin" && veCustos && (
         <div>
           <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
-            {[["geral", "📑 Geral da safra"], ["cotacao", "🧾 Pedido de cotação"], ["compras", "🛒 Compras"], ["custos", "💰 Custos"], ["plano", "📈 Planejamento"], ["vendas", "🌾 Vendas"]].map(([id, rot]) => (
+            {[["geral", "📑 Geral da safra"], ["notasfin", "🧾 Notas fiscais (pagar / pagas)"], ["cotacao", "🧾 Pedido de cotação"], ["compras", "🛒 Compras"], ["custos", "💰 Custos"], ["plano", "📈 Planejamento"], ["vendas", "🌾 Vendas"]].map(([id, rot]) => (
               <button key={id} onClick={() => setRelFin(id)} style={{
                 flex: "1 1 40%", padding: "10px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13,
                 background: relFin === id ? C.navy : "#fff", color: relFin === id ? "#fff" : C.cinza,
@@ -7258,7 +7258,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           <div className="imprimivel">
             <div className="so-imprimir" style={{ marginBottom: 10 }}>
               <div style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>
-                AgroCR — {relFin === "geral" ? "Relatório geral da safra" : relFin === "cotacao" ? "Pedido de cotação" : relFin === "compras" ? "Compras de insumos" : relFin === "custos" ? "Custos da safra" : relFin === "plano" ? "Planejamento de custos" : "Venda e travamento de soja"}
+                AgroCR — {relFin === "geral" ? "Relatório geral da safra" : relFin === "notasfin" ? "Notas fiscais — pagamentos" : relFin === "cotacao" ? "Pedido de cotação" : relFin === "compras" ? "Compras de insumos" : relFin === "custos" ? "Custos da safra" : relFin === "plano" ? "Planejamento de custos" : "Venda e travamento de soja"}
               </div>
               <div style={{ fontSize: 13 }}>
                 <b>{fazenda.nome}</b> — {fazenda.produtor}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""} · safra {safra} · {fmtD(hojeISO())}
@@ -7295,6 +7295,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
               <SecaoPlanejamento fazenda={fazenda} safra={safra} prog={prog} custos={custos} cotacoes={cotacoes} usuario={usuario} registrar={registrar} apls={apls} combustivel={combustivel} podeEditar={consultor || podeCustos}
                 onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
             )}
+            {relFin === "notasfin" && <RelatorioNotasFiscais fazenda={fazenda} safra={safra} notas={notas} naNuvem={naNuvem} maquinas={maquinas} />}
             {relFin === "vendas" && (
               <SecaoVendaTravamento fazenda={fazenda} safra={safra} onAtualizarFazenda={onAtualizarFazenda} custos={custos} usuario={usuario} registrar={registrar}
                 onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
@@ -12430,6 +12431,172 @@ function itensParaUmaMaquina(itens, maquinaId) {
     return { ...it, destino: "Manutenção", maquinaId };
   });
 }
+// ---------- Relatório das notas fiscais (Daniel 16/12/2026) ----------
+// Situação de cada nota: paga (baixa dada, ou forma à vista), a pagar (com vencimento), vencida (venceu sem baixa),
+// barter, ou sem informação. A data do filtro é o vencimento, o pagamento ou a emissão.
+function situacaoDaNota(n, hoje) {
+  const forma = (n && n.formaPagamento) || "";
+  if (forma === "Barter / troca") return { sit: "barter", pagoEm: "" };
+  if (n && n.pago) return { sit: "paga", pagoEm: n.pagoEm || n.vencimento || n.data || "" };
+  if (FORMAS_A_VISTA.includes(forma)) return { sit: "paga", pagoEm: n.pagoEm || n.data || "" };
+  if (n && n.vencimento) return { sit: n.vencimento < hoje ? "vencida" : "apagar", pagoEm: "" };
+  return { sit: forma ? "apagar" : "seminfo", pagoEm: "" };
+}
+const ROTULO_SIT_NOTA = { paga: "Paga", apagar: "A pagar", vencida: "Vencida", barter: "Barter", seminfo: "Sem forma de pagamento" };
+function inicioDaSemana(dia) { const d = new Date(dia + "T12:00:00"); const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return diaLocal(d); }
+function relatorioNotas(notas, { situacao = "todas", de = "", ate = "", campo = "vencimento", hoje } = {}) {
+  const h = hoje || hojeISO();
+  const linhas = [];
+  for (const n of notas || []) {
+    const st = situacaoDaNota(n, h);
+    if (situacao === "apagar" && !(st.sit === "apagar" || st.sit === "vencida")) continue;
+    if (situacao === "vencidas" && st.sit !== "vencida") continue;
+    if (situacao === "pagas" && st.sit !== "paga") continue;
+    const dataRef = campo === "pagamento" ? st.pagoEm : campo === "emissao" ? String(n.data || "").slice(0, 10) : (n.vencimento || (st.sit === "paga" ? st.pagoEm : String(n.data || "").slice(0, 10)));
+    if ((de || ate) && !dataRef) continue;
+    if (de && dataRef < de) continue;
+    if (ate && dataRef > ate) continue;
+    linhas.push({ nota: n, sit: st.sit, pagoEm: st.pagoEm, dataRef });
+  }
+  linhas.sort((a, b) => String(a.dataRef || "9999").localeCompare(String(b.dataRef || "9999")) || String(a.nota.emitente || "").localeCompare(String(b.nota.emitente || ""), "pt-BR"));
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const totais = { total: 0, pago: 0, aPagar: 0, vencido: 0, barter: 0, seminfo: 0, notas: linhas.length };
+  const porDestino = {};
+  for (const l of linhas) {
+    const v = num(l.nota.valorTotal);
+    totais.total += v;
+    if (l.sit === "paga") totais.pago += v; else if (l.sit === "vencida") { totais.vencido += v; totais.aPagar += v; } else if (l.sit === "apagar") totais.aPagar += v; else if (l.sit === "barter") totais.barter += v; else totais.seminfo += v;
+    const its = l.nota.itens || [];
+    if (!its.length) porDestino["Sem itens"] = (porDestino["Sem itens"] || 0) + v;
+    for (const it of its) { const d = it.destino || "Sem destino"; porDestino[d] = (porDestino[d] || 0) + num(it.valorTotal); }
+  }
+  for (const k of Object.keys(totais)) if (k !== "notas") totais[k] = r2(totais[k]);
+  for (const k of Object.keys(porDestino)) porDestino[k] = r2(porDestino[k]);
+  return { linhas, totais, porDestino };
+}
+function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
+  const hoje = hojeISO();
+  const [situacao, setSituacao] = useState("apagar");
+  const [periodo, setPeriodo] = useState("mes");
+  const [mes, setMes] = useState(hoje.slice(0, 7));
+  const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+  const [ate, setAte] = useState(hoje);
+  const [campo, setCampo] = useState("vencimento");
+  const [escopo, setEscopo] = useState("todas");   // todas as safras (o vencimento não respeita safra) ou só esta
+  const [comItens, setComItens] = useState(true);
+  const [todas, setTodas] = useState(null);
+  const folha = useRef(null);
+  useEffect(() => {
+    if (escopo !== "todas") return;   // sem nuvem: lê a lista de cada safra guardada no aparelho
+    let parar = null, vivo = true;
+    if (naNuvem && window.NuvemDados) parar = NuvemDados.observarColecao(fazenda.id, "notas", null, (l) => vivo && setTodas(l));
+    else Promise.all(safrasDa(fazenda).map((sf) => sGet(kNotas(fazenda.id, sf), []).then((l) => (l || []).map((n) => ({ ...n, safra: n.safra || sf }))))).then((ls) => vivo && setTodas(ls.flat()));
+    return () => { vivo = false; try { parar && parar(); } catch (e) {} };
+  }, [escopo, fazenda.id]);
+  const base = escopo === "todas" ? (todas || (notas || []).map((n) => ({ ...n, safra: n.safra || safra }))) : (notas || []).map((n) => ({ ...n, safra: n.safra || safra }));
+  const ultimoDia = (m) => { const [a, b] = m.split("-").map(Number); return `${m}-${String(new Date(a, b, 0).getDate()).padStart(2, "0")}`; };
+  const ini = inicioDaSemana(hoje);
+  const faixa = periodo === "semana" ? [ini, somarDias(ini, 6)] : periodo === "proxima" ? [somarDias(ini, 7), somarDias(ini, 13)] : periodo === "mes" ? [hoje.slice(0, 7) + "-01", ultimoDia(hoje.slice(0, 7))]
+    : periodo === "escolher" ? [mes + "-01", ultimoDia(mes)] : periodo === "periodo" ? [de, ate] : ["", ""];
+  const usarCampo = situacao === "pagas" && campo === "vencimento" ? "pagamento" : campo;
+  const r = relatorioNotas(base, { situacao, de: faixa[0], ate: faixa[1], campo: usarCampo, hoje });
+  const nomeMaq = (id) => ((maquinas || []).find((m) => m.id === id) || {}).nome || "";
+  const corSit = { paga: C.verdeEscuro, apagar: "#7A5C00", vencida: C.vermelho, barter: C.navy, seminfo: C.cinza };
+  const chip = (on) => ({ flex: "1 1 22%", padding: "8px 6px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` });
+  const tituloSit = { todas: "Todas as notas", apagar: "Notas a pagar", vencidas: "Notas vencidas", pagas: "Notas pagas" }[situacao];
+  const tituloPer = periodo === "tudo" ? "todo o período" : `${fmtD(faixa[0])} a ${fmtD(faixa[1])}`;
+  const nomeCampo = { vencimento: "vencimento", pagamento: "data do pagamento", emissao: "data da nota" }[usarCampo];
+  return (
+    <div>
+      <div className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 10, marginBottom: 10 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>O que mostrar</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+          {[["apagar", "⏳ A pagar"], ["vencidas", "⚠️ Vencidas"], ["pagas", "✅ Pagas"], ["todas", "📄 Todas"]].map(([id, rot]) => <button key={id} onClick={() => setSituacao(id)} style={chip(situacao === id)}>{rot}</button>)}
+        </div>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginTop: 10 }}>Quando</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+          {[["semana", "Esta semana"], ["proxima", "Próxima semana"], ["mes", "Este mês"], ["escolher", "Outro mês"], ["periodo", "De / até"], ["tudo", "Tudo"]].map(([id, rot]) => <button key={id} onClick={() => setPeriodo(id)} style={chip(periodo === id)}>{rot}</button>)}
+        </div>
+        {periodo === "escolher" && <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} style={{ marginTop: 6 }} />}
+        {periodo === "periodo" && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><label>De</label><input type="date" value={de} onChange={(e) => setDe(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><label>Até</label><input type="date" value={ate} onChange={(e) => setAte(e.target.value)} /></div>
+          </div>
+        )}
+        <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 45%" }}><label style={{ marginTop: 0 }}>Contar pela data de</label>
+            <select value={campo} onChange={(e) => setCampo(e.target.value)}>
+              <option value="vencimento">Vencimento</option><option value="pagamento">Pagamento</option><option value="emissao">Emissão da nota</option>
+            </select></div>
+          <div style={{ flex: "1 1 45%" }}><label style={{ marginTop: 0 }}>Safras</label>
+            <select value={escopo} onChange={(e) => setEscopo(e.target.value)}>
+              <option value="todas">Todas as safras</option><option value="esta">Só a safra {safra}</option>
+            </select></div>
+        </div>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700 }}>
+          <input type="checkbox" checked={comItens} onChange={(e) => setComItens(e.target.checked)} style={{ width: 20, height: 20, margin: 0 }} />
+          Mostrar os itens de cada nota e para onde foram
+        </label>
+      </div>
+      <div className="nao-imprimir" style={{ marginBottom: 10 }}>
+        <BotaoPdfWhats nome={`notas-${situacao}-${fazenda.nome}`} titulo={`${tituloSit} · ${fazenda.nome} · ${tituloPer}`} alvo={() => folha.current} />
+      </div>
+      <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 16 }}>🧾 {tituloSit} — {fazenda.nome}</div>
+        <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>{tituloPer} · pela {nomeCampo} · {escopo === "todas" ? "todas as safras" : `safra ${safra}`} · {r.totais.notas} nota{r.totais.notas === 1 ? "" : "s"} · emitido em {fmtD(hoje)}</div>
+        {escopo === "todas" && todas === null && <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>carregando as notas das outras safras…</div>}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 6, marginBottom: 10 }}>
+          {[["Total", r.totais.total, C.navy], ["Pago", r.totais.pago, C.verdeEscuro], ["A pagar", r.totais.aPagar, "#7A5C00"], ["Vencido", r.totais.vencido, C.vermelho]].filter(([, v], i) => i === 0 || v > 0 || situacao === "todas").map(([rot, v, cor]) => (
+            <div key={rot} style={{ background: C.fundo, borderRadius: 10, padding: "6px 8px", textAlign: "center" }}>
+              <div style={{ fontWeight: 900, fontSize: 16, color: cor, fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(v)}</div>
+              <div style={{ fontSize: 11, color: C.cinza }}>{rot}</div>
+            </div>
+          ))}
+        </div>
+        {r.linhas.length === 0
+          ? <div style={{ color: C.cinza, textAlign: "center", padding: 20 }}>Nenhuma nota neste filtro.</div>
+          : r.linhas.map(({ nota: n, sit, pagoEm }) => (
+            <div key={n.id} style={{ borderTop: `1px solid ${C.borda}`, padding: "8px 0", breakInside: "avoid" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+                <span style={{ minWidth: 0 }}>
+                  <b style={{ color: C.navy, fontSize: 14 }}>{n.emitente || "sem emitente"}</b>
+                  <span style={{ fontSize: 12, color: C.cinza }}> · NF {n.numero || "s/n"} · emitida {fmtD(String(n.data || "").slice(0, 10))}{escopo === "todas" && n.safra ? ` · safra ${n.safra}` : ""}{n.status !== "destinada" ? " · ainda não lançada" : ""}</span>
+                </span>
+                <b style={{ flex: "none", fontSize: 14.5, color: C.navyEscuro, fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(n.valorTotal)}</b>
+              </div>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: corSit[sit], marginTop: 2 }}>
+                {ROTULO_SIT_NOTA[sit]}
+                {sit === "paga" && pagoEm ? ` em ${fmtD(pagoEm)}` : ""}
+                {(sit === "apagar" || sit === "vencida") && n.vencimento ? ` · vence ${fmtD(n.vencimento)}` : ""}
+                <span style={{ fontWeight: 600, color: C.cinza }}>{n.formaPagamento ? ` · ${n.formaPagamento}` : ""}</span>
+              </div>
+              {comItens && (n.itens || []).length > 0 && (
+                <div style={{ marginTop: 4, paddingLeft: 10, borderLeft: `3px solid ${C.fundo}` }}>
+                  {(n.itens || []).map((it, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, padding: "1px 0" }}>
+                      <span style={{ minWidth: 0 }}>{it.descricao || "item"}{num(it.qtd) > 0 ? <span style={{ color: C.cinza }}> · {fmtN(num(it.qtd))} {it.unidade || ""}</span> : null}
+                        <span style={{ color: C.verdeEscuro, fontWeight: 700 }}> → {it.destino || "sem destino"}{it.maquinaId && nomeMaq(it.maquinaId) ? ` · ${nomeMaq(it.maquinaId)}` : ""}</span></span>
+                      <span style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(it.valorTotal)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        {Object.keys(r.porDestino).length > 0 && (
+          <div style={{ marginTop: 10, background: C.fundo, borderRadius: 10, padding: "8px 10px", breakInside: "avoid" }}>
+            <div style={{ fontWeight: 900, color: C.navy, fontSize: 13.5, marginBottom: 4 }}>Para onde foi o dinheiro (destino dos itens)</div>
+            {Object.entries(r.porDestino).sort((a, b) => b[1] - a[1]).map(([d, v]) => (
+              <div key={d} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "1px 0" }}><span>{d}</span><b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(v)}</b></div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registrar, onSalvar, onLancarCustos, onLancarCompras, onDesfazer, onAtualizarFazenda, produtosCatalogo, maquinas, manutencoes, onSalvarManut, custos, onSalvarCustos, onLancarAlmox, combustivel, onSalvarComb, prog, entregas, onSalvarEntregas }) {
   // chegada do produto na fazenda, por nota (só notas com insumo)
   const chegadaDe = (() => { const m = {}; for (const c of notasComChegada(notas, entregas, prog)) m[c.nota.id] = c; return m; })();
