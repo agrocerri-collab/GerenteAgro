@@ -27116,29 +27116,71 @@ function leituraDoGuia(item, cultura, max) {
   const m = max || 220;
   return txt.length > m ? txt.slice(0, m - 1).replace(/\s+\S*$/, "") + "…" : txt;
 }
-async function identificarPelaFoto(fotoDataUri, cultura, tipos) {
+// foto (data URI) reduzida para mandar à IA como referência
+function reduzirDataUri(d, max = 512, q = 0.6) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => { const e = Math.min(1, max / Math.max(img.width || 1, img.height || 1)); const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * e)); c.height = Math.max(1, Math.round(img.height * e)); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); try { resolve(c.toDataURL("image/jpeg", q)); } catch (er) { resolve(null); } };
+    img.onerror = () => resolve(null);
+    img.src = d;
+  });
+}
+// fotos de referência de um item: as fixas do guia e, se faltar, as da equipe que estão no aparelho
+async function referenciasDoGuia(item, cultura, maxPorItem) {
+  const max = maxPorItem || 3, out = [];
+  for (const f of fotosFixasDe(item.id, cultura).slice(0, max)) {
+    const d = await dadosDaFotoFixa(f.url); const r = d ? await reduzirDataUri(d) : null;
+    if (r) out.push({ id: item.id, rotulo: `${item.nome}${f.rotulo ? ` · ${f.rotulo}` : ""}`, foto: r });
+  }
+  if (out.length < max) for (const m of lerGuiaFotosLocal().filter((x) => x.item === item.id && (!cultura || !x.cultura || x.cultura === cultura)).slice(0, max - out.length)) {
+    const d = await dadosDaFotoGuia(m.id); const r = d ? await reduzirDataUri(d) : null;
+    if (r) out.push({ id: item.id, rotulo: `${item.nome} · foto da equipe`, foto: r });
+  }
+  return out;
+}
+// Duas etapas (Daniel 16/12/2026: "olhar as fotos, selecionar o mais parecido, concluir com a descrição, dar a chance"):
+// 1) pré-seleção pela aparência (até 6 itens da lista); 2) a foto do campo vai junto com as FOTOS DE REFERÊNCIA
+// desses itens: a IA compara foto com foto, confirma pela descrição e dá a chance de cada um.
+async function identificarPelaFoto(fotoDataUri, cultura, tipos, aoPasso) {
   const lista = GUIA_CAMPO.filter((g) => !["estadio", "aplicacao"].includes(g.tipo) && (!cultura || (g.culturas || []).includes(cultura)) && (!tipos || !tipos.length || tipos.includes(g.tipo)));
-  const nomes = lista.map((g) => { const l = leituraDoGuia(g, cultura, 240); return `${g.id} = ${g.nome}${g.cientifico ? ` (${g.cientifico})` : ""} [${GUIA_TIPOS.find((t) => t[0] === g.tipo)[2]}]${l ? ` — COMO RECONHECER: ${l}` : ""}`; }).join("\n");
-  const r = await Nuvem.lerNota({
+  const tipoDe = (g) => (GUIA_TIPOS.find((t) => t[0] === g.tipo) || [])[2] || g.tipo;
+  const onde = "Foto tirada no campo por um técnico agrícola" + (cultura ? ` numa lavoura de ${cultura}` : "") + ", no Brasil (cerrado).";
+  aoPasso && aoPasso("1/2 · olhando a foto…");
+  const r1 = await Nuvem.lerNota({
     foto: fotoDataUri, modo: "voz",
     contexto: {
-      descricao: "Foto tirada no campo por um técnico agrícola" + (cultura ? ` numa lavoura de ${cultura}` : "") + ", no Brasil (cerrado). " +
-        "Identifique o que aparece na foto ESCOLHENDO SOMENTE entre os itens desta lista (daninhas, pragas, inimigos naturais, doenças e deficiências nutricionais). " +
-        "MÉTODO (siga nesta ordem): 1º leia a descrição COMO RECONHECER de cada item e confira na foto essas características — forma, cor, tamanho, onde aparece na planta, padrão do sintoma (folha nova ou velha, entre as nervuras, borda, mancha com halo, etc.); 2º só depois compare a aparência geral. " +
-        "Descarte o item cuja descrição não bate com o que se vê, mesmo que pareça de longe. " +
-        "Devolva até 3 candidatos em ordem de probabilidade, com a confiança de 0 a 100 e o motivo: quais características DA DESCRIÇÃO aparecem na foto (e o que falta conferir no campo). " +
-        "Se a foto não permitir identificar (desfocada, longe) ou nada da lista parecer, devolva candidatos vazio e explique em 'observacao'. Nunca invente item fora da lista.\nLISTA:\n" + nomes,
-      formato: '{"candidatos":[{"id":"id da lista","confianca":0,"motivo":"…"}],"observacao":"…|null"}',
+      descricao: onde + " PRÉ-SELEÇÃO PELA APARÊNCIA: olhe a foto e separe até 6 itens desta lista que se parecem com o que aparece (forma, cor, padrão do sintoma, parte da planta). Ainda não decida — só separe os parecidos, do mais para o menos parecido. " +
+        "Se a foto não permitir ver nada (desfocada, longe), devolva candidatos vazio e explique em 'observacao'. Nunca invente item fora da lista.\nLISTA:\n" +
+        lista.map((g) => `${g.id} = ${g.nome}${g.cientifico ? ` (${g.cientifico})` : ""} [${tipoDe(g)}]`).join("\n"),
+      formato: '{"candidatos":[{"id":"id da lista"}],"observacao":"…|null"}',
+    },
+  });
+  const pre = [...new Set((Array.isArray(r1 && r1.candidatos) ? r1.candidatos : []).map((c) => c && c.id))].map((id) => lista.find((g) => g.id === id)).filter(Boolean).slice(0, 6);
+  if (!pre.length) return { candidatos: [], observacao: r1 && r1.observacao ? String(r1.observacao) : "", comparadas: 0 };
+  aoPasso && aoPasso("2/2 · comparando com as fotos do guia…");
+  let refs = [];
+  for (const g of pre) { if (refs.length >= 18) break; refs = refs.concat(await referenciasDoGuia(g, cultura, 3)); }
+  refs = refs.slice(0, 18);
+  const r = await Nuvem.lerNota({
+    foto: fotoDataUri, modo: "identificar", referencias: refs.map(({ rotulo, foto }) => ({ rotulo, foto })),
+    contexto: {
+      descricao: onde,
+      lista: pre.map((g) => `${g.id} = ${g.nome}${g.cientifico ? ` (${g.cientifico})` : ""} [${tipoDe(g)}] — COMO RECONHECER: ${leituraDoGuia(g, cultura, 420)}`).join("\n"),
+      formato: '{"candidatos":[{"id":"id da lista","confianca":0,"foto":"o que nas fotos de referência é parecido com a foto do campo","descricao":"o que na descrição confirma (ou o que falta conferir)"}],"observacao":"…|null"}',
     },
   });
   const cands = Array.isArray(r && r.candidatos) ? r.candidatos : [];
-  return { candidatos: cands.map((c) => ({ item: GUIA_CAMPO.find((g) => g.id === c.id) || acharNoGuia(c.id), confianca: num(c.confianca), motivo: c.motivo || "" })).filter((c) => c.item).slice(0, 3), observacao: r && r.observacao ? String(r.observacao) : "" };
+  return {
+    candidatos: cands.map((c) => ({ item: pre.find((g) => g.id === c.id) || GUIA_CAMPO.find((g) => g.id === c.id) || acharNoGuia(c.id), confianca: num(c.confianca), foto: c.foto || "", descricao: c.descricao || c.motivo || "", comFoto: refs.some((x) => x.id === c.id) })).filter((c) => c.item).slice(0, 3),
+    observacao: r && r.observacao ? String(r.observacao) : "", comparadas: refs.length,
+  };
 }
 function IdentificarPelaFoto({ cultura, tipos, onEscolher, onFechar }) {
   const [foto, setFoto] = useState(null);
   const [estado, setEstado] = useState("");   // "" · lendo · pronto · erro
   const [res, setRes] = useState(null);
   const [erro, setErro] = useState("");
+  const [passo, setPasso] = useState("");
   const podeIA = !!(window.AGROCR_FIREBASE && window.Nuvem && Nuvem.lerNota);
   async function pegar(e) {
     const f = (e.target.files || [])[0]; e.target.value = ""; if (!f) return;
@@ -27148,19 +27190,19 @@ function IdentificarPelaFoto({ cultura, tipos, onEscolher, onFechar }) {
     if (!foto) return;
     if (!navigator.onLine) { setErro("A identificação pela IA precisa de internet. Sem sinal, compare com as fotos do guia."); return; }
     setEstado("lendo"); setErro("");
-    try { setRes(await identificarPelaFoto(foto, cultura, tipos)); setEstado("pronto"); }
+    try { setRes(await identificarPelaFoto(foto, cultura, tipos, setPasso)); setEstado("pronto"); setPasso(""); }
     catch (err) { setEstado(""); setErro("Não deu: " + String((err && err.message) || err)); }
   }
   return (
     <Modal titulo="🔍 Identificar pela foto" onFechar={onFechar}>
-      <div style={{ fontSize: 12.5, color: C.cinza }}>Tire a foto de perto, com a praga, a folha ou a planta inteira no foco. A IA confere primeiro a descrição de cada item do guia{cultura ? ` da ${cultura}` : ""} e depois a foto, e sugere até 3 candidatos — quem decide é você: leia como reconhecer e compare com as fotos do guia.</div>
+      <div style={{ fontSize: 12.5, color: C.cinza }}>Tire a foto de perto, com a praga, a folha ou a planta inteira no foco. A IA compara a sua foto com as fotos do guia{cultura ? ` da ${cultura}` : ""}, confirma pela descrição e dá a chance de cada candidato (até 3) — quem decide é você.</div>
       {!podeIA && <div style={{ marginTop: 8, fontSize: 12.5, color: C.vermelho, fontWeight: 700 }}>A identificação pela IA só funciona com a conta na nuvem.</div>}
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
         <label style={{ flex: 1, margin: 0, padding: "11px 8px", background: C.navy, color: "#fff", borderRadius: 10, fontWeight: 800, fontSize: 13, textAlign: "center", cursor: "pointer" }}>📷 Tirar foto<input type="file" accept="image/*" capture="environment" onChange={pegar} style={{ display: "none" }} /></label>
         <label style={{ flex: 1, margin: 0, padding: "11px 8px", background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13, textAlign: "center", cursor: "pointer" }}>🖼 Da galeria<input type="file" accept="image/*" onChange={pegar} style={{ display: "none" }} /></label>
       </div>
       {foto && <img src={foto} alt="" style={{ width: "100%", maxHeight: 260, objectFit: "contain", borderRadius: 10, marginTop: 10, background: "#000" }} />}
-      {foto && podeIA && <button onClick={identificar} disabled={estado === "lendo"} style={{ width: "100%", marginTop: 8, padding: 12, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14 }}>{estado === "lendo" ? "🔍 Analisando a foto…" : "🔍 Identificar"}</button>}
+      {foto && podeIA && <button onClick={identificar} disabled={estado === "lendo"} style={{ width: "100%", marginTop: 8, padding: 12, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14 }}>{estado === "lendo" ? `🔍 ${passo || "Analisando a foto…"}` : "🔍 Identificar"}</button>}
       {erro && <div style={{ marginTop: 8, fontSize: 12.5, color: C.vermelho, fontWeight: 700 }}>{erro}</div>}
       {res && (
         <div style={{ marginTop: 10 }}>
@@ -27169,12 +27211,13 @@ function IdentificarPelaFoto({ cultura, tipos, onEscolher, onFechar }) {
             <button key={i} onClick={() => onEscolher(c.item)} style={{ width: "100%", textAlign: "left", background: i === 0 ? C.verdeBg : "#fff", border: `1.5px solid ${i === 0 ? C.verde : C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 6 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b style={{ color: C.navy, fontSize: 14 }}>{GUIA_TIPOS.find((t) => t[0] === c.item.tipo)[1]} {c.item.nome}</b><b style={{ color: c.confianca >= 70 ? C.verdeEscuro : "#7A5C00" }}>{fmtN(Math.round(c.confianca))}%</b></div>
               {c.item.cientifico && <div style={{ fontSize: 11.5, color: C.cinza, fontStyle: "italic" }}>{c.item.cientifico}</div>}
-              {leituraDoGuia(c.item, cultura, 180) && <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 4 }}><b style={{ color: C.verdeEscuro }}>📖 Como reconhecer:</b> {leituraDoGuia(c.item, cultura, 180)}</div>}
-              {c.motivo && <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 3 }}><b style={{ color: C.navy }}>📷 Na sua foto:</b> {c.motivo}</div>}
-              <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 800, marginTop: 4 }}>📖 abrir no guia: ler tudo e depois comparar com as fotos →</div>
+              {c.foto && <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 4 }}><b style={{ color: C.navy }}>📷 Nas fotos:</b> {c.foto}{!c.comFoto ? <span style={{ color: C.cinza }}> (o guia ainda não tem foto deste)</span> : null}</div>}
+              {c.descricao && <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 3 }}><b style={{ color: C.verdeEscuro }}>📖 Pela descrição:</b> {c.descricao}</div>}
+              <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 800, marginTop: 4 }}>abrir no guia: ver as fotos e conferir a descrição →</div>
             </button>
           ))}
           {res.candidatos.length > 0 && res.observacao && <div style={{ fontSize: 12, color: C.cinza }}>{res.observacao}</div>}
+          {res.candidatos.length > 0 && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>{res.comparadas ? `Comparada com ${res.comparadas} foto${res.comparadas === 1 ? "" : "s"} do guia.` : "O guia ainda não tem fotos destes itens: a comparação foi pela aparência e pela descrição."}</div>}
         </div>
       )}
     </Modal>
@@ -27189,8 +27232,8 @@ function GuiaItem({ item, fotos, usuario, fazenda, naNuvem, consultor, onFotos, 
   const [grande, setGrande] = useState(null);
   const minhas = (fotos || []).filter((f) => f.item === item.id && (!cultura || !f.cultura || f.cultura === cultura));
   const fixas = fotosFixasDe(item.id, cultura);
-  // identificar (praga, doença, deficiência, daninha, inimigo): primeiro a leitura, depois as fotos (Daniel 16/12/2026)
-  const primeiroLeitura = !["estadio", "aplicacao"].includes(item.tipo) && !!item.texto && Object.keys(item.texto).some((k) => item.texto[k]);
+  // identificar (praga, doença, deficiência, daninha, inimigo): 1º compara com as fotos, 2º confirma pela descrição (Daniel 16/12/2026)
+  const passosIdentificar = !["estadio", "aplicacao"].includes(item.tipo) && !!item.texto && Object.keys(item.texto).some((k) => item.texto[k]);
   const outrasCulturas = cultura ? Object.entries(GUIA_CHAVE_CULTURA).filter(([c]) => c !== cultura).map(([, k]) => k) : [];
   const uid = window.Nuvem && Nuvem.usuarioAtual ? ((Nuvem.usuarioAtual() || {}).uid || "") : "";
   async function mandar(e) {
@@ -27216,15 +27259,8 @@ function GuiaItem({ item, fotos, usuario, fazenda, naNuvem, consultor, onFotos, 
     <div>
       {!compacto && <div style={{ fontSize: 12, color: C.cinza, marginBottom: 2 }}>{tipo[1]} {tipo[2]} · {cultura || (item.culturas || []).join(" · ")}{item.familia ? ` · ${item.familia}` : ""}</div>}
       {item.cientifico && <div style={{ fontSize: 13, color: C.cinza, fontStyle: "italic", marginBottom: 8 }}>{item.cientifico}</div>}
-      {primeiroLeitura ? (<>
-        <div style={{ fontWeight: 900, fontSize: 13.5, color: C.navy, background: C.fundo, borderRadius: 8, padding: "5px 10px", margin: "4px 0 8px" }}>📖 1. Leia como reconhecer</div>
-      {item.texto && Object.keys(ROTULOS_GUIA).filter((k) => item.texto[k] && !outrasCulturas.includes(k)).map((k) => (
-        <div key={k} style={{ marginBottom: 8 }}>
-          <div style={{ fontWeight: 900, fontSize: 12, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.4 }}>{ROTULOS_GUIA[k]}</div>
-          <div style={{ fontSize: 13.5, color: C.navyEscuro, lineHeight: 1.4 }}>{item.texto[k]}</div>
-        </div>
-      ))}
-        <div style={{ fontWeight: 900, fontSize: 13.5, color: C.navy, background: C.fundo, borderRadius: 8, padding: "5px 10px", margin: "4px 0 8px" }}>📷 2. Compare com as fotos</div>
+      {passosIdentificar ? (<>
+        <div style={{ fontWeight: 900, fontSize: 13.5, color: C.navy, background: C.fundo, borderRadius: 8, padding: "5px 10px", margin: "4px 0 8px" }}>📷 1. Compare com as fotos</div>
       {(item.figuras || []).map((f) => (
         <div key={f.url} style={{ marginBottom: 10 }}>
           <FotoGuia url={f.url} onClick={() => setGrande({ url: f.url, rotulo: f.titulo + (f.credito ? ` · ${f.credito}` : "") })} style={{ width: "100%", maxHeight: 420, objectFit: "contain", background: "#fff", borderRadius: 12, display: "block", cursor: "zoom-in", boxShadow: "0 1px 4px rgba(0,0,0,.15)" }} />
@@ -27256,6 +27292,13 @@ function GuiaItem({ item, fotos, usuario, fazenda, naNuvem, consultor, onFotos, 
       </div>
       {minhas.length === 0 && fixas.length === 0 && !["estadio", "aplicacao"].includes(item.tipo) && <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>Ainda sem foto. A primeira foto que a equipe mandar fica aqui para todo mundo — tire no campo, de perto, com boa luz.</div>}
       {enviando && <div style={{ fontSize: 12.5, color: enviando === "enviando" ? C.cinza : C.vermelho, fontWeight: 700, marginBottom: 6 }}>{enviando === "enviando" ? "📤 Enviando a foto…" : enviando}</div>}
+        <div style={{ fontWeight: 900, fontSize: 13.5, color: C.navy, background: C.fundo, borderRadius: 8, padding: "5px 10px", margin: "4px 0 8px" }}>📖 2. Confirme pela descrição — qual bate</div>
+      {item.texto && Object.keys(ROTULOS_GUIA).filter((k) => item.texto[k] && !outrasCulturas.includes(k)).map((k) => (
+        <div key={k} style={{ marginBottom: 8 }}>
+          <div style={{ fontWeight: 900, fontSize: 12, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.4 }}>{ROTULOS_GUIA[k]}</div>
+          <div style={{ fontSize: 13.5, color: C.navyEscuro, lineHeight: 1.4 }}>{item.texto[k]}</div>
+        </div>
+      ))}
       </>) : (<>
       {(item.figuras || []).map((f) => (
         <div key={f.url} style={{ marginBottom: 10 }}>

@@ -727,6 +727,18 @@ exports.lernota = onRequest({ cors: true, secrets: CHAVE_IA ? [CHAVE_IA] : [], t
     if (mFoto) conteudo.push({ type: "image", source: { type: "base64", media_type: mFoto[1], data: mFoto[2] } });
     else if (mPdf) conteudo.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: mPdf[1] } });
     else if (!texto) { res.status(400).json({ erro: "mande uma foto, um PDF ou um texto" }); return; }
+    // identificar pela foto (Daniel 16/12/2026): a foto do campo vem junto com as FOTOS DE REFERÊNCIA do guia
+    // dos itens pré-selecionados, cada uma com o nome do item — a IA compara foto com foto antes da descrição
+    if (modo === "identificar" && mFoto && Array.isArray(corpo.referencias)) {
+      conteudo.unshift({ type: "text", text: "FOTO DO CAMPO (é esta que precisa ser identificada):" });
+      conteudo.push({ type: "text", text: "FOTOS DE REFERÊNCIA DO GUIA (cada uma com o item a que pertence):" });
+      corpo.referencias.slice(0, 24).forEach((r, i) => {
+        const m = String((r && r.foto) || "").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if (!m) return;
+        conteudo.push({ type: "text", text: `REFERÊNCIA ${i + 1}: ${String((r && r.rotulo) || "").slice(0, 120)}` });
+        conteudo.push({ type: "image", source: { type: "base64", media_type: m[1], data: m[2] } });
+      });
+    }
 
     // 4) a instrucao muda conforme o que esta sendo preenchido
     let prompt;
@@ -788,6 +800,19 @@ pode ter erros de ditado — interprete pelo sentido). Hoje é ${new Date().toIS
 Contexto da tela: ${String(ctx.descricao || "")}
 Fala transcrita: "${texto}"
 Responda SOMENTE com JSON válido exatamente neste formato (use null para o que não foi dito):
+${String(ctx.formato || "{}")}`;
+    } else if (modo === "identificar") {
+      const ctx = corpo.contexto || {};
+      prompt = `Você é um agrônomo de campo no Brasil (cerrado) ajudando a identificar o que aparece na FOTO DO CAMPO.
+${String(ctx.descricao || "").slice(0, 600)}
+MÉTODO — siga nesta ordem:
+1) OLHE AS FOTOS: compare a FOTO DO CAMPO com as FOTOS DE REFERÊNCIA (forma, cor, tamanho, padrão da mancha ou do sintoma, parte da planta, fase do inseto) e escolha, internamente, as mais parecidas. Item sem foto de referência: use o que você sabe da aparência dele.
+2) CONFIRME PELA DESCRIÇÃO: para cada um dos mais parecidos, confira se a descrição COMO RECONHECER bate com o que se vê na foto do campo. Descarte o que a descrição contradiz.
+3) DÊ A CHANCE: até 3 candidatos, do mais provável para o menos, com a chance de 0 a 100 de ser cada um (não precisam somar 100).
+Escolha SOMENTE ids da LISTA. Se a foto não permitir identificar (desfocada, longe) ou nada bater, devolva candidatos vazio e explique em "observacao".
+LISTA (id = nome — como reconhecer):
+${String(ctx.lista || "").slice(0, 20000)}
+Responda SOMENTE com JSON válido exatamente neste formato:
 ${String(ctx.formato || "{}")}`;
     } else prompt = PROMPT_NOTA + (texto ? `\n\nTexto informado:\n${texto}` : "");
     conteudo.push({ type: "text", text: prompt });
