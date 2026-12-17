@@ -36714,9 +36714,22 @@ function diasDeChuva(chuvas, ini, fim, pluvId, hoje) {
   const total = Math.round(dias.reduce((s2, x) => s2 + x.mm, 0) * 10) / 10;
   return { dias, total, intervalos, nMed, diasComChuva: dias.filter((x) => x.mm > 0).length, maior: intervalos.reduce((m, x) => Math.max(m, x.dias), 0) };
 }
-function GraficoChuvaDias({ chuvas, medidores }) {
+// previsão diária de chuva no ponto da fazenda (Open-Meteo, 16 dias, hora de Brasília), guardada 1 h no aparelho
+async function previsaoChuvaDiaria(ponto) {
+  const chave = `agrocr:prevchuva:${ponto.lat.toFixed(2)},${ponto.lng.toFixed(2)}`;
+  try { const c = JSON.parse(localStorage.getItem(chave) || "null"); if (c && Date.now() - c.em < 60 * 60 * 1000) return c.dias; } catch (e) {}
+  const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${ponto.lat.toFixed(4)}&longitude=${ponto.lng.toFixed(4)}&daily=precipitation_sum,precipitation_probability_max&forecast_days=16&timezone=America%2FSao_Paulo`)).json();
+  const dy = (j && j.daily) || {};
+  const dias = (dy.time || []).map((dia, i) => ({ dia, mm: Math.round(num((dy.precipitation_sum || [])[i]) * 10) / 10, pct: num((dy.precipitation_probability_max || [])[i]) }));
+  if (!dias.length) throw new Error("sem previsão");
+  try { localStorage.setItem(chave, JSON.stringify({ em: Date.now(), dias })); } catch (e) {}
+  return dias;
+}
+function GraficoChuvaDias({ chuvas, medidores, fazenda, kml }) {
   const hoje = diaLocal();
   const [janela, setJanela] = useState(30);   // 10 · 15 · 30 · "mes"
+  const [comPrev, setComPrev] = useState(0);  // 0 · 7 · 15 dias de previsão depois de hoje
+  const [prev, setPrev] = useState(null);     // null · "buscando" · "erro" · [{dia, mm, pct}]
   const [pluv, setPluv] = useState("");
   const [sel, setSel] = useState(-1);
   const [lista, setLista] = useState(false);
@@ -36730,26 +36743,42 @@ function GraficoChuvaDias({ chuvas, medidores }) {
     try { ro = new ResizeObserver(medir); ro.observe(el); } catch (e) { window.addEventListener("resize", medir); }
     return () => { try { ro && ro.disconnect(); } catch (e) {} window.removeEventListener("resize", medir); };
   }, []);
+  // ponto da fazenda: centro do mapa, um pluviômetro com posição ou o município já achado antes
+  const ponto = (() => { const p = pontoDaFazenda(fazenda, kml); if (p) return p; try { return JSON.parse(localStorage.getItem(`agrocr:geo:${(fazenda && fazenda.municipio) || ""}`) || "null"); } catch (e) { return null; } })();
+  useEffect(() => {
+    if (!comPrev || !ponto || Array.isArray(prev)) return;
+    let vivo = true; setPrev("buscando");
+    previsaoChuvaDiaria(ponto).then((d) => vivo && setPrev(d)).catch(() => vivo && setPrev("erro"));
+    return () => { vivo = false; };
+  }, [comPrev, ponto && ponto.lat, ponto && ponto.lng]);
   const ultimoDoMes = (d) => { const [a, m] = d.split("-").map(Number); return `${d.slice(0, 7)}-${String(new Date(a, m, 0).getDate()).padStart(2, "0")}`; };
-  const [ini, fim] = janela === "mes" ? [hoje.slice(0, 8) + "01", ultimoDoMes(hoje)] : [somarDias(hoje, -(janela - 1)), hoje];
-  const r = diasDeChuva(chuvas, ini, fim, pluv, hoje);
-  const n = r.dias.length;
+  // com previsão, o medido vai até hoje e a previsão continua depois; sem previsão, "Este mês" mostra o mês inteiro
+  const [ini, fimObs] = janela === "mes" ? [hoje.slice(0, 8) + "01", comPrev ? hoje : ultimoDoMes(hoje)] : [somarDias(hoje, -(janela - 1)), hoje];
+  const r = diasDeChuva(chuvas, ini, fimObs, pluv, hoje);
+  const previstos = comPrev && Array.isArray(prev) ? prev.filter((p) => p.dia > hoje).slice(0, comPrev).map((p) => ({ ...p, previsto: true })) : [];
+  const dias = [...r.dias, ...previstos];
+  const n = dias.length, nObs = r.dias.length;
+  const totalPrev = Math.round(previstos.reduce((s2, x) => s2 + x.mm, 0) * 10) / 10;
+  const vale = (x) => x.mm >= (x.previsto ? 0.5 : 0.01);   // garoa prevista abaixo de 0,5 mm não vira barra
   // geometria
-  const H = 200, pl = 30, pr = 6, pt = 22, pb = 30;
+  const H = 210, pl = 30, pr = 6, pt = 22, pb = 30;
   const W = larg, pw = W - pl - pr, ph = H - pt - pb, slot = pw / n;
   const bw = Math.max(3, Math.min(22, slot - 2));
-  const maxMm = Math.max(0, ...r.dias.map((x) => x.mm));
+  const maxMm = Math.max(0, ...dias.filter(vale).map((x) => x.mm));
   const passo = [5, 10, 20, 25, 50, 100, 150, 200].find((p) => p * 2 >= maxMm) || Math.ceil(maxMm / 200) * 100;
   const yMax = passo * 2;
   const y = (mm) => pt + ph - (mm / yMax) * ph;
   const barra = (x, mm) => { const yb = pt + ph, yt = y(mm), h = yb - yt, rr = Math.min(4, bw / 2, h); return `M${x},${yb}V${yt + rr}Q${x},${yt} ${x + rr},${yt}H${x + bw - rr}Q${x + bw},${yt} ${x + bw},${yt + rr}V${yb}Z`; };
   const cada = slot >= 22 ? 1 : slot >= 13 ? 2 : 5;
-  const comChuva = r.dias.filter((x) => x.mm > 0);
-  const rotular = (x) => x.mm > 0 && ((comChuva.length <= 8 && slot >= 16) || x.mm === maxMm);
+  const comBarra = dias.filter(vale);
+  const maxObs = Math.max(0, ...r.dias.map((x) => x.mm)), maxPrev = Math.max(0, ...previstos.filter(vale).map((x) => x.mm));
+  const rotular = (x) => vale(x) && ((comBarra.length <= 8 && slot >= 16) || x.mm === (x.previsto ? maxPrev : maxObs));
   const dSem = (d) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d + "T12:00:00").getDay()];
-  const AZUL = "#1F6FA8", AZUL_ESC = "#13507D";
-  const s1 = sel >= 0 ? r.dias[sel] : null;
+  // medido = azul do app; previsão = laranja listrado (par validado: ΔE daltonismo 21,8; contraste do laranja pede legenda + valores + lista)
+  const AZUL = "#1F6FA8", AZUL_ESC = "#13507D", LARANJA = "#F47230", LARANJA_ESC = "#C4521A";
+  const s1 = sel >= 0 ? dias[sel] : null;
   const chip = (on) => ({ padding: "7px 10px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` });
+  const xHoje = pl + nObs * slot;
   return (
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -36758,23 +36787,49 @@ function GraficoChuvaDias({ chuvas, medidores }) {
           {[[10, "10 dias"], [15, "15 dias"], [30, "30 dias"], ["mes", "Este mês"]].map(([v, rot]) => <button key={v} onClick={() => { setJanela(v); setSel(-1); }} style={chip(janela === v)}>{rot}</button>)}
         </div>
       </div>
-      {(medidores || []).length > 1 && (
-        <select className="nao-imprimir" value={pluv} onChange={(e) => { setPluv(e.target.value); setSel(-1); }} style={{ marginTop: 6, width: "auto", padding: "6px 8px", fontSize: 12.5 }}>
-          <option value="">Média dos pluviômetros</option>
-          {medidores.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-        </select>
-      )}
+      <div className="nao-imprimir" style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 800, color: C.navy }}>+ previsão:</span>
+        {[[0, "não"], [7, "7 dias"], [15, "15 dias"]].map(([v, rot]) => <button key={v} onClick={() => { setComPrev(v); setSel(-1); if (v && prev === "erro") setPrev(null); }} style={{ ...chip(comPrev === v), ...(comPrev === v && v ? { background: LARANJA_ESC, borderColor: LARANJA_ESC } : {}) }}>{rot}</button>)}
+        {(medidores || []).length > 1 && (
+          <select value={pluv} onChange={(e) => { setPluv(e.target.value); setSel(-1); }} style={{ width: "auto", padding: "6px 8px", fontSize: 12.5, marginTop: 0 }}>
+            <option value="">Média dos pluviômetros</option>
+            {medidores.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        )}
+      </div>
+      {comPrev > 0 && !ponto && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>Para a previsão, a fazenda precisa do mapa (KML) ou de um pluviômetro com posição.</div>}
+      {comPrev > 0 && prev === "buscando" && <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>buscando a previsão…</div>}
+      {comPrev > 0 && prev === "erro" && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>Não consegui a previsão agora (precisa de internet).</div>}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, color: C.navyEscuro, marginTop: 6 }}>
-        <span><b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.total)} mm</b> no período</span>
+        <span><b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.total)} mm</b> medidos</span>
         <span><b>{r.diasComChuva}</b> dia{r.diasComChuva === 1 ? "" : "s"} com chuva</span>
         {r.maior > 0 && <span>maior intervalo seco: <b>{r.maior} dias</b></span>}
+        {previstos.length > 0 && <span>previsão {previstos.length} dias: <b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(totalPrev)} mm</b></span>}
       </div>
+      {previstos.length > 0 && (
+        <div style={{ display: "flex", gap: 14, fontSize: 12, color: C.navyEscuro, marginTop: 4 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 12, height: 12, borderRadius: 3, background: AZUL, display: "inline-block" }} />medida (pluviômetro)</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 12, height: 12, borderRadius: 3, background: `repeating-linear-gradient(45deg, ${LARANJA} 0 3px, #FBC9AE 3px 5px)`, display: "inline-block" }} />previsão</span>
+        </div>
+      )}
       <div style={{ fontSize: 12, color: C.cinza, minHeight: 18, marginTop: 4 }}>
-        {s1 ? <><b style={{ color: C.navy }}>{dSem(s1.dia)} {fmtD(s1.dia)}</b>: {s1.futuro ? "ainda não chegou" : s1.mm > 0 ? <b style={{ color: C.navy }}>{fmtN(s1.mm)} mm</b> : "sem chuva"}{!pluv && r.nMed > 1 && s1.mm > 0 ? ` · média de ${r.nMed} pluviômetros` : ""}</> : "Toque numa barra para ver o dia."}
+        {s1 ? (s1.previsto
+          ? <><b style={{ color: C.navy }}>{dSem(s1.dia)} {fmtD(s1.dia)}</b>: previsão de <b style={{ color: LARANJA_ESC }}>{fmtN(s1.mm)} mm</b>{s1.pct ? ` · chance de ${fmtN(s1.pct)}%` : ""}</>
+          : <><b style={{ color: C.navy }}>{dSem(s1.dia)} {fmtD(s1.dia)}</b>: {s1.futuro ? "ainda não chegou" : s1.mm > 0 ? <b style={{ color: C.navy }}>{fmtN(s1.mm)} mm</b> : "sem chuva"}{!pluv && r.nMed > 1 && s1.mm > 0 ? ` · média de ${r.nMed} pluviômetros` : ""}</>)
+          : "Toque numa barra para ver o dia."}
       </div>
       <div ref={caixa} style={{ width: "100%", marginTop: 2 }}>
-        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Chuva por dia, ${fmtD(ini)} a ${fmtD(fim)}: ${fmtN(r.total)} mm`} style={{ display: "block", maxWidth: "100%" }} onMouseLeave={() => setSel(-1)}>
-          {/* grade discreta e escala em mm */}
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Chuva por dia, ${fmtD(ini)} a ${fmtD(dias[n - 1].dia)}: ${fmtN(r.total)} mm medidos${previstos.length ? `, ${fmtN(totalPrev)} mm previstos` : ""}`} style={{ display: "block", maxWidth: "100%" }} onMouseLeave={() => setSel(-1)}>
+          <defs>
+            <pattern id="listra-previsao" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+              <rect width="5" height="5" fill={LARANJA} /><rect width="1.6" height="5" fill="#FBC9AE" />
+            </pattern>
+            <pattern id="listra-previsao-sel" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+              <rect width="5" height="5" fill={LARANJA_ESC} /><rect width="1.6" height="5" fill="#F7A57E" />
+            </pattern>
+          </defs>
+          {/* fundo da previsão e a divisa em hoje */}
+          {previstos.length > 0 && <rect x={xHoje} y={pt - 4} width={W - pr - xHoje} height={ph + 4} fill="#FFF6F0" />}
           {[0, passo, yMax].map((v) => (
             <g key={v}>
               <line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#C9D2DC" : "#EDF1F5"} strokeWidth="1" />
@@ -36782,7 +36837,11 @@ function GraficoChuvaDias({ chuvas, medidores }) {
             </g>
           ))}
           <text x={pl - 5} y={pt - 9} textAnchor="end" fontSize="9.5" fill={C.cinza}>mm</text>
-          {/* intervalos sem chuva: o buraco ganha o texto */}
+          {previstos.length > 0 && (<>
+            <line x1={xHoje} x2={xHoje} y1={pt - 8} y2={pt + ph} stroke={LARANJA_ESC} strokeWidth="1.5" strokeDasharray="4 3" />
+            <text x={xHoje + 4} y={pt - 10} fontSize="10" fontWeight="800" fill={LARANJA_ESC}>previsão →</text>
+          </>)}
+          {/* intervalos sem chuva medidos: o buraco ganha o texto */}
           {r.intervalos.map((g) => {
             const x0 = pl + g.i0 * slot + 2, x1 = pl + (g.i1 + 1) * slot - 2, w = x1 - x0, cx = (x0 + x1) / 2, cy = pt + ph * 0.55;
             const linhas = w >= 96 ? [`${g.dias} dias sem chuva`] : w >= 46 ? [`${g.dias} dias`, "sem chuva"] : w >= 18 ? [`${g.dias}d`] : [];
@@ -36794,15 +36853,19 @@ function GraficoChuvaDias({ chuvas, medidores }) {
               </g>
             );
           })}
-          {/* barras */}
-          {r.dias.map((x, i) => {
+          {/* barras: medida em azul, previsão em laranja listrado */}
+          {dias.map((x, i) => {
             const bx = pl + i * slot + (slot - bw) / 2;
+            const cor = x.previsto ? (i === sel ? "url(#listra-previsao-sel)" : "url(#listra-previsao)") : (i === sel ? AZUL_ESC : AZUL);
             return (
-              <g key={x.dia}>
-                {x.mm > 0 && <path d={barra(bx, x.mm)} fill={i === sel ? AZUL_ESC : AZUL} />}
-                {rotular(x) && <text x={bx + bw / 2} y={y(x.mm) - 4} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={C.navy}>{fmtN(x.mm)}</text>}
-                {(i % cada === 0 || i === n - 1) && <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={x.futuro ? "#C9D2DC" : C.cinza} fontWeight={x.dia === hoje ? 800 : 400}>{x.dia.slice(8, 10)}</text>}
-                {x.dia === hoje && <text x={pl + i * slot + slot / 2} y={H - pb + 26} textAnchor="middle" fontSize="9" fill={C.navy} fontWeight="800">hoje</text>}
+              <g key={x.dia + (x.previsto ? "p" : "")}>
+                {vale(x) && <path d={barra(bx, x.mm)} fill={cor} />}
+                {rotular(x) && <text x={bx + bw / 2} y={y(x.mm) - 4} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={x.previsto ? LARANJA_ESC : C.navy}>{fmtN(x.mm)}</text>}
+                {(i % cada === 0 || i === n - 1) && x.dia !== hoje && <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={x.futuro ? "#C9D2DC" : x.previsto ? LARANJA_ESC : C.cinza}>{x.dia.slice(8, 10)}</text>}
+                {x.dia === hoje && !x.previsto && (<>
+                  <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={C.navy} fontWeight="800">{x.dia.slice(8, 10)}</text>
+                  <text x={pl + i * slot + slot / 2} y={H - pb + 26} textAnchor="middle" fontSize="9" fill={C.navy} fontWeight="800">hoje</text>
+                </>)}
                 <rect x={pl + i * slot} y={pt} width={slot} height={ph + 4} fill="transparent" style={{ cursor: "pointer" }} onClick={() => setSel(i === sel ? -1 : i)} onMouseEnter={() => setSel(i)} />
               </g>
             );
@@ -36810,14 +36873,16 @@ function GraficoChuvaDias({ chuvas, medidores }) {
         </svg>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
-        <span style={{ fontSize: 11, color: C.cinza }}>{fmtD(ini)} a {fmtD(fim)}{!pluv && r.nMed > 1 ? ` · média de ${r.nMed} pluviômetros` : ""}</span>
-        <button className="nao-imprimir" onClick={() => setLista(!lista)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12, padding: 0 }}>{lista ? "fechar lista" : "ver em lista"}</button>
+        <span style={{ fontSize: 11, color: C.cinza }}>{fmtD(ini)} a {fmtD(dias[n - 1].dia)}{!pluv && r.nMed > 1 ? ` · média de ${r.nMed} pluviômetros` : ""}{previstos.length ? " · previsão Open-Meteo no ponto da fazenda" : ""}</span>
+        <button className="nao-imprimir" onClick={() => setLista(!lista)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12, padding: 0, flex: "none" }}>{lista ? "fechar lista" : "ver em lista"}</button>
       </div>
       {lista && (
         <div style={{ marginTop: 6, fontSize: 12.5 }}>
-          {comChuva.length === 0 && <div style={{ color: C.cinza }}>Nenhuma chuva no período.</div>}
-          {comChuva.map((x) => <div key={x.dia} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderTop: `1px solid ${C.fundo}` }}><span>{dSem(x.dia)} {fmtD(x.dia)}</span><b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(x.mm)} mm</b></div>)}
+          {r.dias.filter((x) => x.mm > 0).length === 0 && <div style={{ color: C.cinza }}>Nenhuma chuva medida no período.</div>}
+          {r.dias.filter((x) => x.mm > 0).map((x) => <div key={x.dia} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderTop: `1px solid ${C.fundo}` }}><span>{dSem(x.dia)} {fmtD(x.dia)}</span><b style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(x.mm)} mm</b></div>)}
           {r.intervalos.map((g) => <div key={"g" + g.de} style={{ color: C.cinza, padding: "3px 0", borderTop: `1px solid ${C.fundo}` }}>☀️ {g.dias} dias sem chuva: {fmtD(g.de)} a {fmtD(g.ate)}{g.ateHoje ? " (até hoje)" : ""}</div>)}
+          {previstos.length > 0 && <div style={{ fontWeight: 900, color: LARANJA_ESC, marginTop: 6 }}>Previsão</div>}
+          {previstos.map((x) => <div key={"p" + x.dia} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderTop: `1px solid ${C.fundo}`, color: C.navyEscuro }}><span>{dSem(x.dia)} {fmtD(x.dia)}{x.pct ? <span style={{ color: C.cinza }}> · chance {fmtN(x.pct)}%</span> : null}</span><b style={{ fontVariantNumeric: "tabular-nums", color: LARANJA_ESC }}>{fmtN(x.mm)} mm</b></div>)}
         </div>
       )}
     </div>
@@ -37119,7 +37184,7 @@ function SecaoChuva({ abrirLancar, aoAbrirLancar, fazenda, safra, kml, chuvas, l
           <div style={{ fontSize: 12, color: C.cinza }}>sem chuva registrada</div>
         </div>
       </div>
-      <GraficoChuvaDias chuvas={todasChuvas || chuvas} medidores={medidores} />
+      <GraficoChuvaDias chuvas={todasChuvas || chuvas} medidores={medidores} fazenda={fazenda} kml={kml} />
       <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: "10px 14px", marginBottom: 14 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div>
