@@ -36734,6 +36734,7 @@ function GraficoChuvaDias({ chuvas, medidores, fazenda, kml }) {
   const [sel, setSel] = useState(-1);
   const [lista, setLista] = useState(false);
   const caixa = useRef(null);
+  const folha = useRef(null);   // o quadro inteiro vira PDF ou imagem para mandar (Daniel 18/12/2026)
   const [larg, setLarg] = useState(340);
   useEffect(() => {
     const el = caixa.current; if (!el) return;
@@ -36762,26 +36763,92 @@ function GraficoChuvaDias({ chuvas, medidores, fazenda, kml }) {
   const vale = (x) => x.mm >= (x.previsto ? 0.5 : 0.01);   // garoa prevista abaixo de 0,5 mm não vira barra
   // geometria
   const H = 210, pl = 30, pr = 6, pt = 22, pb = 30;
-  const W = larg, pw = W - pl - pr, ph = H - pt - pb, slot = pw / n;
-  const bw = Math.max(3, Math.min(22, slot - 2));
+  const ph = H - pt - pb;
   const maxMm = Math.max(0, ...dias.filter(vale).map((x) => x.mm));
   const passo = [5, 10, 20, 25, 50, 100, 150, 200].find((p) => p * 2 >= maxMm) || Math.ceil(maxMm / 200) * 100;
   const yMax = passo * 2;
   const y = (mm) => pt + ph - (mm / yMax) * ph;
-  const barra = (x, mm) => { const yb = pt + ph, yt = y(mm), h = yb - yt, rr = Math.min(4, bw / 2, h); return `M${x},${yb}V${yt + rr}Q${x},${yt} ${x + rr},${yt}H${x + bw - rr}Q${x + bw},${yt} ${x + bw},${yt + rr}V${yb}Z`; };
-  const cada = slot >= 22 ? 1 : slot >= 13 ? 2 : 5;
   const comBarra = dias.filter(vale);
   const maxObs = Math.max(0, ...r.dias.map((x) => x.mm)), maxPrev = Math.max(0, ...previstos.filter(vale).map((x) => x.mm));
-  const rotular = (x) => vale(x) && ((comBarra.length <= 8 && slot >= 16) || x.mm === (x.previsto ? maxPrev : maxObs));
+  // tudo o que depende da largura: a tela usa a largura do aparelho; o PDF/imagem, a largura da folha
+  const geo = (W) => {
+    const pw = W - pl - pr, slot = pw / n, bw = Math.max(3, Math.min(22, slot - 2));
+    const barra = (x, mm) => { const yb = pt + ph, yt = y(mm), h = yb - yt, rr = Math.min(4, bw / 2, h); return `M${x},${yb}V${yt + rr}Q${x},${yt} ${x + rr},${yt}H${x + bw - rr}Q${x + bw},${yt} ${x + bw},${yt + rr}V${yb}Z`; };
+    const rotular = (x) => vale(x) && ((comBarra.length <= 8 && slot >= 16) || x.mm === (x.previsto ? maxPrev : maxObs));
+    return { W, slot, bw, barra, rotular, cada: slot >= 22 ? 1 : slot >= 13 ? 2 : 5, xHoje: pl + nObs * slot };
+  };
   const dSem = (d) => ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(d + "T12:00:00").getDay()];
   // medido = azul do app; previsão = laranja listrado (par validado: ΔE daltonismo 21,8; contraste do laranja pede legenda + valores + lista)
   const AZUL = "#1F6FA8", AZUL_ESC = "#13507D", LARANJA = "#F47230", LARANJA_ESC = "#C4521A";
   const s1 = sel >= 0 ? dias[sel] : null;
   const chip = (on) => ({ padding: "7px 10px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` });
-  const xHoje = pl + nObs * slot;
+  const grafico = (largura, doc) => {
+    const { W, slot, bw, barra, rotular, cada, xHoje } = geo(largura);
+    return (
+      <svg width={doc ? W : "100%"} height={doc ? H : undefined} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Chuva por dia, ${fmtD(ini)} a ${fmtD(dias[n - 1].dia)}: ${fmtN(r.total)} mm medidos${previstos.length ? `, ${fmtN(totalPrev)} mm previstos` : ""}`} style={{ display: "block", maxWidth: "100%" }} onMouseLeave={doc ? undefined : () => setSel(-1)}>
+        <defs>
+          <pattern id={"listra-previsao" + (doc ? "-doc" : "")} patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill={LARANJA} /><rect width="1.6" height="5" fill="#FBC9AE" />
+          </pattern>
+          <pattern id={"listra-previsao-sel" + (doc ? "-doc" : "")} patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill={LARANJA_ESC} /><rect width="1.6" height="5" fill="#F7A57E" />
+          </pattern>
+        </defs>
+        {/* fundo da previsão e a divisa em hoje */}
+        {previstos.length > 0 && <rect x={xHoje} y={pt - 4} width={W - pr - xHoje} height={ph + 4} fill="#FFF6F0" />}
+        {[0, passo, yMax].map((v) => (
+          <g key={v}>
+            <line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#C9D2DC" : "#EDF1F5"} strokeWidth="1" />
+            <text x={pl - 5} y={y(v) + 3.5} textAnchor="end" fontSize="10" fill={C.cinza}>{v}</text>
+          </g>
+        ))}
+        <text x={pl - 5} y={pt - 9} textAnchor="end" fontSize="9.5" fill={C.cinza}>mm</text>
+        {previstos.length > 0 && (<>
+          <line x1={xHoje} x2={xHoje} y1={pt - 8} y2={pt + ph} stroke={LARANJA_ESC} strokeWidth="1.5" strokeDasharray="4 3" />
+          <text x={xHoje + 4} y={pt - 10} fontSize="10" fontWeight="800" fill={LARANJA_ESC}>previsão →</text>
+        </>)}
+        {/* intervalos sem chuva medidos: o buraco ganha o texto */}
+        {r.intervalos.map((g) => {
+          const x0 = pl + g.i0 * slot + 2, x1 = pl + (g.i1 + 1) * slot - 2, w = x1 - x0, cx = (x0 + x1) / 2, cy = pt + ph * 0.55;
+          const linhas = w >= 96 ? [`${g.dias} dias sem chuva`] : w >= 46 ? [`${g.dias} dias`, "sem chuva"] : w >= 18 ? [`${g.dias}d`] : [];
+          return (
+            <g key={g.de}>
+              <line x1={x0} x2={x1} y1={pt + ph - 5} y2={pt + ph - 5} stroke="#B8C2CC" strokeWidth="1.5" strokeDasharray="3 3" />
+              {linhas.map((t, k) => <text key={k} x={cx} y={cy + (k - (linhas.length - 1) / 2) * 13} textAnchor="middle" fontSize="11" fontWeight="700" fill={C.cinza}>{t}</text>)}
+              {g.ateHoje && w >= 46 && <text x={cx} y={cy + (linhas.length / 2) * 13 + 2} textAnchor="middle" fontSize="9.5" fill={C.cinza}>até hoje</text>}
+            </g>
+          );
+        })}
+        {/* barras: medida em azul, previsão em laranja listrado */}
+        {dias.map((x, i) => {
+          const bx = pl + i * slot + (slot - bw) / 2;
+          const cor = x.previsto ? (i === sel ? `url(#listra-previsao-sel${doc ? "-doc" : ""})` : `url(#listra-previsao${doc ? "-doc" : ""})`) : (i === sel ? AZUL_ESC : AZUL);
+          return (
+            <g key={x.dia + (x.previsto ? "p" : "")}>
+              {vale(x) && <path d={barra(bx, x.mm)} fill={cor} />}
+              {rotular(x) && <text x={bx + bw / 2} y={y(x.mm) - 4} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={x.previsto ? LARANJA_ESC : C.navy}>{fmtN(x.mm)}</text>}
+              {(i % cada === 0 || i === n - 1) && x.dia !== hoje && <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={x.futuro ? "#C9D2DC" : x.previsto ? LARANJA_ESC : C.cinza}>{x.dia.slice(8, 10)}</text>}
+              {x.dia === hoje && !x.previsto && (<>
+                <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={C.navy} fontWeight="800">{x.dia.slice(8, 10)}</text>
+                <text x={pl + i * slot + slot / 2} y={H - pb + 26} textAnchor="middle" fontSize="9" fill={C.navy} fontWeight="800">hoje</text>
+              </>)}
+              <rect x={pl + i * slot} y={pt} width={slot} height={ph + 4} fill="transparent" style={{ cursor: "pointer" }} onClick={() => setSel(i === sel ? -1 : i)} onMouseEnter={() => setSel(i)} />
+            </g>
+          );
+        })}
+      </svg>
+    );
+  };
+  const nomePluv = pluv ? ((medidores || []).find((m) => m.id === pluv) || {}).nome || "" : "";
+  const periodoTxt = `medido de ${fmtD(ini)} a ${fmtD(r.dias[nObs - 1].dia)}${previstos.length ? ` · previsão de ${fmtD(previstos[0].dia)} a ${fmtD(previstos[previstos.length - 1].dia)}` : ""}`;
   return (
-    <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+    <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
+      <div className="so-imprimir" style={{ marginBottom: 6 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>🌧️ Chuva dia a dia — {(fazenda && fazenda.nome) || ""}</div>
+        <div style={{ fontSize: 12.5, color: C.navyEscuro }}>{periodoTxt}{nomePluv ? ` · pluviômetro ${nomePluv}` : !pluv && r.nMed > 1 ? ` · média de ${r.nMed} pluviômetros` : ""}</div>
+        <div style={{ fontSize: 11.5, color: C.cinza }}>emitido em {fmtD(hoje)} às {horaLocal()}</div>
+      </div>
+      <div className="nao-imprimir" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>Chuva dia a dia</div>
         <div className="nao-imprimir" style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
           {[[10, "10 dias"], [15, "15 dias"], [30, "30 dias"], ["mes", "Este mês"]].map(([v, rot]) => <button key={v} onClick={() => { setJanela(v); setSel(-1); }} style={chip(janela === v)}>{rot}</button>)}
@@ -36809,72 +36876,26 @@ function GraficoChuvaDias({ chuvas, medidores, fazenda, kml }) {
       {previstos.length > 0 && (
         <div style={{ display: "flex", gap: 14, fontSize: 12, color: C.navyEscuro, marginTop: 4 }}>
           <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 12, height: 12, borderRadius: 3, background: AZUL, display: "inline-block" }} />medida (pluviômetro)</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 12, height: 12, borderRadius: 3, background: `repeating-linear-gradient(45deg, ${LARANJA} 0 3px, #FBC9AE 3px 5px)`, display: "inline-block" }} />previsão</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 5 }}><svg width="12" height="12" viewBox="0 0 12 12" style={{ flex: "none" }}><rect width="12" height="12" rx="3" fill={LARANJA} /><path d="M-1,7 L5,13 M-1,1 L11,13 M5,-1 L13,7" stroke="#FBC9AE" strokeWidth="1.6" /></svg>previsão</span>
         </div>
       )}
-      <div style={{ fontSize: 12, color: C.cinza, minHeight: 18, marginTop: 4 }}>
+      <div className={s1 ? "" : "nao-imprimir"} style={{ fontSize: 12, color: C.cinza, minHeight: 18, marginTop: 4 }}>
         {s1 ? (s1.previsto
           ? <><b style={{ color: C.navy }}>{dSem(s1.dia)} {fmtD(s1.dia)}</b>: previsão de <b style={{ color: LARANJA_ESC }}>{fmtN(s1.mm)} mm</b>{s1.pct ? ` · chance de ${fmtN(s1.pct)}%` : ""}</>
           : <><b style={{ color: C.navy }}>{dSem(s1.dia)} {fmtD(s1.dia)}</b>: {s1.futuro ? "ainda não chegou" : s1.mm > 0 ? <b style={{ color: C.navy }}>{fmtN(s1.mm)} mm</b> : "sem chuva"}{!pluv && r.nMed > 1 && s1.mm > 0 ? ` · média de ${r.nMed} pluviômetros` : ""}</>)
           : "Toque numa barra para ver o dia."}
       </div>
-      <div ref={caixa} style={{ width: "100%", marginTop: 2 }}>
-        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Chuva por dia, ${fmtD(ini)} a ${fmtD(dias[n - 1].dia)}: ${fmtN(r.total)} mm medidos${previstos.length ? `, ${fmtN(totalPrev)} mm previstos` : ""}`} style={{ display: "block", maxWidth: "100%" }} onMouseLeave={() => setSel(-1)}>
-          <defs>
-            <pattern id="listra-previsao" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
-              <rect width="5" height="5" fill={LARANJA} /><rect width="1.6" height="5" fill="#FBC9AE" />
-            </pattern>
-            <pattern id="listra-previsao-sel" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
-              <rect width="5" height="5" fill={LARANJA_ESC} /><rect width="1.6" height="5" fill="#F7A57E" />
-            </pattern>
-          </defs>
-          {/* fundo da previsão e a divisa em hoje */}
-          {previstos.length > 0 && <rect x={xHoje} y={pt - 4} width={W - pr - xHoje} height={ph + 4} fill="#FFF6F0" />}
-          {[0, passo, yMax].map((v) => (
-            <g key={v}>
-              <line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#C9D2DC" : "#EDF1F5"} strokeWidth="1" />
-              <text x={pl - 5} y={y(v) + 3.5} textAnchor="end" fontSize="10" fill={C.cinza}>{v}</text>
-            </g>
-          ))}
-          <text x={pl - 5} y={pt - 9} textAnchor="end" fontSize="9.5" fill={C.cinza}>mm</text>
-          {previstos.length > 0 && (<>
-            <line x1={xHoje} x2={xHoje} y1={pt - 8} y2={pt + ph} stroke={LARANJA_ESC} strokeWidth="1.5" strokeDasharray="4 3" />
-            <text x={xHoje + 4} y={pt - 10} fontSize="10" fontWeight="800" fill={LARANJA_ESC}>previsão →</text>
-          </>)}
-          {/* intervalos sem chuva medidos: o buraco ganha o texto */}
-          {r.intervalos.map((g) => {
-            const x0 = pl + g.i0 * slot + 2, x1 = pl + (g.i1 + 1) * slot - 2, w = x1 - x0, cx = (x0 + x1) / 2, cy = pt + ph * 0.55;
-            const linhas = w >= 96 ? [`${g.dias} dias sem chuva`] : w >= 46 ? [`${g.dias} dias`, "sem chuva"] : w >= 18 ? [`${g.dias}d`] : [];
-            return (
-              <g key={g.de}>
-                <line x1={x0} x2={x1} y1={pt + ph - 5} y2={pt + ph - 5} stroke="#B8C2CC" strokeWidth="1.5" strokeDasharray="3 3" />
-                {linhas.map((t, k) => <text key={k} x={cx} y={cy + (k - (linhas.length - 1) / 2) * 13} textAnchor="middle" fontSize="11" fontWeight="700" fill={C.cinza}>{t}</text>)}
-                {g.ateHoje && w >= 46 && <text x={cx} y={cy + (linhas.length / 2) * 13 + 2} textAnchor="middle" fontSize="9.5" fill={C.cinza}>até hoje</text>}
-              </g>
-            );
-          })}
-          {/* barras: medida em azul, previsão em laranja listrado */}
-          {dias.map((x, i) => {
-            const bx = pl + i * slot + (slot - bw) / 2;
-            const cor = x.previsto ? (i === sel ? "url(#listra-previsao-sel)" : "url(#listra-previsao)") : (i === sel ? AZUL_ESC : AZUL);
-            return (
-              <g key={x.dia + (x.previsto ? "p" : "")}>
-                {vale(x) && <path d={barra(bx, x.mm)} fill={cor} />}
-                {rotular(x) && <text x={bx + bw / 2} y={y(x.mm) - 4} textAnchor="middle" fontSize="10.5" fontWeight="800" fill={x.previsto ? LARANJA_ESC : C.navy}>{fmtN(x.mm)}</text>}
-                {(i % cada === 0 || i === n - 1) && x.dia !== hoje && <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={x.futuro ? "#C9D2DC" : x.previsto ? LARANJA_ESC : C.cinza}>{x.dia.slice(8, 10)}</text>}
-                {x.dia === hoje && !x.previsto && (<>
-                  <text x={pl + i * slot + slot / 2} y={H - pb + 14} textAnchor="middle" fontSize="10" fill={C.navy} fontWeight="800">{x.dia.slice(8, 10)}</text>
-                  <text x={pl + i * slot + slot / 2} y={H - pb + 26} textAnchor="middle" fontSize="9" fill={C.navy} fontWeight="800">hoje</text>
-                </>)}
-                <rect x={pl + i * slot} y={pt} width={slot} height={ph + 4} fill="transparent" style={{ cursor: "pointer" }} onClick={() => setSel(i === sel ? -1 : i)} onMouseEnter={() => setSel(i)} />
-              </g>
-            );
-          })}
-        </svg>
+      <div ref={caixa} className="nao-imprimir" style={{ width: "100%", marginTop: 2 }}>
+        {grafico(larg, false)}
       </div>
+      {/* cópia para o PDF/imagem, já na largura da folha */}
+      <div className="so-imprimir" style={{ marginTop: 2 }}>{grafico(780, true)}</div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
         <span style={{ fontSize: 11, color: C.cinza }}>{fmtD(ini)} a {fmtD(dias[n - 1].dia)}{!pluv && r.nMed > 1 ? ` · média de ${r.nMed} pluviômetros` : ""}{previstos.length ? " · previsão Open-Meteo no ponto da fazenda" : ""}</span>
         <button className="nao-imprimir" onClick={() => setLista(!lista)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12, padding: 0, flex: "none" }}>{lista ? "fechar lista" : "ver em lista"}</button>
+      </div>
+      <div className="nao-imprimir" style={{ marginTop: 8 }}>
+        <BotaoPdfWhats nome={`chuva-${(fazenda && fazenda.nome) || "fazenda"}-${hoje}`} titulo={`Chuva dia a dia · ${(fazenda && fazenda.nome) || ""} · ${periodoTxt}`} alvo={() => folha.current} />
       </div>
       {lista && (
         <div style={{ marginTop: 6, fontSize: 12.5 }}>
