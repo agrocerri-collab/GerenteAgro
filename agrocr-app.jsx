@@ -7241,7 +7241,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "fin" && veFinanceiro && abaFin === "relfin" && veCustos && (
         <div>
           <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
-            {[["geral", "📑 Geral da safra"], ["notasfin", "🧾 Notas fiscais (pagar / pagas)"], ["cotacao", "🧾 Pedido de cotação"], ["compras", "🛒 Compras"], ["custos", "💰 Custos"], ["plano", "📈 Planejamento"], ["vendas", "🌾 Vendas"]].map(([id, rot]) => (
+            {[["geral", "📑 Geral da safra"], ["notasfin", "🧾 Notas e contas (pagar / pagas)"], ["cotacao", "🧾 Pedido de cotação"], ["compras", "🛒 Compras"], ["custos", "💰 Custos"], ["plano", "📈 Planejamento"], ["vendas", "🌾 Vendas"]].map(([id, rot]) => (
               <button key={id} onClick={() => setRelFin(id)} style={{
                 flex: "1 1 40%", padding: "10px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13,
                 background: relFin === id ? C.navy : "#fff", color: relFin === id ? "#fff" : C.cinza,
@@ -7295,7 +7295,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
               <SecaoPlanejamento fazenda={fazenda} safra={safra} prog={prog} custos={custos} cotacoes={cotacoes} usuario={usuario} registrar={registrar} apls={apls} combustivel={combustivel} podeEditar={consultor || podeCustos}
                 onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
             )}
-            {relFin === "notasfin" && <RelatorioNotasFiscais fazenda={fazenda} safra={safra} notas={notas} naNuvem={naNuvem} maquinas={maquinas} />}
+            {relFin === "notasfin" && <RelatorioNotasFiscais fazenda={fazenda} safra={safra} notas={notas} naNuvem={naNuvem} maquinas={maquinas} custos={custos} />}
             {relFin === "vendas" && (
               <SecaoVendaTravamento fazenda={fazenda} safra={safra} onAtualizarFazenda={onAtualizarFazenda} custos={custos} usuario={usuario} registrar={registrar}
                 onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
@@ -12474,7 +12474,15 @@ function relatorioNotas(notas, { situacao = "todas", de = "", ate = "", campo = 
   for (const k of Object.keys(porDestino)) porDestino[k] = r2(porDestino[k]);
   return { linhas, totais, porDestino };
 }
-function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
+// Conta lançada à mão em Custos ("já paguei" ou "vou pagar"), sem nota fiscal, no formato de uma nota do relatório
+function contasSemNota(custos, safra) {
+  return (custos || []).filter((c) => c && typeof c.pago === "boolean" && !c.notaId && c.origem !== "nota" && !c.ehBarter && num(c.valor) > 0).map((c) => ({
+    id: "conta-" + c.id, semNota: true, emitente: c.descricao || c.categoria || "conta", numero: "", data: c.data || "", valorTotal: num(c.valor),
+    formaPagamento: c.formaPagamento || "Conta sem nota", vencimento: c.vencimento || "", pago: !!c.pago, pagoEm: c.pagoEm || (c.pago ? c.data || "" : ""),
+    status: "destinada", safra: c.safra || safra, itens: [{ descricao: c.descricao || "", destino: c.categoria || "Sem categoria", valorTotal: num(c.valor), maquinaId: c.maquinaId || null }],
+  }));
+}
+function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas, custos }) {
   const hoje = hojeISO();
   const [situacao, setSituacao] = useState("apagar");
   const [periodo, setPeriodo] = useState("mes");
@@ -12484,26 +12492,36 @@ function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
   const [campo, setCampo] = useState("vencimento");
   const [escopo, setEscopo] = useState("todas");   // todas as safras (o vencimento não respeita safra) ou só esta
   const [comItens, setComItens] = useState(true);
+  const [comContas, setComContas] = useState(true);   // contas sem nota fiscal (Custos), sempre bem marcadas
   const [todas, setTodas] = useState(null);
+  const [todosCustos, setTodosCustos] = useState(null);
   const folha = useRef(null);
   useEffect(() => {
     if (escopo !== "todas") return;   // sem nuvem: lê a lista de cada safra guardada no aparelho
     let parar = null, vivo = true;
-    if (naNuvem && window.NuvemDados) parar = NuvemDados.observarColecao(fazenda.id, "notas", null, (l) => vivo && setTodas(l));
-    else Promise.all(safrasDa(fazenda).map((sf) => sGet(kNotas(fazenda.id, sf), []).then((l) => (l || []).map((n) => ({ ...n, safra: n.safra || sf }))))).then((ls) => vivo && setTodas(ls.flat()));
-    return () => { vivo = false; try { parar && parar(); } catch (e) {} };
+    let pararC = null;
+    if (naNuvem && window.NuvemDados) { parar = NuvemDados.observarColecao(fazenda.id, "notas", null, (l) => vivo && setTodas(l)); pararC = NuvemDados.observarColecao(fazenda.id, "custos", null, (l) => vivo && setTodosCustos(l)); }
+    else {
+      Promise.all(safrasDa(fazenda).map((sf) => sGet(kNotas(fazenda.id, sf), []).then((l) => (l || []).map((n) => ({ ...n, safra: n.safra || sf }))))).then((ls) => vivo && setTodas(ls.flat()));
+      Promise.all(safrasDa(fazenda).map((sf) => sGet(kCusto(fazenda.id, sf), []).then((l) => (l || []).map((c) => ({ ...c, safra: c.safra || sf }))))).then((ls) => vivo && setTodosCustos(ls.flat()));
+    }
+    return () => { vivo = false; try { parar && parar(); } catch (e) {} try { pararC && pararC(); } catch (e) {} };
   }, [escopo, fazenda.id]);
-  const base = escopo === "todas" ? (todas || (notas || []).map((n) => ({ ...n, safra: n.safra || safra }))) : (notas || []).map((n) => ({ ...n, safra: n.safra || safra }));
+  const baseNotas = escopo === "todas" ? (todas || (notas || []).map((n) => ({ ...n, safra: n.safra || safra }))) : (notas || []).map((n) => ({ ...n, safra: n.safra || safra }));
+  const baseContas = comContas ? contasSemNota(escopo === "todas" ? (todosCustos || custos || []) : (custos || []), safra) : [];
+  const base = [...baseNotas, ...baseContas];
   const ultimoDia = (m) => { const [a, b] = m.split("-").map(Number); return `${m}-${String(new Date(a, b, 0).getDate()).padStart(2, "0")}`; };
   const ini = inicioDaSemana(hoje);
   const faixa = periodo === "semana" ? [ini, somarDias(ini, 6)] : periodo === "proxima" ? [somarDias(ini, 7), somarDias(ini, 13)] : periodo === "mes" ? [hoje.slice(0, 7) + "-01", ultimoDia(hoje.slice(0, 7))]
     : periodo === "escolher" ? [mes + "-01", ultimoDia(mes)] : periodo === "periodo" ? [de, ate] : ["", ""];
   const usarCampo = situacao === "pagas" && campo === "vencimento" ? "pagamento" : campo;
   const r = relatorioNotas(base, { situacao, de: faixa[0], ate: faixa[1], campo: usarCampo, hoje });
+  const linhasSemNota = r.linhas.filter((l) => l.nota.semNota);
+  const totalSemNota = Math.round(linhasSemNota.reduce((s2, l) => s2 + num(l.nota.valorTotal), 0) * 100) / 100;
   const nomeMaq = (id) => ((maquinas || []).find((m) => m.id === id) || {}).nome || "";
   const corSit = { paga: C.verdeEscuro, apagar: "#7A5C00", vencida: C.vermelho, barter: C.navy, seminfo: C.cinza };
   const chip = (on) => ({ flex: "1 1 22%", padding: "8px 6px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` });
-  const tituloSit = { todas: "Todas as notas", apagar: "Notas a pagar", vencidas: "Notas vencidas", pagas: "Notas pagas" }[situacao];
+  const tituloSit = (linhasSemNota.length ? { todas: "Todas as notas e contas", apagar: "Notas e contas a pagar", vencidas: "Notas e contas vencidas", pagas: "Notas e contas pagas" } : { todas: "Todas as notas", apagar: "Notas a pagar", vencidas: "Notas vencidas", pagas: "Notas pagas" })[situacao];
   const tituloPer = periodo === "tudo" ? "todo o período" : `${fmtD(faixa[0])} a ${fmtD(faixa[1])}`;
   const nomeCampo = { vencimento: "vencimento", pagamento: "data do pagamento", emissao: "data da nota" }[usarCampo];
   return (
@@ -12538,16 +12556,25 @@ function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
           <input type="checkbox" checked={comItens} onChange={(e) => setComItens(e.target.checked)} style={{ width: 20, height: 20, margin: 0 }} />
           Mostrar os itens de cada nota e para onde foram
         </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700 }}>
+          <input type="checkbox" checked={comContas} onChange={(e) => setComContas(e.target.checked)} style={{ width: 20, height: 20, margin: 0 }} />
+          Incluir as contas SEM nota fiscal (lançadas em Custos)
+        </label>
       </div>
       <div className="nao-imprimir" style={{ marginBottom: 10 }}>
         <BotaoPdfWhats nome={`notas-${situacao}-${fazenda.nome}`} titulo={`${tituloSit} · ${fazenda.nome} · ${tituloPer}`} alvo={() => folha.current} />
       </div>
       <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 16 }}>🧾 {tituloSit} — {fazenda.nome}</div>
-        <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>{tituloPer} · pela {nomeCampo} · {escopo === "todas" ? "todas as safras" : `safra ${safra}`} · {r.totais.notas} nota{r.totais.notas === 1 ? "" : "s"} · emitido em {fmtD(hoje)}</div>
+        {linhasSemNota.length > 0 && (
+          <div style={{ background: "#FFF4E5", border: "1.5px solid #E8A33D", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, color: "#7A4A00", fontWeight: 700, marginBottom: 8 }}>
+            ⚠️ {linhasSemNota.length} conta{linhasSemNota.length === 1 ? "" : "s"} SEM NOTA FISCAL neste relatório ({fmtMoeda(totalSemNota)}): foram lançadas à mão em Custos, não têm nota. Estão marcadas em laranja.
+          </div>
+        )}
+        <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>{tituloPer} · pela {nomeCampo} · {escopo === "todas" ? "todas as safras" : `safra ${safra}`} · {r.totais.notas - linhasSemNota.length} nota{r.totais.notas - linhasSemNota.length === 1 ? "" : "s"}{linhasSemNota.length ? ` + ${linhasSemNota.length} conta${linhasSemNota.length === 1 ? "" : "s"} sem nota` : ""} · emitido em {fmtD(hoje)}</div>
         {escopo === "todas" && todas === null && <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>carregando as notas das outras safras…</div>}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 6, marginBottom: 10 }}>
-          {[["Total", r.totais.total, C.navy], ["Pago", r.totais.pago, C.verdeEscuro], ["A pagar", r.totais.aPagar, "#7A5C00"], ["Vencido", r.totais.vencido, C.vermelho]].filter(([, v], i) => i === 0 || v > 0 || situacao === "todas").map(([rot, v, cor]) => (
+          {[["Total", r.totais.total, C.navy], ["Pago", r.totais.pago, C.verdeEscuro], ["A pagar", r.totais.aPagar, "#7A5C00"], ["Vencido", r.totais.vencido, C.vermelho], ["Sem nota fiscal", totalSemNota, "#B35C00"]].filter(([rot, v], i) => i === 0 || v > 0 || (situacao === "todas" && rot !== "Sem nota fiscal")).map(([rot, v, cor]) => (
             <div key={rot} style={{ background: C.fundo, borderRadius: 10, padding: "6px 8px", textAlign: "center" }}>
               <div style={{ fontWeight: 900, fontSize: 16, color: cor, fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(v)}</div>
               <div style={{ fontSize: 11, color: C.cinza }}>{rot}</div>
@@ -12557,11 +12584,12 @@ function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
         {r.linhas.length === 0
           ? <div style={{ color: C.cinza, textAlign: "center", padding: 20 }}>Nenhuma nota neste filtro.</div>
           : r.linhas.map(({ nota: n, sit, pagoEm }) => (
-            <div key={n.id} style={{ borderTop: `1px solid ${C.borda}`, padding: "8px 0", breakInside: "avoid" }}>
+            <div key={n.id} style={{ borderTop: `1px solid ${C.borda}`, padding: "8px 0", breakInside: "avoid", ...(n.semNota ? { background: "#FFF8EE", borderLeft: "5px solid #E8A33D", paddingLeft: 8, marginTop: 2 } : {}) }}>
+              {n.semNota && <div style={{ display: "inline-block", background: "#B35C00", color: "#fff", borderRadius: 6, padding: "1px 8px", fontSize: 11.5, fontWeight: 900, marginBottom: 3 }}>⚠️ SEM NOTA FISCAL · conta lançada em Custos</div>}
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
                 <span style={{ minWidth: 0 }}>
                   <b style={{ color: C.navy, fontSize: 14 }}>{n.emitente || "sem emitente"}</b>
-                  <span style={{ fontSize: 12, color: C.cinza }}> · NF {n.numero || "s/n"} · emitida {fmtD(String(n.data || "").slice(0, 10))}{escopo === "todas" && n.safra ? ` · safra ${n.safra}` : ""}{n.status !== "destinada" ? " · ainda não lançada" : ""}</span>
+                  <span style={{ fontSize: 12, color: C.cinza }}>{n.semNota ? ` · lançada em ${fmtD(String(n.data || "").slice(0, 10))} · não tem nota fiscal` : ` · NF ${n.numero || "s/n"} · emitida ${fmtD(String(n.data || "").slice(0, 10))}`}{escopo === "todas" && n.safra ? ` · safra ${n.safra}` : ""}{!n.semNota && n.status !== "destinada" ? " · ainda não lançada" : ""}</span>
                 </span>
                 <b style={{ flex: "none", fontSize: 14.5, color: C.navyEscuro, fontVariantNumeric: "tabular-nums" }}>{fmtMoeda(n.valorTotal)}</b>
               </div>
@@ -12569,7 +12597,7 @@ function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas }) {
                 {ROTULO_SIT_NOTA[sit]}
                 {sit === "paga" && pagoEm ? ` em ${fmtD(pagoEm)}` : ""}
                 {(sit === "apagar" || sit === "vencida") && n.vencimento ? ` · vence ${fmtD(n.vencimento)}` : ""}
-                <span style={{ fontWeight: 600, color: C.cinza }}>{n.formaPagamento ? ` · ${n.formaPagamento}` : ""}</span>
+                <span style={{ fontWeight: 600, color: C.cinza }}>{n.formaPagamento && !n.semNota ? ` · ${n.formaPagamento}` : ""}</span>
               </div>
               {comItens && (n.itens || []).length > 0 && (
                 <div style={{ marginTop: 4, paddingLeft: 10, borderLeft: `3px solid ${C.fundo}` }}>
@@ -32445,6 +32473,24 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
   );
 }
 
+// Tira um talhão de uma recomendação: some da lista e de tudo que é guardado por talhão (áreas, partes, estádio…)
+function tirarTalhaoDaRecomendacao(apl, tid) {
+  const out = { ...apl, talhaoIds: (apl.talhaoIds || []).filter((x) => x !== tid) };
+  for (const [k, v] of Object.entries(apl)) {
+    if (k === "talhaoIds" || !v || typeof v !== "object" || Array.isArray(v) || !(tid in v)) continue;
+    const c = { ...v }; delete c[tid]; out[k] = c;
+  }
+  if (apl.bordadura && apl.bordadura.perimetros && tid in apl.bordadura.perimetros) { const p = { ...apl.bordadura.perimetros }; delete p[tid]; out.bordadura = { ...apl.bordadura, perimetros: p }; }
+  return out;
+}
+// Cópia da recomendação só para um talhão, para virar uma recomendação NOVA (sem id, sem execuções)
+function recomendacaoSoDoTalhao(apl, tid) {
+  const { id, execucoes, alteracoes, alteradaAposExecucao, criadaEm, ...resto } = apl;
+  const so = { ...resto, talhaoIds: [tid] };
+  for (const [k, v] of Object.entries(resto)) if (k !== "talhaoIds" && v && typeof v === "object" && !Array.isArray(v) && tid in v) so[k] = { [tid]: v[tid] };
+  return so;
+}
+
 function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque, consultor, usuario, historico, registrar, lavoura, equipe, onSalvar, programas, destacar, kml, onAtualizarLavoura }) {
   // grava a execução de um talhão (pela janela de confirmação)
   const gravarExecucao = (apl, tid, dadosEx) => {
@@ -32773,6 +32819,19 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                           {podeApagar && <button className="nao-imprimir" onClick={() => desfazerExecucao(a, tid)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11.5, fontWeight: 700, padding: 0 }}>desfazer o plantio deste talhão</button>}
                         </div>
                       )}
+                      {!ex && consultor && (a.talhaoIds || []).length > 1 && (
+                        <div className="nao-imprimir" style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
+                          <button onClick={async () => {
+                            if (!await perguntaSimNao(`Tirar o ${tNome(tid)} desta recomendação (${a.tipo}${a.alvo ? ` · ${a.alvo}` : ""})?\n\nEle sai da recomendação e não vai mais aparecer para aplicar.\n\nDeseja realmente fazer essa alteração?`)) return;
+                            onSalvar(apls.map((x) => (x.id === a.id ? tirarTalhaoDaRecomendacao(x, tid) : x)));
+                            registrar && registrar(`Talhão tirado da ${mod.nome.toLowerCase()}`, `${tNome(tid)} saiu de ${a.tipo}${a.alvo ? ` (${a.alvo})` : ""} de ${fmtD(a.dataRecomendada)}`);
+                          }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12, fontWeight: 800, padding: 0 }}>✕ tirar este talhão</button>
+                          <button onClick={async () => {
+                            if (!await perguntaSimNao(`Mudar a recomendação do ${tNome(tid)}?\n\nVai abrir uma recomendação NOVA só para este talhão, com os mesmos produtos para você ajustar. Quando salvar, ele sai desta recomendação.\n\nDeseja realmente fazer essa alteração?`)) return;
+                            setModal({ ...recomendacaoSoDoTalhao(a, tid), __novaDe: { aplId: a.id, tid } });
+                          }} style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 800, padding: 0 }}>↪ mudar a recomendação deste talhão</button>
+                        </div>
+                      )}
                       {ex && !(Array.isArray(ex.etapas) && ex.etapas.length > 0) && (
                         <div style={{ fontSize: 12, color: C.ok }}>
                           ✓ Executado em {fmtDH(ex.data)} por {ex.operador}{num(ex.areaExecutada) > 0 ? ` · ${fmtN(ex.areaExecutada)} ha` : ""}{ex.obs ? ` · ${ex.obs}` : ""}
@@ -32844,6 +32903,15 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
           })()}
           inicial={modal === true ? null : modal} onFechar={() => setModal(false)}
           onSalvar={(r) => {
+            if (modal && modal.__novaDe) {
+              const { aplId, tid } = modal.__novaDe;
+              const orig = apls.find((x) => x.id === aplId);
+              const nova = { id: idNovo(), modulo, execucoes: {}, criadaEm: new Date().toISOString(), ...r, veioDe: aplId };
+              onSalvar([...apls.map((x) => (x.id === aplId ? tirarTalhaoDaRecomendacao(x, tid) : x)), nova]);
+              registrar && registrar(`Talhão mudou de ${mod.nome.toLowerCase()}`, `${tNome(tid)} saiu de ${orig ? `${orig.tipo}${orig.alvo ? ` (${orig.alvo})` : ""} de ${fmtD(orig.dataRecomendada)}` : "a recomendação anterior"} e ganhou uma nova: ${r.tipo}${r.alvo ? ` (${r.alvo})` : ""} · ${(r.talhaoIds || []).map(tNome).join(", ")}`);
+              setModal(false);
+              return;
+            }
             const editando = modal !== true;
             if (editando) {
               // id, execuções e módulo são da recomendação original: o que muda é o conteúdo
@@ -34665,7 +34733,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
   };
 
   return (
-    <Modal titulo={`${inicial ? "Editar" : "Nova"} recomendação — ${mod.nome}`} onFechar={onFechar}>
+    <Modal titulo={`${inicial && !inicial.__novaDe ? "Editar" : "Nova"} recomendação — ${mod.nome}`} onFechar={onFechar}>
       {!inicial && (anteriores || []).length > 0 && (
         <div style={{ background: C.verdeBg, borderRadius: 12, padding: "8px 10px", marginBottom: 8 }}>
           <button onClick={() => repetirDe(anteriores[0])} style={{ width: "100%", padding: "11px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14.5, textAlign: "left" }}>
@@ -35337,7 +35405,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
           .map((n) => <option key={n} value={n}>{n}</option>)}
       </select>
 
-      <BotaoSalvar disabled={!ok || lendo} texto={inicial ? "Salvar alterações" : "Enviar recomendação para a fazenda"}
+      <BotaoSalvar disabled={!ok || lendo} texto={inicial && !inicial.__novaDe ? "Salvar alterações" : inicial && inicial.__novaDe ? "Salvar a nova recomendação (o talhão sai da anterior)" : "Enviar recomendação para a fazenda"}
         onClick={() => salvarRec({
           tipo, alvo, ciclo, dataRecomendada: dataRec, plantioAte: mod.usaSemeadura ? (plantioAte || "") : "",
           vazao: mod.usaCalda ? vazao : "", bico: mod.usaCalda ? bico.trim() : "",
