@@ -28071,6 +28071,55 @@ const fotosSemRepetir = (lista) => { const vistas = new Set(); return (lista || 
 const comPonto = (t) => { const x = String(t || "").trimEnd(); return /[.!?…:]$/.test(x) ? x : x + "."; };
 
 // contexto do talhão para o relatório da visita: área, cultura, variedade e DAE
+// Ficha do talhão num dia (o da visita): cultura, área e, por parte (ou o talhão inteiro), variedade, DAE, plantio e estande final
+function fichaDoTalhao(t, lavoura, dia) {
+  const lv = (lavoura || []).find((l) => l.talhaoId === t.id) || {};
+  const ref = dia || diaLocal();
+  const dae = (em) => (em ? diasEntreISO(String(em).slice(0, 10), ref) : null);
+  const est = (v) => (num(v) > 0 ? num(v) : null);
+  const pl = partesDaLavoura(lv, t, ref);
+  const partes = pl.length >= 2
+    ? pl.map((p) => ({ nome: p.nome, variedade: p.variedade || "", areaHa: num(p.areaHa), dae: dae(p.dataEmergencia), plantio: p.dataPlantio || "", estande: est(p.estandeFinal) }))
+    : [{ nome: "", variedade: lv.variedade || "", areaHa: num(t.areaHa), dae: dae(lv.dataEmergencia), plantio: lv.dataPlantio || "", estande: est(lv.estandeFinal) }];
+  return { id: t.id, nome: t.nome, cultura: lv.cultura || t.cultura || "", areaHa: num(t.areaHa), partes };
+}
+const textoDae = (d) => (d == null ? "sem emergência lançada" : d < 0 ? "antes da emergência" : `${d} DAE`);
+const textoEstande = (e) => (e ? `estande final ${fmtN(Math.round(e))} pl/ha` : "estande final não informado");
+// última pulverização executada no talhão até o dia (o da visita)
+function ultimaAplicacaoDoTalhao(apls, tid, ate) {
+  let u = null;
+  for (const a of apls || []) {
+    if (moduloDe(a) !== "pulverizacao") continue;
+    const ex = (a.execucoes || {})[tid]; if (!ex || !ex.data) continue;
+    const d = String(ex.data).slice(0, 10); if (ate && d > ate) continue;
+    if (!u || d > u.data) u = { data: d, tipo: a.tipo || "", alvo: a.alvo || "", parte: (a.partesAlvo || {})[tid] || "",
+      produtos: (a.produtos || []).filter((p) => p.nome).map((p) => `${p.nome}${num(p.dose) ? ` ${fmtN(num(p.dose))} ${p.unidade || ""}/ha` : ""}`) };
+  }
+  return u;
+}
+function textoUltimaAplicacao(u, ref) {
+  if (!u) return "nenhuma pulverização executada até a visita";
+  const ha = diasEntreISO(u.data, ref);
+  return `${u.tipo}${u.alvo ? ` (${u.alvo})` : ""}${u.parte ? ` · parte ${u.parte}` : ""} em ${fmtD(u.data)}${ha >= 0 ? ` — há ${ha} dia${ha === 1 ? "" : "s"}` : ""}${u.produtos.length ? `: ${u.produtos.join(" + ")}` : ""}`;
+}
+// fungicida de um talhão/parte (do resumoFungicidas), na data de referência
+function textoFungicidaTalhao(f) {
+  const n = f.feitas.length;
+  const ult = f.ultima ? `${n}ª feita em ${fmtD(f.ultima.data)}` : "nenhuma feita";
+  if (f.encerrado) return f.motivoFim === "colheita" ? `${ult} · não precisa mais (colheita prevista ${fmtD(f.colheitaPrevista)})` : `${ult} · ciclo de fungicida encerrado`;
+  const prox = `${n + 1}ª${f.totalPrevisto ? ` de ${f.totalPrevisto}` : ""}`;
+  if (f.diasPara < 0) return `${ult} · ${prox} VENCIDA há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"} (era ${fmtD(f.proxima)})`;
+  if (f.diasPara === 0) return `${ult} · ${prox} vence hoje`;
+  return `${ult} · ${prox} vence em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"} (${fmtD(f.proxima)})`;
+}
+// linhas de texto do talhão (WhatsApp): ficha + opcionais
+function linhasFichaTalhao(fc, extras) {
+  const out = [`${fc.cultura || "cultura?"} · ${fmtN(fc.areaHa)} ha`];
+  for (const p of fc.partes) out.push(`${p.nome ? `Parte ${p.nome}: ` : ""}${p.variedade || "variedade?"} · ${textoDae(p.dae)}${p.plantio ? ` · plantio ${fmtD(p.plantio)}` : ""} · ${textoEstande(p.estande)}`);
+  if (extras && extras.ultima) out.push("🧴 Última aplicação: " + extras.ultima);
+  if (extras && extras.fung && extras.fung.length) for (const x of extras.fung) out.push("🛡️ Fungicida" + (x.parte ? ` (parte ${x.parte})` : "") + ": " + x.texto);
+  return out;
+}
 function contextoDoTalhao(t, lavoura) {
   const lv = (lavoura || []).find((l) => l.talhaoId === t.id) || {};
   const dae = lv.dataEmergencia ? Math.floor((Date.now() - new Date(lv.dataEmergencia + "T12:00:00").getTime()) / 86400000) : null;
@@ -28078,6 +28127,7 @@ function contextoDoTalhao(t, lavoura) {
   if (lv.cultura || t.cultura) partes.push(lv.cultura || t.cultura);
   if (lv.variedade) partes.push(lv.variedade);
   if (dae != null) partes.push(`${dae} DAE`);
+  if (num(lv.estandeFinal) > 0) partes.push(`estande final ${fmtN(Math.round(num(lv.estandeFinal)))} pl/ha`);
   const pl = partesDaLavoura(lv, t);
   if (pl.length >= 2) partes.push("partes: " + pl.map((p) => `${p.nome} ${p.dae != null ? p.dae + " DAE" : "sem emergência"}`).join(" · "));
   return partes.join(" · ");
@@ -28205,7 +28255,7 @@ function itensPorTalhao(visita, talhoes, lavoura) {
     const dele = obs.filter((o) => (o.talhaoNome || "Geral") === n);
     const t = (talhoes || []).find((x) => x.nome === n);
     const linha = (o) => comPonto(`• ${String(o.cat || "").split(" ")[0]} ${o.item}` + (o.pressao ? ` — pressão ${o.pressao.toUpperCase()}` : "") + (o.acao ? ` · ${o.acao}` : "") + (o.nota ? ` (${o.nota})` : ""));
-    return { titulo: t ? `${n} — ${contextoDoTalhao(t, lavoura)}` : n, texto: dele.map(linha).join("\n"), fotos: fotosSemRepetir(dele.flatMap(fotosDaObs)).slice(0, 12) };
+    return { titulo: t ? `${n} — ${contextoDoTalhao(t, lavoura)}` : n, texto: dele.map(linha).join("\n"), fotos: fotosSemRepetir(dele.flatMap(fotosDaObs)).slice(0, 12), talhoes: [n] };
   });
 }
 // texto do relatório para mandar no WhatsApp (sem fotos): uma escrita só da fazenda inteira
@@ -30069,7 +30119,7 @@ function SecaoVisitas({ podeApagar, fazenda, lavoura, kml, visitas, consultor, u
     ) : null;
     const rel = v && v.ehRegulagem ? <RelatorioRegulagem fazenda={fazenda} reg={v} onVoltar={() => setAberta(null)} />
       : v && v.ehMonitoramento ? <RelatorioMonitoramento fazenda={fazenda} mon={v} kml={kml} soResumo={soResumoPragas && !(v.quem && usuario && v.quem === usuario.nomeUsuario)} onVoltar={() => setAberta(null)} />
-      : <RelatorioVisita fazenda={fazenda} visita={v} lavoura={lavoura} podeEditar={podeEditar} onAtualizar={(nv) => onSalvar(visitas.map((x) => (x.id === v.id ? nv : x)))} onVoltar={() => setAberta(null)} />;
+      : <RelatorioVisita apls={apls} fazenda={fazenda} visita={v} lavoura={lavoura} podeEditar={podeEditar} onAtualizar={(nv) => onSalvar(visitas.map((x) => (x.id === v.id ? nv : x)))} onVoltar={() => setAberta(null)} />;
     return <div>{botaoApagar}{rel}{modalEditar}</div>;
   }
 
@@ -30299,8 +30349,22 @@ function legendaDaFoto(visita, f, textoAcima, jaComentou) {
   if (jaComentou) { if (jaComentou.has(o)) return onde; jaComentou.add(o); }
   return `${onde} — ${oque.length > 120 ? oque.slice(0, 117).trimEnd() + "…" : oque}`;
 }
-function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, onVoltar }) {
+function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, onVoltar, apls }) {
   const [visao, setVisao] = useState("resumo");   // resumo (para enviar) · talhao (talhão por talhão)
+  // opções do relatório, guardadas no aparelho (Daniel 22/12/2026): última aplicação e fungicida em cada talhão
+  const [extras, setExtras] = useState(() => { try { return { ultima: false, fung: false, ...JSON.parse(localStorage.getItem("agrocr:visita-extras") || "{}") }; } catch (e) { return { ultima: false, fung: false }; } });
+  const mudarExtra = (k) => { const n = { ...extras, [k]: !extras[k] }; setExtras(n); try { localStorage.setItem("agrocr:visita-extras", JSON.stringify(n)); } catch (e) {} };
+  const diaVisita = String(visita.data || diaLocal()).slice(0, 10);
+  const fungs = (extras.fung && apls) ? resumoFungicidas(fazenda, apls, lavoura, diaVisita) : [];
+  // talhões de um item do relatório: os que ele diz (visita nova) ou o nome antes do " — " do título
+  const talhoesDoItem = (it) => {
+    const nomes = Array.isArray(it.talhoes) && it.talhoes.length ? it.talhoes : [String(it.titulo || "").split(" — ")[0]];
+    return nomes.map((n) => (fazenda.talhoes || []).find((t) => t.nome === n)).filter(Boolean);
+  };
+  const extrasDo = (t) => ({
+    ultima: extras.ultima ? textoUltimaAplicacao(ultimaAplicacaoDoTalhao(apls, t.id, diaVisita), diaVisita) : "",
+    fung: extras.fung ? fungs.filter((f) => f.t.id === t.id).map((f) => ({ parte: f.parte, texto: textoFungicidaTalhao(f) })) : [],
+  });
   const [refazendo, setRefazendo] = useState("");
   const obsCampo = visita.obsCampo || [];
   // talhões desta visita, na ordem em que foram visitados — o relatório pode sair de todos ou só de alguns
@@ -30337,7 +30401,13 @@ function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, on
   const chip = (ativo) => ({ flex: 1, padding: "8px 10px", borderRadius: 10, fontWeight: 800, fontSize: 12.5, border: "none", background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navy, boxShadow: ativo ? "none" : `inset 0 0 0 1.5px ${C.borda}` });
   const chipT = (ativo) => ({ padding: "6px 10px", borderRadius: 8, fontWeight: 800, fontSize: 12, border: "none", background: ativo ? C.verde : "#fff", color: ativo ? "#fff" : C.navy, boxShadow: ativo ? "none" : `inset 0 0 0 1.5px ${C.borda}` });
   const rotuloSel = subconjunto ? escolhidos.join(", ") : "";
-  const visitaTexto = { ...visita, itens };
+  // texto do WhatsApp: título só com o(s) talhão(ões) e, embaixo, a ficha organizada (+ opcionais)
+  const visitaTexto = { ...visita, itens: itens.map((it) => {
+    const ts = talhoesDoItem(it);
+    if (!ts.length || !it.texto) return it;
+    const ficha = ts.flatMap((t) => [...(ts.length > 1 ? [`_${t.nome}_`] : []), ...linhasFichaTalhao(fichaDoTalhao(t, lavoura, diaVisita), extrasDo(t))]);
+    return { ...it, titulo: ts.map((t) => t.nome).join(", "), texto: ficha.join("\n") + "\n" + it.texto };
+  }) };
   return (
     <div>
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -30369,6 +30439,17 @@ function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, on
           {subconjunto && visita.editadaEm ? <div style={{ width: "100%", fontSize: 11.5, color: C.cinza }}>Relatório de parte dos talhões sai das observações originais — correções feitas em "Editar esta visita" valem só para o relatório completo.</div> : null}
         </div>
       )}
+      <div className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "8px 10px", marginBottom: 8 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 800, color: C.cinza, marginBottom: 4 }}>Mostrar em cada talhão (além de variedade, DAE e estande):</div>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700, marginTop: 0 }}>
+          <input type="checkbox" checked={!!extras.ultima} onChange={() => mudarExtra("ultima")} style={{ width: 20, height: 20, margin: 0 }} />
+          🧴 Última aplicação do talhão
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 700 }}>
+          <input type="checkbox" checked={!!extras.fung} onChange={() => mudarExtra("fung")} style={{ width: 20, height: 20, margin: 0 }} />
+          🛡️ Fungicida: qual foi e quando vence o próximo
+        </label>
+      </div>
       <div className="imprimivel" style={{ background: "#fff", borderRadius: 12, padding: 22, border: `1.5px solid ${C.borda}` }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: `3px solid ${C.verde}`, paddingBottom: 10, marginBottom: 14 }}>
           <img src={LOGO} alt="AgroCR" style={{ height: 44 }} />
@@ -30381,7 +30462,32 @@ function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, on
         </div>
         {itens.map((it, i) => (
           <div key={i} style={{ marginBottom: 16 }}>
-            <div style={{ fontWeight: 800, color: C.navy, background: C.verdeBg, padding: "5px 10px", borderRadius: 6 }}>{i + 1}. {it.titulo}</div>
+            {(() => {
+              const ts = talhoesDoItem(it);
+              if (!ts.length) return <div style={{ fontWeight: 800, color: C.navy, background: C.verdeBg, padding: "5px 10px", borderRadius: 6 }}>{i + 1}. {it.titulo}</div>;
+              return (
+                <div style={{ background: C.verdeBg, borderRadius: 8, padding: "7px 10px", breakInside: "avoid" }}>
+                  <div style={{ fontWeight: 900, color: C.navy, fontSize: 15.5 }}>{i + 1}. {ts.map((t) => t.nome).join(", ")}</div>
+                  {ts.map((t) => {
+                    const fc = fichaDoTalhao(t, lavoura, diaVisita), ex = extrasDo(t);
+                    return (
+                      <div key={t.id} style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 3, lineHeight: 1.45 }}>
+                        <div>{ts.length > 1 && <b>{t.nome}: </b>}<b>{fc.cultura || "cultura?"}</b> · {fmtN(fc.areaHa)} ha</div>
+                        {fc.partes.map((p, k) => (
+                          <div key={k}>
+                            {p.nome && <b style={{ color: C.verdeEscuro }}>Parte {p.nome}: </b>}
+                            <b>{p.variedade || "variedade?"}</b> · <b>{textoDae(p.dae)}</b>{p.plantio ? ` · plantio ${fmtD(p.plantio)}` : ""} · <span style={{ color: p.estande ? C.navyEscuro : "#7A5C00", fontWeight: p.estande ? 700 : 600 }}>{textoEstande(p.estande)}</span>
+                          </div>
+                        ))}
+                        {ex.ultima && <div>🧴 <b>Última aplicação:</b> {ex.ultima}</div>}
+                        {ex.fung.map((x, k) => <div key={"f" + k} style={{ color: /VENCIDA/.test(x.texto) ? C.vermelho : C.navyEscuro, fontWeight: /VENCIDA/.test(x.texto) ? 800 : 400 }}>🛡️ <b>Fungicida{x.parte ? ` (parte ${x.parte})` : ""}:</b> {x.texto}</div>)}
+                        {extras.fung && !ex.fung.length && <div style={{ color: C.cinza }}>🛡️ Fungicida: sem emergência lançada para calcular</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
             {it.texto && <div style={{ fontSize: 14, padding: "6px 10px", whiteSpace: "pre-wrap" }}>{it.texto}</div>}
             {(it.fotos || []).length > 0 && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "4px 10px" }}>
