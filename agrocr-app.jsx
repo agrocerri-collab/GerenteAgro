@@ -1766,7 +1766,7 @@ export default function App() {
   const [fazendaSuporte, setFazendaSuporte] = useState(null);   // fazenda de um CLIENTE aberta pelo dono da plataforma
   // destino pedido por notificação/link: #f=<fazenda>&s=<seção>&m=<módulo>&a=<aba>
   const [abrirPendente, setAbrirPendente] = useState(null);
-  const lerDestino = (texto) => { try { const p = new URLSearchParams(String(texto || "").replace(/^#/, "")); if (!p.get("f")) return null; return { f: p.get("f"), s: p.get("s") || "inicio", m: p.get("m") || null, a: p.get("a") || null, r: p.get("r") || null }; } catch (e) { return null; } };
+  const lerDestino = (texto) => { try { const p = new URLSearchParams(String(texto || "").replace(/^#/, "")); if (!p.get("f")) return null; return { f: p.get("f"), s: p.get("s") || "inicio", m: p.get("m") || null, a: p.get("a") || null, r: p.get("r") || null, q: p.get("q") || null }; } catch (e) { return null; } };
   useEffect(() => {
     const doHash = lerDestino(location.hash);
     if (doHash) { setAbrirPendente(doHash); try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} }
@@ -2406,7 +2406,7 @@ export default function App() {
         const fz = fazendas.find((f) => f.id === fazendaAberta);
         if (!fz) return <div style={{ padding: 30, textAlign: "center", color: C.cinza }}>Fazenda não encontrada. Peça à consultoria para cadastrar.</div>;
         const minhas = perfil.tipo === "fazenda" ? fazendasDoAcesso(perfil, fazendas, grupos) : [];
-        if (perfil.tipo === "fazenda" && perfil.soPonto) return <TelaSoPonto perfil={perfil} fazenda={fz} naNuvem={naNuvem} onSair={sairPerfil} />;
+        if (perfil.tipo === "fazenda" && perfil.soPonto) return <TelaSoPonto perfil={perfil} fazenda={fz} naNuvem={naNuvem} onSair={sairPerfil} abrir={abrirPendente && abrirPendente.f === fz.id ? abrirPendente : null} />;
         return (
           <ProtecaoTela key={"protecao-" + fz.id} onSair={perfil.tipo === "consultoria" || minhas.length > 1 ? () => setFazendaAberta(null) : null}><TelaFazenda abrirInicial={abrirPendente && abrirPendente.f === fazendaAberta ? abrirPendente : null} onAbriu={() => setAbrirPendente(null)}
             key={fz.id}
@@ -6455,6 +6455,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   useEffect(() => {
     if (!abrirInicial) return;
     setSecao(abrirInicial.s || "inicio");
+    if (abrirInicial.q) setMaquinaQr({ id: abrirInicial.q, em: Date.now() });
     if (abrirInicial.m) setModulo(abrirInicial.m);
     if (abrirInicial.a) setAbaFin(abrirInicial.a);
     // aviso de recomendação/execução: abre no módulo certo e rola até ela
@@ -6510,6 +6511,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const almoxPendRef = useRef("");
   const [funcionarios, setFuncionarios] = useState([]);
   const [checklists, setChecklists] = useState([]);   // pegar/devolver máquina
+  const [maquinaQr, setMaquinaQr] = useState(null);   // QR Code do vidro da máquina: abre direto o pegar/devolver dela
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
@@ -7487,7 +7489,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -14020,7 +14022,7 @@ function SecaoFuncionarios({ fazenda, funcionarios, usuario, registrar, onSalvar
                 {(() => { const pp = pessoaDoPonto(f); return (
                   <div className="nao-imprimir" style={{ fontSize: 11, color: C.navyEscuro, marginTop: 2 }}>
                     ⏰ {pp ? <>ponto da sede: senha <b>{pp.pin || "—"}</b></> : <span style={{ color: C.cinza }}>ainda fora do ponto</span>}
-                    {podeAcessoPonto && naNuvem && <>{" · "}<button onClick={() => setAcessoDe(f)} style={{ background: "transparent", border: "none", color: f.acessoPonto ? C.verdeEscuro : C.navy, fontSize: 11, fontWeight: 800, padding: 0, textDecoration: "underline" }}>{f.acessoPonto ? `📲 app do ponto: ${f.acessoPonto.login}` : "📲 liberar o app do ponto"}</button></>}
+                    {podeAcessoPonto && naNuvem && <>{" · "}<button onClick={() => setAcessoDe(f)} style={{ background: "transparent", border: "none", color: f.acessoPonto ? C.verdeEscuro : C.navy, fontSize: 11, fontWeight: 800, padding: 0, textDecoration: "underline" }}>{f.acessoPonto ? `📲 app do campo: ${f.acessoPonto.login}` : "📲 liberar o app do campo (ponto e máquinas)"}</button></>}
                   </div>
                 ); })()}
               </span>
@@ -22765,9 +22767,61 @@ const senhaDoPonto = () => String(numeroSorteado(100000, 999999));
 const pinDoPonto = () => String(numeroSorteado(1000, 9999));
 // mensagem do WhatsApp com o jeito de entrar
 const textoAcessoPonto = (nome, fazendaNome, login, senha) =>
-  `Olá, ${nome}! Este é o seu acesso para bater o ponto na ${fazendaNome}.\n\n1) Abra ${URL_APP} no celular (no menu do navegador, toque em "Adicionar à tela inicial").\n2) Em "E-mail ou celular" digite: ${login}\n3) Senha: ${senha}\n\nDepois é só tocar no botão verde na entrada, no almoço e na saída. Funciona sem internet — sobe quando tiver sinal.`;
+  `Olá, ${nome}! Este é o seu acesso para bater o ponto e pegar/devolver máquina na ${fazendaNome}.\n\n1) Abra ${URL_APP} no celular (no menu do navegador, toque em "Adicionar à tela inicial").\n2) Em "E-mail ou celular" digite: ${login}\n3) Senha: ${senha}\n\nPonto: toque no botão verde na entrada, no almoço e na saída. Máquina: aponte a câmera para o QR Code do vidro (ou abra a aba 🚜 Máquina) e faça o checklist. Funciona sem internet — sobe quando tiver sinal.`;
 
-function TelaSoPonto({ perfil, fazenda, naNuvem, onSair }) {
+// Acesso do campo (sem cobrança): ponto + pegar/devolver máquina. Abre na máquina quando vem do QR Code do vidro.
+function TelaSoPonto({ perfil, fazenda, naNuvem, onSair, abrir }) {
+  const [aba, setAba] = useState(abrir && abrir.q ? "maquina" : "ponto");
+  const [qr, setQr] = useState(abrir && abrir.q ? { id: abrir.q, em: Date.now() } : null);
+  useEffect(() => { if (abrir && abrir.q) { setAba("maquina"); setQr({ id: abrir.q, em: Date.now() }); } }, [abrir && abrir.q]);
+  const abaBtn = (id, rot) => <button onClick={() => setAba(id)} style={{ flex: 1, padding: "12px 8px", borderRadius: 12, fontWeight: 900, fontSize: 15, border: "none", background: aba === id ? C.navy : "#fff", color: aba === id ? "#fff" : C.navy, boxShadow: aba === id ? "none" : `inset 0 0 0 1.5px ${C.borda}` }}>{rot}</button>;
+  return (
+    <div>
+      <div style={{ maxWidth: 520, margin: "0 auto", padding: "12px 16px 0", display: "flex", gap: 8 }}>{abaBtn("ponto", "⏰ Ponto")}{abaBtn("maquina", "🚜 Máquina")}</div>
+      {aba === "ponto" ? <TelaSoPontoBater perfil={perfil} fazenda={fazenda} naNuvem={naNuvem} onSair={onSair} /> : <TelaCampoMaquina perfil={perfil} fazenda={fazenda} naNuvem={naNuvem} onSair={onSair} qr={qr} />}
+    </div>
+  );
+}
+function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
+  const [maquinas, setMaquinas] = useState([]);
+  const [lista, setLista] = useState([]);
+  const ref = useRef([]); ref.current = lista;
+  useEffect(() => {
+    let vivo = true;
+    sGet(kMaq(fazenda.id), []).then((l) => vivo && Array.isArray(l) && l.length && setMaquinas(l));
+    sGet(kChecklist(fazenda.id), []).then((l) => vivo && Array.isArray(l) && !ref.current.length && setLista(l));
+    if (!naNuvem) return () => { vivo = false; };
+    FOTOS_FAZENDA.id = fazenda.id;
+    const s1 = NuvemDados.observarColecao(fazenda.id, "maquinas", null, (l) => { if (!vivo) return; setMaquinas(l || []); sSet(kMaq(fazenda.id), l || []); });
+    const s2 = NuvemDados.observarColecao(fazenda.id, "checklists", null, (l) => { if (!vivo) return; setLista(l || []); sSet(kChecklist(fazenda.id), l || []); });
+    return () => { vivo = false; try { s1 && s1(); } catch (e) {} try { s2 && s2(); } catch (e) {} };
+  }, [fazenda.id]);
+  const salvar = (nova) => {
+    const antes = ref.current;
+    let depois = nova;
+    if (naNuvem) {
+      const ext = extrairFotosDasVisitas(nova);
+      depois = ext.lista;
+      for (const f of ext.fotos) { FOTOS_MEM.set(f.id, f.dados); try { idbSet("foto:" + f.id, f.dados); } catch (e) {} }
+      if (ext.fotos.length) NuvemDados.gravarFotos(fazenda.id, safraAtualDe(fazenda), ext.fotos, []).catch(() => {});
+      NuvemDados.gravarColecao(fazenda.id, "checklists", null, antes, depois).catch(() => {});
+    }
+    setLista(depois); sSet(kChecklist(fazenda.id), depois);
+  };
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>🚜 Máquinas — {fazenda.nome}</div>
+          <div style={{ fontSize: 13, color: C.cinza }}>{perfil.nomeUsuario}</div>
+        </div>
+        <button onClick={onSair} style={{ flex: "none", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, fontSize: 13 }}>Sair</button>
+      </div>
+      <SecaoChecklist restrito fazenda={fazenda} maquinas={maquinas} checklists={lista} usuario={perfil} funcionarios={[]} lavoura={[]} onSalvar={salvar} maquinaQr={qr} />
+    </div>
+  );
+}
+function TelaSoPontoBater({ perfil, fazenda, naNuvem, onSair }) {
   const safra = safraAtualDe(fazenda);
   const chave = kPonto(fazenda.id, safra);
   const meu = perfil.pontoPessoaId || "";
@@ -22895,10 +22949,10 @@ function ModalAcessoPonto({ funcionario, fazenda, garantirNoPonto, onSalvarFunci
   }
   const zap = String(celular).replace(/\D/g, "");
   return (
-    <Modal titulo={`⏰ App do ponto — ${f.nome}`} onFechar={onFechar}>
+    <Modal titulo={`📲 App do campo — ${f.nome}`} onFechar={onFechar}>
       {!pronto && (
         <>
-          <div style={{ fontSize: 13, color: C.navyEscuro }}>{f.nome} entra no app <b>só para bater o ponto</b> — não vê mais nada da fazenda. O login é o celular dele; a senha, só números.</div>
+          <div style={{ fontSize: 13, color: C.navyEscuro }}>{f.nome} entra no app <b>só para bater o ponto e pegar/devolver máquina</b> (checklist) — não vê mais nada da fazenda e <b>não conta como acesso pago</b>. O login é o celular dele; a senha, só números.</div>
           {ac && <div style={{ background: C.verdeBg, borderRadius: 10, padding: "8px 12px", marginTop: 8, fontSize: 13 }}>Já tem acesso: entra com <b>{ac.login}</b>. Fazer de novo cria uma senha nova (o login antigo para de funcionar).</div>}
           <label>Celular (com DDD)</label>
           <input inputMode="tel" value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="63 99999-0001" />
@@ -23134,9 +23188,9 @@ function usosDasMaquinas(checklists) {
 }
 const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...Object.values(ITENS_POR_TIPO).flat()].find((x) => x[0] === k) || [k, k])[1];
 
-function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar }) {
+function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar, maquinaInicial, quemFixo }) {
   const devolvendo = tipo === "devolver";
-  const [maquinaId, setMaquinaId] = useState(saida ? saida.maquinaId : "");
+  const [maquinaId, setMaquinaId] = useState(saida ? saida.maquinaId : (maquinaInicial || ""));
   const [quem, setQuem] = useState(saida ? saida.quem : ((usuario && usuario.nomeUsuario) || ""));
   const [horimetro, setHorimetro] = useState("");
   const [fotoHor, setFotoHor] = useState(null);
@@ -23191,7 +23245,8 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
       </>)}
 
       {titulo(++n, devolvendo ? "Quem está devolvendo?" : "Quem vai usar?")}
-      {(funcionarios || []).filter((f) => f.nome).length > 0
+      {quemFixo ? <div style={{ fontSize: 15, fontWeight: 800, color: C.navy, padding: "6px 0" }}>{quem}</div>
+        : (funcionarios || []).filter((f) => f.nome).length > 0
         ? <select value={quem} onChange={(e) => setQuem(e.target.value)} style={{ marginTop: 0 }}>
             {!quem && <option value="">— escolha —</option>}
             {[...new Set([quem, ...(funcionarios || []).filter((f) => f.nome && !f.inativo).map((f) => f.nome)].filter(Boolean))].map((x) => <option key={x}>{x}</option>)}
@@ -23272,13 +23327,58 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
   );
 }
 
-function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar }) {
+// QR Code desenhado em SVG (gerador em vendor/qrcode.min.js — funciona sem internet)
+function QRCodeSvg({ texto, tam }) {
+  const g = window.QRGerador;
+  if (!g || !texto) return <div style={{ width: tam || 160, height: tam || 160, background: C.fundo, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.cinza, textAlign: "center" }}>QR indisponível — atualize o app</div>;
+  const q = new g.QRCode(-1, g.NIVEL.M); q.addData(String(texto)); q.make();
+  const n = q.getModuleCount(), b = 4, total = n + b * 2;
+  let d = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + b},${r + b}h1v1h-1z`;
+  return <svg width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" /></svg>;
+}
+const linkDaMaquina = (fazendaId, maquinaId) => `${URL_APP}/#f=${encodeURIComponent(fazendaId)}&s=checklist&q=${encodeURIComponent(maquinaId)}`;
+function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
+  const folha = useRef(null);
+  return (
+    <div>
+      <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+        <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
+        <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Imprimir as etiquetas</button>
+        <BotaoPdfWhats compacto nome={`etiquetas-qr-${fazenda.nome}`} titulo={`Etiquetas QR das máquinas · ${fazenda.nome}`} alvo={() => folha.current} />
+      </div>
+      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Imprima, recorte e cole cada etiqueta no vidro ou no painel da máquina (de preferência com plástico por cima). O operador aponta a câmera do celular: abre direto o pegar ou o devolver daquela máquina.</div>
+      <div ref={folha} className="imprimivel" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, background: "#fff", padding: 8 }}>
+        {(maquinas || []).map((m) => (
+          <div key={m.id} style={{ border: "2px dashed #9AA7B4", borderRadius: 12, padding: 12, textAlign: "center", breakInside: "avoid", background: "#fff" }}>
+            <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{m.nome}</div>
+            <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{[m.tipo, fazenda.nome].filter(Boolean).join(" · ")}</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><QRCodeSvg texto={linkDaMaquina(fazenda.id, m.id)} tam={170} /></div>
+            <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 13.5, marginTop: 6 }}>🚜 Aponte a câmera do celular</div>
+            <div style={{ fontSize: 11.5, color: C.navyEscuro }}>para PEGAR ou DEVOLVER esta máquina · checklist e foto do horímetro</div>
+          </div>
+        ))}
+        {(maquinas || []).length === 0 && <div style={{ color: C.cinza, padding: 20 }}>Nenhuma máquina cadastrada.</div>}
+      </div>
+    </div>
+  );
+}
+
+function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito }) {
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
+  const [etiquetas, setEtiquetas] = useState(false);
+  // veio do QR Code do vidro: máquina livre → pegar; em uso → devolver
+  useEffect(() => {
+    if (!maquinaQr || !maquinaQr.id) return;
+    const uso = (situacaoMaquinas(checklists)[maquinaQr.id] || {}).emUso;
+    setEtiquetas(false);
+    setForm(uso ? { tipo: "devolver", saida: uso } : { tipo: "pegar", maquinaInicial: maquinaQr.id });
+  }, [maquinaQr && maquinaQr.em]);
   const [filtroMaq, setFiltroMaq] = useState("");
   const [aberto, setAberto] = useState(null);
   const sit = situacaoMaquinas(checklists);
   const emUso = Object.values(sit).map((x) => x.emUso).filter(Boolean);
-  const usos = usosDasMaquinas(checklists).filter((u) => !filtroMaq || u.pegar.maquinaId === filtroMaq);
+  const usos = usosDasMaquinas(checklists).filter((u) => (!filtroMaq || u.pegar.maquinaId === filtroMaq) && (!restrito || u.pegar.quem === (usuario && usuario.nomeUsuario)));
   const talhoes = (fazenda && fazenda.talhoes) || [];
   const nomeT = (id) => (talhoes.find((t) => t.id === id) || {}).nome || "";
   const salvar = (rec) => {
@@ -23286,7 +23386,8 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
     registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · horímetro ${fmtN(rec.horimetro)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : ` · ${rec.operacao}`}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}`);
     setForm(null);
   };
-  if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
+  if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} />;
+  if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinaInicial={form.maquinaInicial} quemFixo={restrito} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={restrito ? [] : funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
   const linhaRegistro = (rotulo, c) => {
     if (!c) return null;
     const probs = Object.entries(c.itens || {}).filter(([, st]) => st === "problema").map(([k]) => nomeItemChecklist(k));
@@ -23303,6 +23404,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       <div style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>🚜 Pegar / devolver máquina</div>
       <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 10 }}>Toda vez que pegar ou devolver uma máquina: horímetro com foto, checklist e fotos de como ela está. Fica registrado quem usou, quando e como entregou. Funciona sem internet.</div>
       <button onClick={() => setForm({ tipo: "pegar" })} style={{ width: "100%", padding: 16, background: C.verde, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 17, marginBottom: 10 }}>🚜 Pegar uma máquina</button>
+      {podeEtiquetas && !restrito && <button onClick={() => setEtiquetas(true)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 12, fontWeight: 800, fontSize: 14, marginBottom: 10 }}>🏷️ Etiquetas com QR Code para colar nas máquinas</button>}
 
       {emUso.length > 0 && (
         <div style={{ marginBottom: 12 }}>
@@ -23320,7 +23422,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       )}
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>Histórico</div>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{restrito ? "Seus registros" : "Histórico"}</div>
         <select value={filtroMaq} onChange={(e) => setFiltroMaq(e.target.value)} style={{ width: "auto", marginTop: 0, padding: "6px 8px", fontSize: 12.5 }}>
           <option value="">Todas as máquinas</option>
           {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}

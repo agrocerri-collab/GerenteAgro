@@ -89,6 +89,7 @@ if ($Publicar) {
 <script src="vendor/firebase-app-check-compat.js"></script>
 <script src="vendor/html2canvas.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/qrcode.min.js"></script>
 <script src="firebase-config.js" onerror="__scriptsErro.push('config')"></script>
 <script src="nuvem.js" onerror="__scriptsErro.push('nuvem')"></script>
 '@
@@ -114,6 +115,7 @@ if ($Publicar) {
 <script src="vendor/babel.js"></script>
 <script src="vendor/html2canvas.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/qrcode.min.js"></script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-auth-compat.js"></script>
 <script src="vendor/firebase-firestore-compat.js"></script>
@@ -334,7 +336,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 if ($Publicar) {
   # tudo o que a pagina publicada usa vai junto na pasta
   New-Item -ItemType Directory -Path (Join-Path $pastaPublicar "vendor") -Force | Out-Null
-  foreach ($v in @("react.js", "react-dom.js", "firebase-app-compat.js", "firebase-auth-compat.js", "firebase-firestore-compat.js", "firebase-messaging-compat.js", "firebase-app-check-compat.js", "html2canvas.min.js", "jspdf.umd.min.js")) {
+  foreach ($v in @("react.js", "react-dom.js", "firebase-app-compat.js", "firebase-auth-compat.js", "firebase-firestore-compat.js", "firebase-messaging-compat.js", "firebase-app-check-compat.js", "html2canvas.min.js", "jspdf.umd.min.js", "qrcode.min.js")) {
     Copy-Item (Join-Path $vendor $v) (Join-Path $pastaPublicar "vendor\$v") -Force
   }
   foreach ($a in @("app-compilado.js", "firebase-config.js", "nuvem.js", "icone-192.png", "icone-512.png", "icone-maskable.png", "socorro.html", "insumos-agrofit.json", "entrada.jpg", "pedido-fornecedor.xlsx")) {
@@ -372,7 +374,7 @@ const ARQUIVOS = [
   "./vendor/react.js", "./vendor/react-dom.js",
   "./vendor/firebase-app-compat.js", "./vendor/firebase-auth-compat.js", "./vendor/firebase-firestore-compat.js",
   "./vendor/firebase-messaging-compat.js", "./vendor/firebase-app-check-compat.js",
-  "./vendor/html2canvas.min.js", "./vendor/jspdf.umd.min.js",
+  "./vendor/html2canvas.min.js", "./vendor/jspdf.umd.min.js", "./vendor/qrcode.min.js",
 ];
 
 // ---- avisos com o app fechado ----

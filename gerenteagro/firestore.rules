@@ -397,7 +397,7 @@ service cloud.firestore {
       // fotos das visitas/monitoramentos: um registro por foto (a visita guarda só a referência);
       // quem tem acesso lê e grava; só a consultoria (ou quem apaga) tira
       match /fotos/{doc} {
-        allow read, create: if temAcessoAFazenda(fazendaId);
+        allow read, create: if temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId);
         allow update: if temAcessoAFazenda(fazendaId) && reenvioIgual();
         allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
       }
@@ -409,9 +409,9 @@ service cloud.firestore {
       // checklist de máquina (pegar/devolver): quem tem acesso à fazenda registra; ninguém edita nem apaga —
       // é a prova de quem usou e como entregou. Apagar só o administrador da consultoria (dados de teste).
       match /checklists/{doc} {
-        allow read: if temAcessoAFazenda(fazendaId);
-        allow create: if temAcessoAFazenda(fazendaId) && request.resource.data.get('uid', '') == request.auth.uid;
-        allow update: if temAcessoAFazenda(fazendaId) && reenvioIgual();
+        allow read: if temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId);
+        allow create: if (temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId)) && request.resource.data.get('uid', '') == request.auth.uid;
+        allow update: if (temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId)) && reenvioIgual();
         allow delete: if consultorNaFazenda(fazendaId) && ehAdmin();
       }
       match /ponto/{doc} {
@@ -455,6 +455,8 @@ service cloud.firestore {
       // à fazenda lê e cadastra (é opcional preencher)
       match /maquinas/{doc} {
         allow read, write: if temAcessoAFazenda(fazendaId);
+        // acesso do campo (ponto + máquinas): só enxerga a lista para o checklist
+        allow read: if pontoLiberado(fazendaId);
       }
       // diesel (entradas e abastecimentos) e manutenções: lançamento de
       // campo — quem tem acesso à fazenda lê e cria; excluir é da consultoria
