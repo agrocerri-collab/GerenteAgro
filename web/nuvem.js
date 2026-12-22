@@ -1542,7 +1542,7 @@ window.NuvemDados = (function () {
   async function baixarTudo() {
     const db2 = db();
     const SUBCOLECOES = ["talhoes", "compras", "recomendacoes", "execucoes", "chuvas",
-      "colheita", "ajustes", "entregas", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "cotacoesPecas", "ponto", "rhAnexos"];
+      "colheita", "ajustes", "entregas", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "cotacoesPecas", "ponto", "checklists", "rhAnexos"];
     const fazendas = [];
     const snapF = await db2.collection("fazendas").get();
     for (const f of snapF.docs) {
@@ -1573,7 +1573,7 @@ window.NuvemDados = (function () {
   // espaço para sempre. Aqui varremos cada subcoleção antes.
   async function apagarFazendaInteira(fazendaId) {
     const SUBCOLECOES = ["talhoes", "compras", "recomendacoes", "execucoes", "chuvas",
-      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto"];
+      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto", "checklists"];
     for (const nome of SUBCOLECOES) {
       const snap = await col(fazendaId, nome).get();
       // lotes de 400: o Firestore recusa lotes acima de 500 operações

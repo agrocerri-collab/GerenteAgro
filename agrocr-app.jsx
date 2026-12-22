@@ -337,6 +337,7 @@ const PALAVRAS_DESTINO = {
   colheita: "colheita colher carga caminhao produtividade sacas descarga balanca",
   visitas: "visita monitoramento monitorar praga pragas lagarta percevejo spodoptera helicoverpa mosca armadilha bicudo regulagem calda teste do jarro estande",
   diesel: "diesel abastecimento abastecer combustivel maquina maquinas manutencao trator oleo filtro peca pecas almoxarifado horimetro",
+  checklist: "checklist pegar devolver maquina trator operador horimetro foto limpa suja entrega quem usou",
   fin: "financeiro custo custos dinheiro pagar conta",
   notas: "nota notas fiscal nf nfe sefaz boleto vencimento pagar emitente xml",
   prog: "compra compras pedido pedidos comprar fornecedor barter",
@@ -465,6 +466,7 @@ const kCotPecas = (f) => `agrocr:cotpec:${f}`;
 // mesma ferramenta das "Simulações da consultoria", guardada num documento da própria fazenda
 const kSimFaz = (f) => `agrocr:simfaz:${f}`;
 const kAdubosFaz = (f) => `agrocr:adubosfaz:${f}`;
+const kChecklist = (f) => `agrocr:checklist:${f}`;   // pegar/devolver máquina (não é por safra)
 const kPonto = (f, s) => `agrocr:ponto:${f}:${s}`;   // batidas de ponto (por safra)
 const kPontoCfg = (f) => `agrocr:pontocfg:${f}`;  // pessoas, senhas e jornada do ponto   // cotações de peças, diesel e serviços (WhatsApp)
 const kAlmox = (f) => `agrocr:almox:${f}`;   // almoxarifado: entradas, retiradas por máquina, ajustes e mínimos   // manutenções das máquinas
@@ -705,7 +707,7 @@ const ICONES_SVG = {
 const ICONE_DE = {
   lancarchuva: "chuva",
   panorama: "panorama", geral: "resumo", compras: "carrinho", planoins: "lista", planoop: "plano", dados: "fazenda", lavoura: "lavoura", apl: "trator", fungicidas: "escudo", estoque: "caixa", mapa: "sat", chuva: "chuva", previsao: "previsao",
-  colheita: "colheita", visitas: "visita", cotacoes: "cotacoes", fin: "carteira", diesel: "diesel", ponto: "relogio", rel: "relatorio", comunidade: "comunidade", suporte: "suporte", guia: "guia",
+  colheita: "colheita", visitas: "visita", cotacoes: "cotacoes", fin: "carteira", diesel: "diesel", checklist: "trator", ponto: "relogio", rel: "relatorio", comunidade: "comunidade", suporte: "suporte", guia: "guia",
   doc: "documentos", documentos: "documentos", safras: "safras",
   planocompras: "lista", cotacao: "cotacao", prog: "carrinho", notas: "nota", func: "pessoas", rh: "pessoas", maq: "ferramenta", cotpecas: "cotacao", custos: "cifrao", caixa: "caixaFluxo", vendas: "vendas", dre: "dre", plano: "plano", relfin: "relatorio",
 };
@@ -746,7 +748,7 @@ const CLASSES_MENU = {
 const CLASSE_DO_CARTAO = {
   panorama: "campo", dados: "campo", lavoura: "campo", solo: "campo", apl: "campo", fungicidas: "campo", mapa: "campo", visitas: "campo",
   chuva: "agua", previsao: "agua", lancarchuva: "agua",
-  diesel: "maquinas", colheita: "maquinas", maq: "maquinas", ponto: "maquinas",
+  diesel: "maquinas", checklist: "maquinas", colheita: "maquinas", maq: "maquinas", ponto: "maquinas",
   estoque: "insumos", compras: "insumos", planoins: "insumos", planoop: "insumos", prog: "insumos", planocompras: "insumos", cotacao: "insumos", cotpecas: "maquinas",
   fin: "dinheiro", geral: "dinheiro", cotacoes: "dinheiro", custos: "dinheiro", caixa: "dinheiro", vendas: "dinheiro", dre: "dinheiro", notas: "dinheiro", plano: "dinheiro", func: "dinheiro", rh: "dinheiro",
   rel: "apoio", relfin: "apoio", comunidade: "apoio", suporte: "apoio", guia: "apoio", doc: "apoio", documentos: "apoio", safras: "apoio",
@@ -6504,9 +6506,10 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   }, [fazenda.id, abrindoSim]);
   const [ponto, setPonto] = useState([]);
   const [pontoCfg, setPontoCfg] = useState(null);
-  const SECAO_PERMISSAO = { rh: "financeiro", panorama: "panorama", dados: "dadosfazenda", lavoura: "lavoura", solo: "solo", apl: "operacoes", fungicidas: "fungicidas", estoque: "estoque", mapa: "ndvi", chuva: "pluviometria", previsao: "previsao", colheita: "colheita", visitas: "visitas", diesel: "diesel", rel: "relatorios", doc: "documentos", comunidade: "comunidade", suporte: "suporte", cotacoes: "cotacoes", guia: "guia", ponto: "ponto" };
+  const SECAO_PERMISSAO = { rh: "financeiro", panorama: "panorama", dados: "dadosfazenda", lavoura: "lavoura", solo: "solo", apl: "operacoes", fungicidas: "fungicidas", estoque: "estoque", mapa: "ndvi", chuva: "pluviometria", previsao: "previsao", colheita: "colheita", visitas: "visitas", diesel: "diesel", checklist: "diesel", rel: "relatorios", doc: "documentos", comunidade: "comunidade", suporte: "suporte", cotacoes: "cotacoes", guia: "guia", ponto: "ponto" };
   const almoxPendRef = useRef("");
   const [funcionarios, setFuncionarios] = useState([]);
+  const [checklists, setChecklists] = useState([]);   // pegar/devolver máquina
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
@@ -6538,6 +6541,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       NuvemDados.observarColecao(f, "solo", null, setSolo),
       NuvemDados.observarColecao(f, "combustivel", null, setCombustivel),
       NuvemDados.observarColecao(f, "manutencoes", null, setManutencoes),
+      NuvemDados.observarColecao(f, "checklists", null, setChecklists),
       NuvemDados.observarColecao(f, "almoxarifado", null, setAlmox),
       NuvemDados.observarColecao(f, "cotacoesPecas", null, setCotPecas),
       NuvemDados.observarColecao(f, "ponto", safra, setPonto),
@@ -6584,6 +6588,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         sGet(kSolo(fazenda.id), []).then(setSolo),
         sGet(kComb(fazenda.id), []).then(setCombustivel),
         sGet(kManut(fazenda.id), []).then(setManutencoes),
+        sGet(kChecklist(fazenda.id), []).then(setChecklists),
         sGet(kAlmox(fazenda.id), []).then(setAlmox),
         sGet(kCotPecas(fazenda.id), []).then(setCotPecas),
         sGet(kPonto(fazenda.id, safra), []).then(setPonto),
@@ -6667,7 +6672,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const DESTINOS = {
     prog: ["col", "compras"], apl: ["rec", null], vis: ["col", "visitas"],
     aju: ["col", "ajustes"], chuva: ["col", "chuvas"], colheita: ["col", "colheita"], lavoura: ["col", "lavoura"], ent: ["col", "entregas"], custo: ["col", "custos"], maq: ["colperm", "maquinas"],
-    solo: ["colperm", "solo"], comb: ["colperm", "combustivel"], manut: ["colperm", "manutencoes"], almox: ["colperm", "almoxarifado"], cotpec: ["colperm", "cotacoesPecas"], ponto: ["col", "ponto"], pontocfg: ["doc", "pontoConfig"], func: ["colperm", "funcionarios"], notas: ["col", "notas"],
+    solo: ["colperm", "solo"], comb: ["colperm", "combustivel"], manut: ["colperm", "manutencoes"], almox: ["colperm", "almoxarifado"], cotpec: ["colperm", "cotacoesPecas"], ponto: ["col", "ponto"], checklist: ["colperm", "checklists"], pontocfg: ["doc", "pontoConfig"], func: ["colperm", "funcionarios"], notas: ["col", "notas"],
     log: ["col", "historico"], kml: ["doc", "kml"], fotomapa: ["doc", "fotosMapa"], doc: ["doc", "documentos"], programas: ["doc", "programas"], simfaz: ["doc", "simulacoes"], adubosfaz: ["doc", "adubosSim"],
   };
 
@@ -6726,6 +6731,18 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       }
     }
     return gravar(kKml(fazenda.id), final, setKml, kml);
+  }
+  // checklist de máquina: as fotos saem do registro (sobem à parte, como as da visita) — o registro fica leve
+  async function gravarChecklists(lista) {
+    let novas = lista;
+    if (naNuvem) {
+      const ext = extrairFotosDasVisitas(lista);
+      novas = ext.lista;
+      for (const f of ext.fotos) { FOTOS_MEM.set(f.id, f.dados); try { idbSet("foto:" + f.id, f.dados); } catch (e) {} }
+      if (ext.fotos.length) Promise.resolve().then(() => NuvemDados.gravarFotos(fazenda.id, safra, ext.fotos, []))
+        .catch((e) => setErro(window.Nuvem && Nuvem.explicarErro ? Nuvem.explicarErro(e) : "Sem conexão — as fotos ficam no aparelho e sobem depois."));
+    }
+    return gravar(kChecklist(fazenda.id), novas, setChecklists, checklists);
   }
   async function gravarVisitas(lista) {
     let novas = lista;
@@ -6842,6 +6859,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       const usado = combustivel.filter((c) => c.tipo === "abastecimento").reduce((s, c) => s + num(c.litros), 0);
       return combustivel.length ? `${fmtN(entradas - usado)} L no tanque · ${(maquinas || []).length} máquinas` : "Abastecimento, manutenção e inventário";
     })()]] : []),
+    ...(mostrar("diesel") ? [["checklist", "🚜", "Pegar / devolver máquina", (() => { const n = Object.values(situacaoMaquinas(checklists)).filter((x) => x.emUso).length; return n ? `${n} máquina${n > 1 ? "s" : ""} em uso agora` : "Checklist com foto do horímetro"; })()]] : []),
     ...(mostrar("ponto") ? [["ponto", "⏰", "Ponto", (() => { const hj = diaLocal(); const v = batidasValidas((ponto || []).filter((x) => x.dia === hj)); const ult = {}; for (const x of v.slice().sort((p, q) => (minDaHora(p.hora) || 0) - (minDaHora(q.hora) || 0))) ult[x.pessoaId] = x.tipo; const trab = Object.values(ult).filter((tp) => tp === "entrada" || tp === "volta_almoco").length; const n = ((pontoCfg && pontoCfg.pessoas) || []).filter((x) => !x.inativa).length; return n ? `${trab} de ${n} trabalhando agora · bater o ponto` : "Bater o ponto · espelho do mês"; })()]] : []),
     ...(mostrar("relatorios") ? [["rel", "📊", "Relatórios", "Geral, por operação, chuva, mapa…"]] : []),
     // documentos ficam dentro de Dados da fazenda; histórico de safras, no seletor "SAFRA ▾" do topo
@@ -6973,7 +6991,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
             // no meio, acompanhamento embaixo — cada bloco com um traço verde
             const GRUPOS = [
               ["Fazenda e lavoura", ["dados", "lavoura", "colheita"]],
-              ["Operações e insumos", ["apl", "planoins", "compras", "planoop", "estoque", "diesel", "ponto"]],
+              ["Operações e insumos", ["apl", "planoins", "compras", "planoop", "estoque", "diesel", "checklist", "ponto"]],
               ["Técnico", ["visitas", "fungicidas", "mapa", "solo", "guia"]],
               ["Clima", ["lancarchuva", "chuva", "previsao"]],
               ["Dinheiro", ["cotacoes", "fin", "rh"]],
@@ -7131,7 +7149,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       )}
 
       {secao === "diesel" && (
-        <SecaoDiesel podeApagar={podeApagar} onAbrirInventario={veFinanceiro ? () => { setVoltarPara({ secao: "diesel", rotulo: "Máquinas e diesel" }); setSecao("fin"); setAbaFin("maq"); } : null} fazenda={fazenda} maquinas={maquinas} combustivel={combustivel} manutencoes={manutencoes}
+        <SecaoDiesel checklists={checklists} podeApagar={podeApagar} onAbrirInventario={veFinanceiro ? () => { setVoltarPara({ secao: "diesel", rotulo: "Máquinas e diesel" }); setSecao("fin"); setAbaFin("maq"); } : null} fazenda={fazenda} maquinas={maquinas} combustivel={combustivel} manutencoes={manutencoes}
           planoOps={(((custos || []).find((c) => c.ehPlano) || {}).operacional) || []} notas={notas}
           onRemoverCustos={(ids) => { if ((custos || []).some((c) => ids.includes(c.id))) gravar(kCusto(fazenda.id, safra), (custos || []).filter((c) => !ids.includes(c.id)), setCustos, custos); }}
           caminhoes={(colheitas || []).filter((c) => c.tipo === "caminhao")}
@@ -7469,6 +7487,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -14523,7 +14542,7 @@ function ModalAjusteAlmox({ item, onFechar, onSalvar }) {
   );
 }
 
-function SecaoDiesel({ podeApagar, fazenda, maquinas, combustivel, manutencoes, caminhoes, usuario, consultor, registrar, onSalvarComb, onSalvarManut, onLancarCusto, onAbrirInventario, almox, onSalvarAlmox, veValores, naNuvem, safra, onLancarCustos, onTirarCustos, veAlmox, planoOps, notas, onRemoverCustos }) {
+function SecaoDiesel({ checklists, podeApagar, fazenda, maquinas, combustivel, manutencoes, caminhoes, usuario, consultor, registrar, onSalvarComb, onSalvarManut, onLancarCusto, onAbrirInventario, almox, onSalvarAlmox, veValores, naNuvem, safra, onLancarCustos, onTirarCustos, veAlmox, planoOps, notas, onRemoverCustos }) {
   // nota × descarga: notas de diesel destinadas sem descarga ligada, e descargas sem nota
   const notasPend = notasDieselPendentes(notas, combustivel);
   const ligarDescarga = (entrada, notaId) => {
@@ -14573,6 +14592,7 @@ function SecaoDiesel({ podeApagar, fazenda, maquinas, combustivel, manutencoes, 
     let h = 0;
     for (const c of abastecimentos) if (c.maquinaId === mid && num(c.horimetro) > h) h = num(c.horimetro);
     for (const m of manutencoes || []) if (m.maquinaId === mid && num(m.horimetro) > h) h = num(m.horimetro);
+    for (const c of checklists || []) if (c.maquinaId === mid && num(c.horimetro) > h) h = num(c.horimetro);
     return h;
   };
   // próxima troca por máquina: a última manutenção com alvo definido
@@ -23074,6 +23094,268 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
         </div>
         <button onClick={async () => { if (await perguntaSimNao("Desligar o banco de horas? Os lançamentos ficam guardados e voltam se ligar de novo.")) salvarBanco({ ativo: false }, "desligado"); }} style={{ marginTop: 10, background: "transparent", border: "none", color: C.cinza, fontSize: 12, fontWeight: 700, padding: 0 }}>desligar o banco de horas</button>
       </div>
+    </div>
+  );
+}
+
+// =========================== CHECKLIST DE MÁQUINA ===========================
+// O operador PEGA a máquina (horímetro com foto, operação, checklist, limpeza, fotos) e DEVOLVE (o mesmo, na volta).
+// Registro não se edita nem se apaga: é a prova de quem usou e como entregou (Daniel 22/12/2026).
+const ITENS_CHECKLIST = [["oleo", "Óleo do motor no nível"], ["agua", "Água do radiador"], ["hidraulico", "Óleo hidráulico"], ["pneus", "Pneus e calibragem"],
+  ["vazamento", "Sem vazamento"], ["luzes", "Luzes e sinalização"], ["freio", "Freio"], ["graxa", "Engraxado"], ["filtroar", "Filtro de ar"], ["cabine", "Cabine e vidros"], ["seguranca", "Extintor e cinto"]];
+const ITENS_POR_TIPO = { Pulverizador: [["bicos", "Bicos e filtros de linha"], ["mangueiras", "Mangueiras e barra"]], "Pulverizador de sulco": [["bicos", "Bicos e mangueiras"]],
+  Plantadeira: [["discos", "Discos, linhas e correntes"]], Colheitadeira: [["plataforma", "Plataforma e correias"], ["peneiras", "Peneiras e saca-palha"]], Caminhão: [["documentos", "Documentos do veículo"]] };
+const itensDaMaquina = (m) => [...ITENS_CHECKLIST, ...((m && ITENS_POR_TIPO[m.tipo]) || [])];
+const OPERACOES_CHECKLIST = ["Plantio", "Pulverização", "Colheita", "Adubação / lanço", "Preparo de solo", "Transporte", "Roçada", "Oficina / manutenção", "Outro"];
+const NIVEIS_COMBUSTIVEL = [["cheio", "Cheio"], ["3/4", "3/4"], ["1/2", "1/2"], ["1/4", "1/4"], ["reserva", "Reserva"]];
+// situação de cada máquina: a última retirada sem devolução = em uso
+function situacaoMaquinas(checklists) {
+  const out = {};
+  const ord = (checklists || []).filter((c) => c && c.maquinaId).slice().sort((a, b) => String(a.em || "").localeCompare(String(b.em || "")));
+  const devolvidas = new Set(ord.filter((c) => c.tipo === "devolver" && c.saidaId).map((c) => c.saidaId));
+  for (const c of ord) {
+    const x = out[c.maquinaId] || (out[c.maquinaId] = { emUso: null, ultima: null });
+    x.ultima = c;
+    if (c.tipo === "pegar") x.emUso = devolvidas.has(c.id) ? null : c;
+    if (c.tipo === "devolver" && x.emUso && x.emUso.id === c.saidaId) x.emUso = null;
+  }
+  return out;
+}
+// usos (retirada + devolução) do mais novo para o mais velho, com horas e problemas
+function usosDasMaquinas(checklists) {
+  const lista = checklists || [];
+  const volta = {}; for (const c of lista) if (c.tipo === "devolver" && c.saidaId) volta[c.saidaId] = c;
+  return lista.filter((c) => c.tipo === "pegar").map((p) => {
+    const v = volta[p.id] || null;
+    const horas = v && num(v.horimetro) >= num(p.horimetro) ? Math.round((num(v.horimetro) - num(p.horimetro)) * 10) / 10 : null;
+    const probs = (x) => (x ? Object.entries(x.itens || {}).filter(([, st]) => st === "problema").map(([k]) => k) : []);
+    return { pegar: p, devolver: v, horas, problemasSaida: probs(p), problemasVolta: probs(v) };
+  }).sort((a, b) => String(b.pegar.em || "").localeCompare(String(a.pegar.em || "")));
+}
+const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...Object.values(ITENS_POR_TIPO).flat()].find((x) => x[0] === k) || [k, k])[1];
+
+function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar }) {
+  const devolvendo = tipo === "devolver";
+  const [maquinaId, setMaquinaId] = useState(saida ? saida.maquinaId : "");
+  const [quem, setQuem] = useState(saida ? saida.quem : ((usuario && usuario.nomeUsuario) || ""));
+  const [horimetro, setHorimetro] = useState("");
+  const [fotoHor, setFotoHor] = useState(null);
+  const [operacao, setOperacao] = useState(saida ? saida.operacao : "");
+  const [talhaoIds, setTalhaoIds] = useState(saida ? saida.talhaoIds || [] : []);
+  const [itens, setItens] = useState({});
+  const [limpeza, setLimpeza] = useState("");
+  const [combustivel, setCombustivel] = useState("");
+  const [fotos, setFotos] = useState([]);
+  const [obs, setObs] = useState("");
+  const [lendo, setLendo] = useState("");
+  const m = (maquinas || []).find((x) => x.id === maquinaId) || null;
+  const lista = itensDaMaquina(m);
+  const hIni = saida ? num(saida.horimetro) : 0;
+  const hNum = num(String(horimetro).replace(",", "."));
+  const horaBaixa = devolvendo && horimetro !== "" && hNum < hIni;
+  const faltam = [
+    !maquinaId && "a máquina", !quem.trim() && "quem vai usar", !(hNum > 0) && "o horímetro", !fotoHor && "a foto do horímetro",
+    !devolvendo && !operacao && "a operação", lista.some(([k]) => !itens[k]) && "o checklist", !limpeza && "se está limpa ou suja",
+    !combustivel && "o combustível", !fotos.length && "pelo menos 1 foto da máquina",
+    Object.values(itens).includes("problema") && !obs.trim() && "o que está com problema (observação)",
+  ].filter(Boolean);
+  const foto = async (e, max, q) => { const f = (e.target.files || [])[0]; e.target.value = ""; if (!f) return null; try { return await comprimirFoto(f, max, q); } catch (er) { return null; } };
+  const titulo = (n, t) => <div style={{ fontSize: 12.5, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 0 6px" }}>{n}. {t}</div>;
+  const chip = (on, cor) => ({ padding: "9px 12px", borderRadius: 10, fontWeight: 800, fontSize: 13.5, background: on ? (cor || C.navy) : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? (cor || C.navy) : C.borda}` });
+  const btnFoto = (rotulo, aoEscolher, max, q) => (
+    <label style={{ margin: 0, padding: "12px 14px", background: C.navy, color: "#fff", borderRadius: 12, fontWeight: 900, fontSize: 14, cursor: "pointer", display: "inline-block" }}>
+      {rotulo}<input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={async (e) => { setLendo("foto"); const d = await foto(e, max, q); setLendo(""); if (d) aoEscolher(d); }} />
+    </label>
+  );
+  let n = 0;
+  return (
+    <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14 }}>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{devolvendo ? "↩ Devolver a máquina" : "🚜 Pegar uma máquina"}</div>
+      <div style={{ fontSize: 12.5, color: C.cinza }}>{devolvendo ? `${saida.maquinaNome} · pegou ${fmtD(saida.dia)} às ${saida.hora} com ${fmtN(hIni)} h` : "Confira a máquina antes de sair. Tudo fica registrado com o seu nome."}</div>
+
+      {!devolvendo && (<>
+        {titulo(++n, "Qual máquina?")}
+        {(maquinas || []).length === 0 && <div style={{ fontSize: 13, color: C.vermelho, fontWeight: 700 }}>Nenhuma máquina cadastrada. Cadastre em Máquinas e diesel.</div>}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 6 }}>
+          {(maquinas || []).map((x) => {
+            const uso = situacao[x.id] && situacao[x.id].emUso;
+            return (
+              <button key={x.id} disabled={!!uso} onClick={() => { setMaquinaId(x.id); setItens({}); }} style={{ textAlign: "left", padding: "10px 10px", borderRadius: 12, opacity: uso ? 0.55 : 1,
+                background: maquinaId === x.id ? C.navy : "#fff", border: `1.5px solid ${maquinaId === x.id ? C.navy : C.borda}` }}>
+                <b style={{ color: maquinaId === x.id ? "#fff" : C.navy, fontSize: 14 }}>{x.nome}</b>
+                <div style={{ fontSize: 11.5, color: maquinaId === x.id ? "#DDE6F0" : C.cinza }}>{uso ? `em uso por ${uso.quem}` : (x.tipo || "")}</div>
+              </button>
+            );
+          })}
+        </div>
+      </>)}
+
+      {titulo(++n, devolvendo ? "Quem está devolvendo?" : "Quem vai usar?")}
+      {(funcionarios || []).filter((f) => f.nome).length > 0
+        ? <select value={quem} onChange={(e) => setQuem(e.target.value)} style={{ marginTop: 0 }}>
+            {!quem && <option value="">— escolha —</option>}
+            {[...new Set([quem, ...(funcionarios || []).filter((f) => f.nome && !f.inativo).map((f) => f.nome)].filter(Boolean))].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        : <input value={quem} onChange={(e) => setQuem(e.target.value)} placeholder="Nome do operador" style={{ marginTop: 0 }} />}
+
+      {titulo(++n, `Horímetro ${devolvendo ? "na devolução" : "agora"} (com foto)`)}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <input inputMode="decimal" value={horimetro} onChange={(e) => setHorimetro(e.target.value)} placeholder={devolvendo ? `maior que ${fmtN(hIni)}` : "Ex.: 3450,5"} style={{ flex: "1 1 140px", marginTop: 0, fontSize: 20, fontWeight: 800 }} />
+        {btnFoto(fotoHor ? "📷 Tirar de novo" : "📷 Foto do horímetro", setFotoHor, 900, 0.6)}
+        {fotoHor && <img src={fotoHor} alt="" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8 }} />}
+      </div>
+      {horaBaixa && <div style={{ fontSize: 12.5, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>O horímetro está MENOR que na retirada ({fmtN(hIni)} h). Confira o número.</div>}
+      {devolvendo && hNum > hIni && <div style={{ fontSize: 12.5, color: C.verdeEscuro, fontWeight: 800, marginTop: 4 }}>Usou {fmtN(Math.round((hNum - hIni) * 10) / 10)} horas.</div>}
+
+      {!devolvendo && (<>
+        {titulo(++n, "Para qual operação?")}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{OPERACOES_CHECKLIST.map((o) => <button key={o} onClick={() => setOperacao(o)} style={chip(operacao === o)}>{o}</button>)}</div>
+        {(talhoes || []).length > 0 && (<>
+          <div style={{ fontSize: 12, color: C.cinza, margin: "8px 0 4px" }}>Em quais talhões? (se souber)</div>
+          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{talhoes.map((t) => { const on = talhaoIds.includes(t.id); return <button key={t.id} onClick={() => setTalhaoIds(on ? talhaoIds.filter((x) => x !== t.id) : [...talhaoIds, t.id])} style={{ ...chip(on, C.verde), padding: "6px 9px", fontSize: 12.5 }}>{t.nome}</button>; })}</div>
+        </>)}
+      </>)}
+
+      {titulo(++n, "Checklist")}
+      {!m && <div style={{ fontSize: 12.5, color: C.cinza }}>Escolha a máquina primeiro.</div>}
+      {m && (
+        <div style={{ display: "grid", gap: 5 }}>
+          {lista.map(([k, nome]) => (
+            <div key={k} style={{ display: "flex", alignItems: "center", gap: 6, background: itens[k] === "problema" ? "#FFF0F0" : itens[k] === "ok" ? C.verdeBg : C.fundo, borderRadius: 10, padding: "6px 8px" }}>
+              <span style={{ flex: 1, fontSize: 13.5, fontWeight: 700, color: C.navyEscuro }}>{nome}</span>
+              <button onClick={() => setItens({ ...itens, [k]: "ok" })} style={{ ...chip(itens[k] === "ok", C.verde), padding: "7px 12px" }}>✓ ok</button>
+              <button onClick={() => setItens({ ...itens, [k]: "problema" })} style={{ ...chip(itens[k] === "problema", C.vermelho), padding: "7px 10px" }}>⚠ problema</button>
+            </div>
+          ))}
+          <button onClick={() => setItens(Object.fromEntries(lista.map(([k]) => [k, itens[k] === "problema" ? "problema" : "ok"])))} style={{ background: "transparent", border: "none", color: C.verdeEscuro, fontWeight: 800, fontSize: 12.5, padding: "2px 0", textAlign: "left" }}>✓ marcar o resto como ok</button>
+        </div>
+      )}
+
+      {titulo(++n, "Como está a máquina")}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button onClick={() => setLimpeza("limpa")} style={chip(limpeza === "limpa", C.verde)}>🧼 Limpa</button>
+        <button onClick={() => setLimpeza("suja")} style={chip(limpeza === "suja", "#8A5A2B")}>🟤 Suja</button>
+      </div>
+      <div style={{ fontSize: 12, color: C.cinza, margin: "8px 0 4px" }}>Combustível no tanque</div>
+      <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{NIVEIS_COMBUSTIVEL.map(([k, r]) => <button key={k} onClick={() => setCombustivel(k)} style={{ ...chip(combustivel === k), padding: "7px 10px" }}>{r}</button>)}</div>
+
+      {titulo(++n, "Fotos da máquina (frente, lados, cabine)")}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {fotos.map((f, i) => (
+          <div key={i} style={{ position: "relative" }}>
+            <img src={f} alt="" style={{ width: 76, height: 76, objectFit: "cover", borderRadius: 8, display: "block" }} />
+            <button onClick={() => setFotos(fotos.filter((_, j) => j !== i))} style={{ position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: 11, border: "none", background: C.vermelho, color: "#fff", fontWeight: 900, fontSize: 12 }}>×</button>
+          </div>
+        ))}
+        {fotos.length < 6 && btnFoto(`📷 ${fotos.length ? "Mais uma" : "Tirar foto"}`, (d) => setFotos([...fotos, d]), 720, 0.55)}
+      </div>
+      {lendo && <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>preparando a foto…</div>}
+
+      {titulo(++n, "Observação")}
+      <textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder={Object.values(itens).includes("problema") ? "Conte o que está com problema (obrigatório)" : "Opcional"} style={{ marginTop: 0 }} />
+
+      {faltam.length > 0 && <div style={{ fontSize: 12.5, color: "#7A5C00", fontWeight: 700, marginTop: 8 }}>Falta: {faltam.join(", ")}.</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button onClick={onCancelar} style={{ flex: 1, padding: 12, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, color: C.navy }}>Cancelar</button>
+        <button disabled={faltam.length > 0 || horaBaixa} onClick={() => {
+          const agora = new Date();
+          onSalvar({ id: idNovo(), tipo, maquinaId, maquinaNome: m ? m.nome : (saida && saida.maquinaNome) || "", saidaId: devolvendo ? saida.id : "", quem: quem.trim(),
+            registradoPor: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "",
+            em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora), horimetro: hNum, fotoHorimetro: fotoHor,
+            operacao: devolvendo ? saida.operacao || "" : operacao, talhaoIds: devolvendo ? saida.talhaoIds || [] : talhaoIds,
+            itens, limpeza, combustivel, fotos, obs: obs.trim(), horasUsadas: devolvendo ? Math.round((hNum - hIni) * 10) / 10 : null });
+        }} style={{ flex: 2, padding: 13, background: faltam.length || horaBaixa ? C.borda : C.verde, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>
+          {devolvendo ? "✓ Devolvi a máquina" : "✓ Peguei a máquina"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar }) {
+  const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
+  const [filtroMaq, setFiltroMaq] = useState("");
+  const [aberto, setAberto] = useState(null);
+  const sit = situacaoMaquinas(checklists);
+  const emUso = Object.values(sit).map((x) => x.emUso).filter(Boolean);
+  const usos = usosDasMaquinas(checklists).filter((u) => !filtroMaq || u.pegar.maquinaId === filtroMaq);
+  const talhoes = (fazenda && fazenda.talhoes) || [];
+  const nomeT = (id) => (talhoes.find((t) => t.id === id) || {}).nome || "";
+  const salvar = (rec) => {
+    onSalvar([...(checklists || []), rec]);
+    registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · horímetro ${fmtN(rec.horimetro)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : ` · ${rec.operacao}`}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}`);
+    setForm(null);
+  };
+  if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
+  const linhaRegistro = (rotulo, c) => {
+    if (!c) return null;
+    const probs = Object.entries(c.itens || {}).filter(([, st]) => st === "problema").map(([k]) => nomeItemChecklist(k));
+    return (
+      <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 4 }}>
+        <b>{rotulo}</b> {fmtD(c.dia)} {c.hora} · <b>{c.quem}</b> · horímetro {fmtN(num(c.horimetro))} · {c.limpeza === "suja" ? "🟤 suja" : "🧼 limpa"} · combustível {(NIVEIS_COMBUSTIVEL.find((x) => x[0] === c.combustivel) || [, c.combustivel])[1] || "—"}
+        {probs.length > 0 && <div style={{ color: C.vermelho, fontWeight: 800 }}>⚠ Problema: {probs.join(", ")}</div>}
+        {c.obs && <div style={{ color: C.cinza }}>“{c.obs}”</div>}
+      </div>
+    );
+  };
+  return (
+    <div>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>🚜 Pegar / devolver máquina</div>
+      <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 10 }}>Toda vez que pegar ou devolver uma máquina: horímetro com foto, checklist e fotos de como ela está. Fica registrado quem usou, quando e como entregou. Funciona sem internet.</div>
+      <button onClick={() => setForm({ tipo: "pegar" })} style={{ width: "100%", padding: 16, background: C.verde, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 17, marginBottom: 10 }}>🚜 Pegar uma máquina</button>
+
+      {emUso.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 6 }}>Em uso agora</div>
+          {emUso.map((u) => (
+            <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${C.amarelo}`, borderRadius: 12, padding: "10px 12px", marginBottom: 6 }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <b style={{ color: C.navy, fontSize: 15 }}>{u.maquinaNome}</b>
+                <div style={{ fontSize: 12.5, color: C.navyEscuro }}>com <b>{u.quem}</b> desde {fmtD(u.dia)} {u.hora} · {u.operacao}{(u.talhaoIds || []).length ? ` · ${u.talhaoIds.map(nomeT).filter(Boolean).join(", ")}` : ""} · saiu com {fmtN(num(u.horimetro))} h</div>
+              </span>
+              <button onClick={() => setForm({ tipo: "devolver", saida: u })} style={{ flex: "none", padding: "11px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14 }}>↩ Devolver</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>Histórico</div>
+        <select value={filtroMaq} onChange={(e) => setFiltroMaq(e.target.value)} style={{ width: "auto", marginTop: 0, padding: "6px 8px", fontSize: 12.5 }}>
+          <option value="">Todas as máquinas</option>
+          {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+        </select>
+      </div>
+      {usos.length === 0 && <Vazio icone="trator" titulo="Nenhum registro ainda" texto="Quando alguém pegar uma máquina pelo botão verde, aparece aqui quem usou, as horas e como entregou." />}
+      {usos.slice(0, 60).map((u) => {
+        const p = u.pegar, v = u.devolver, comProb = u.problemasSaida.length || u.problemasVolta.length, sujaVolta = v && v.limpeza === "suja";
+        return (
+          <div key={p.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${comProb ? C.vermelho : v ? C.verde : C.amarelo}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <b style={{ color: C.navy, fontSize: 14.5 }}>{p.maquinaNome}</b>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: v ? C.verdeEscuro : "#7A5C00" }}>{v ? (u.horas != null ? `${fmtN(u.horas)} h de uso` : "devolvida") : "em uso"}</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: C.cinza }}>{p.operacao}{(p.talhaoIds || []).length ? ` · ${p.talhaoIds.map(nomeT).filter(Boolean).join(", ")}` : ""}</div>
+            {linhaRegistro("Pegou", p)}
+            {linhaRegistro("Devolveu", v)}
+            {sujaVolta && <div style={{ fontSize: 12.5, color: "#8A5A2B", fontWeight: 800, marginTop: 2 }}>🟤 Devolvida suja</div>}
+            <button onClick={() => setAberto(aberto === p.id ? null : p.id)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12.5, padding: "4px 0 0" }}>{aberto === p.id ? "fechar fotos" : "📷 ver fotos"}</button>
+            {aberto === p.id && (
+              <div style={{ display: "grid", gap: 6, marginTop: 4 }}>
+                {[["Retirada", p], ["Devolução", v]].filter(([, c]) => c).map(([r, c]) => (
+                  <div key={r}>
+                    <div style={{ fontSize: 11.5, fontWeight: 800, color: C.cinza }}>{r}</div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {c.fotoHorimetro && <figure style={{ margin: 0 }}><FotoNuvem src={c.fotoHorimetro} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, display: "block" }} /><figcaption style={{ fontSize: 10.5, color: C.cinza, textAlign: "center" }}>horímetro</figcaption></figure>}
+                      {(c.fotos || []).map((f, i) => <FotoNuvem key={i} src={f} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, display: "block" }} />)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

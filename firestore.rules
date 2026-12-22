@@ -387,6 +387,14 @@ service cloud.firestore {
       match /arquivos/pontoConfig { allow write: if ehProdutorNa(fazendaId); }
       // batidas de ponto: quem tem acesso à fazenda bate; ninguém edita (correção é ajuste novo);
       // apagar só o administrador da consultoria (dados de teste)
+      // checklist de máquina (pegar/devolver): quem tem acesso à fazenda registra; ninguém edita nem apaga —
+      // é a prova de quem usou e como entregou. Apagar só o administrador da consultoria (dados de teste).
+      match /checklists/{doc} {
+        allow read: if temAcessoAFazenda(fazendaId);
+        allow create: if temAcessoAFazenda(fazendaId) && request.resource.data.get('uid', '') == request.auth.uid;
+        allow update: if temAcessoAFazenda(fazendaId) && reenvioIgual();
+        allow delete: if consultorNaFazenda(fazendaId) && ehAdmin();
+      }
       match /ponto/{doc} {
         allow read: if temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId);
         // quem só bate ponto grava só a batida DELE
