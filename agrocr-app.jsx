@@ -14141,6 +14141,19 @@ function SecaoFuncionarios({ fazenda, funcionarios, usuario, registrar, onSalvar
 const CATEGORIAS_ALMOX = ["Peças", "Filtros", "Óleos e lubrificantes", "Pneus e câmaras", "Correias e rolamentos", "Elétrica e baterias", "Ferramentas", "Parafusos e fixação", "Outros"];
 const UNIDADES_ALMOX = ["un", "L", "kg", "m", "par", "jogo", "cx", "balde", "tambor"];
 const chaveAlmox = (nome, unidade) => `${semAcento(nome).replace(/\s+/g, " ")}|${String(unidade || "un").toLowerCase()}`;
+// para quais máquinas a peça serve (vazio = qualquer uma). Um registro por peça, com id fixo: mudar = atualizar
+const MOVS_CONFIG_ALMOX = ["minimo", "maquinas"];
+const idMaquinasAlmox = (chave) => { let h = 0; for (const ch of String(chave)) h = (h * 31 + ch.charCodeAt(0)) | 0; return "maq-" + String(chave).replace(/[^a-z0-9]/gi, "").slice(0, 40) + "-" + (h >>> 0).toString(36); };
+const registroMaquinasAlmox = (item, maquinaIds, quem) => ({ id: idMaquinasAlmox(item.chave || chaveAlmox(item.nome, item.unidade)), tipo: "maquinas", chave: item.chave || chaveAlmox(item.nome, item.unidade), nome: item.nome, unidade: item.unidade || "un", maquinaIds: [...new Set(maquinaIds || [])], quem: quem || "", em: new Date().toISOString() });
+// peças de uma máquina primeiro; depois as que servem para qualquer uma; as de outras máquinas só na busca
+function pecasParaMaquina(estoque, maquinaId, busca) {
+  const b = semAcento(busca || "").trim();
+  const casa = (e) => !b || semAcento(`${e.nome} ${e.codigo || ""} ${e.local || ""}`).includes(b);
+  const daMaquina = maquinaId ? estoque.filter((e) => (e.maquinaIds || []).includes(maquinaId) && casa(e)) : [];
+  const gerais = estoque.filter((e) => !(e.maquinaIds || []).length && casa(e));
+  const outras = b ? estoque.filter((e) => (e.maquinaIds || []).length && !(e.maquinaIds || []).includes(maquinaId) && casa(e)) : [];
+  return { daMaquina, gerais, outras };
+}
 function categoriaAlmoxDe(nome) {
   const d = semAcento(nome);
   if (/filtro/.test(d)) return "Filtros";
@@ -14156,8 +14169,10 @@ function categoriaAlmoxDe(nome) {
 function estoqueAlmoxarifado(movs) {
   const m = {};
   const minimos = {};
+  const maqs = {};
   for (const x of movs || []) if (x.tipo === "minimo") minimos[x.chave] = num(x.minimo);
-  const ordenados = (movs || []).filter((x) => x.tipo !== "minimo").slice().sort((a, b) => (a.data || "").localeCompare(b.data || ""));
+  for (const x of movs || []) if (x.tipo === "maquinas" && (!maqs[x.chave] || String(x.em || "") >= String(maqs[x.chave].em || ""))) maqs[x.chave] = x;
+  const ordenados = (movs || []).filter((x) => !MOVS_CONFIG_ALMOX.includes(x.tipo)).slice().sort((a, b) => (a.data || "").localeCompare(b.data || ""));
   for (const x of ordenados) {
     const k = chaveAlmox(x.nome, x.unidade);
     if (!m[k]) m[k] = { chave: k, nome: x.nome, unidade: x.unidade || "un", categoria: x.categoria || categoriaAlmoxDe(x.nome), entradas: 0, saidas: 0, ajuste: 0, valorEntradas: 0, qtdComValor: 0, ultima: "", codigo: x.codigo || "", local: x.local || "" };
@@ -14176,7 +14191,7 @@ function estoqueAlmoxarifado(movs) {
     const saldo = Math.round((it.entradas - it.saidas + it.ajuste) * 1000) / 1000;
     const custoMedio = it.qtdComValor > 0 ? it.valorEntradas / it.qtdComValor : 0;
     const minimo = minimos[it.chave] || 0;
-    return { ...it, saldo, custoMedio, valor: Math.max(0, saldo) * custoMedio, minimo, abaixo: minimo > 0 && saldo <= minimo };
+    return { ...it, saldo, custoMedio, valor: Math.max(0, saldo) * custoMedio, minimo, abaixo: minimo > 0 && saldo <= minimo, maquinaIds: (maqs[it.chave] && maqs[it.chave].maquinaIds) || [] };
   }).sort((a, b) => a.categoria.localeCompare(b.categoria) || a.nome.localeCompare(b.nome));
 }
 // custo de uma retirada. Entrada antiga que veio de nota já lançou custo na nota: aí a retirada não
@@ -14215,20 +14230,34 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
   const [categoria, setCategoria] = useState("");
   const [aberto, setAberto] = useState(null);       // chave do item com histórico aberto
   const [tirando, setTirando] = useState(null);
+  const [filtroMaq, setFiltroMaq] = useState("");   // ver só as peças de uma máquina
   const quem = (usuario && usuario.nomeUsuario) || "";
   const estoque = estoqueAlmoxarifado(almox);
   const nomeMaq = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? m.nome : "—"; };
-  const filtrados = estoque.filter((it) => (!categoria || it.categoria === categoria) && (!busca.trim() || semAcento(`${it.nome} ${it.codigo} ${it.local}`).includes(semAcento(busca))));
+  const rotMaq = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? rotuloMaquina(m) : "máquina excluída"; };
+  const filtrados = estoque.filter((it) => (!categoria || it.categoria === categoria) && (!filtroMaq || (it.maquinaIds || []).includes(filtroMaq)) && (!busca.trim() || semAcento(`${it.nome} ${it.codigo} ${it.local}`).includes(semAcento(busca))));
+  const temPecaDeMaquina = estoque.some((it) => (it.maquinaIds || []).length);
+  // grava para quais máquinas cada peça serve (só quando mudou)
+  const mudancasMaquinas = (pares) => pares.filter(([item, ids]) => JSON.stringify([...new Set(ids || [])].sort()) !== JSON.stringify([...(item.maquinaIds || [])].sort())).map(([item, ids]) => registroMaquinasAlmox(item, ids, quem));
+  const salvarMaquinasDaPeca = (item, ids) => {
+    const regs = mudancasMaquinas([[item, ids]]);
+    if (regs.length) { onSalvar([...(almox || []).filter((x) => x.id !== regs[0].id), regs[0]]); registrar && registrar("Peça ligada a máquinas", `${item.nome}: ${ids.length ? ids.map(rotMaq).join(", ") : "qualquer máquina"}`); }
+    setModal(null);
+  };
   const comSaldo = estoque.filter((it) => it.saldo > 0);
   const abaixo = estoque.filter((it) => it.abaixo);
   const valorTotal = estoque.reduce((s, it) => s + it.valor, 0);
   const porMaquina = consumoAlmoxPorMaquina(almox);
-  const movs = (almox || []).filter((x) => x.tipo !== "minimo").slice().sort((a, b) => (b.data || "").localeCompare(a.data || "") || String(b.id).localeCompare(String(a.id)));
+  const movs = (almox || []).filter((x) => !MOVS_CONFIG_ALMOX.includes(x.tipo)).slice().sort((a, b) => (b.data || "").localeCompare(a.data || "") || String(b.id).localeCompare(String(a.id)));
   const valorDe = (x) => { const it = estoque.find((e) => e.chave === chaveAlmox(x.nome, x.unidade)); return num(x.qtd) * (x.tipo === "entrada" && num(x.valorUnit) > 0 ? num(x.valorUnit) : it ? it.custoMedio : 0); };
 
   const salvarEntrada = (linhas) => {
-    const novos = linhas.map((l) => ({ id: idNovo(), tipo: "entrada", ...l, quem }));
-    onSalvar([...(almox || []), ...novos]);
+    const novos = linhas.map(({ maquinaIds, ...l }) => ({ id: idNovo(), tipo: "entrada", ...l, maquinaIds: maquinaIds || [], quem }));
+    // "serve para" escolhido na entrada vale para a peça (peça nova ou mudou)
+    const vazio = { maquinaIds: [] };
+    const regs = mudancasMaquinas(linhas.filter((l) => l.maquinaIds).map((l) => { const ch = chaveAlmox(l.nome, l.unidade); return [{ ...(estoque.find((e) => e.chave === ch) || vazio), chave: ch, nome: l.nome, unidade: l.unidade }, l.maquinaIds]; }));
+    const idsRegs = new Set(regs.map((r) => r.id));
+    onSalvar([...(almox || []).filter((x) => !idsRegs.has(x.id)), ...novos, ...regs]);
     registrar && registrar("Entrada no almoxarifado", novos.map((n) => `${n.nome} ${fmtN(n.qtd)} ${n.unidade}`).join(" · "));
     setModal(null);
   };
@@ -14305,6 +14334,12 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
             <option value="">Todas as categorias</option>
             {CATEGORIAS_ALMOX.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          {temPecaDeMaquina && (
+            <select value={filtroMaq} onChange={(e) => setFiltroMaq(e.target.value)} style={{ flex: "0 1 190px", marginTop: 0 }}>
+              <option value="">Peças de todas as máquinas</option>
+              {(maquinas || []).filter((m) => estoque.some((it) => (it.maquinaIds || []).includes(m.id))).map((m) => <option key={m.id} value={m.id}>🚜 {rotuloMaquina(m)}</option>)}
+            </select>
+          )}
         </div>
         {!estoque.length && <div style={{ fontSize: 13, color: C.cinza }}>Nenhuma peça ainda. Destine uma nota fiscal para o almoxarifado ou lance uma entrada à mão.</div>}
         {filtrados.map((it, i) => (
@@ -14314,6 +14349,7 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 800, color: C.navy, fontSize: 13.5 }}>{it.nome}</div>
                 <div style={{ fontSize: 11, color: C.cinza }}>{[it.codigo && `cód. ${it.codigo}`, it.local && `📍 ${it.local}`, veValores && it.custoMedio > 0 && `${fmtMoeda(it.custoMedio)}/${it.unidade}`, it.minimo > 0 && `mínimo ${fmtN(it.minimo)}`].filter(Boolean).join(" · ") || "toque para ver o histórico"}</div>
+                {(it.maquinaIds || []).length > 0 && <div style={{ fontSize: 11.5, color: C.navy, fontWeight: 700 }}>🚜 {it.maquinaIds.map(rotMaq).join(" · ")}</div>}
               </div>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontWeight: 900, fontSize: 16, color: it.saldo < 0 || it.abaixo ? C.vermelho : it.saldo === 0 ? C.cinza : C.navy }}>{fmtN(it.saldo)} <span style={{ fontSize: 11, fontWeight: 700 }}>{it.unidade}</span></div>
@@ -14328,7 +14364,10 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
                     <b style={{ color: x.tipo === "entrada" ? C.verdeEscuro : x.tipo === "saida" ? C.navy : C.amarelo }}>{x.tipo === "entrada" ? `+${fmtN(x.qtd)}` : x.tipo === "saida" ? `−${fmtN(x.qtd)}` : `${x.qtd > 0 ? "+" : ""}${fmtN(x.qtd)}`}</b> {fmtD(x.data)} · {x.tipo === "entrada" ? (x.nf ? `NF ${x.nf}${x.fornecedor ? ` ${x.fornecedor}` : ""}` : "entrada à mão") : x.tipo === "saida" ? `→ ${nomeMaq(x.maquinaId)}${x.servico ? ` · ${x.servico}` : ""}` : `ajuste · ${x.obs || ""}`} · {x.quem || ""}
                   </div>
                 ))}
-                {consultor && <button onClick={() => setModal({ tipo: "ajuste", item: it })} style={{ marginTop: 6, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12 }}>Contagem / estoque mínimo</button>}
+                <div className="nao-imprimir" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                  <button onClick={() => setModal({ tipo: "maquinas", item: it })} style={{ background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12 }}>🚜 Serve para quais máquinas?</button>
+                  {consultor && <button onClick={() => setModal({ tipo: "ajuste", item: it })} style={{ background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12 }}>Contagem / estoque mínimo</button>}
+                </div>
               </div>
             )}
           </div>
@@ -14367,8 +14406,13 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
         <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Entrada que veio de nota só sai desfazendo o destino da nota, em Notas fiscais.</div>
       </div>
 
-      {modal === "entrada" && <ModalEntradaAlmox estoque={estoque} veValores={veValores} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarEntrada} />}
-      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} maquinaInicial={abrirSaida ? abrirSaida.maquinaId : ""} />}
+      {modal === "entrada" && <ModalEntradaAlmox estoque={estoque} maquinas={maquinas} veValores={veValores} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarEntrada} />}
+      {modal && modal.tipo === "maquinas" && (
+        <Modal titulo={modal.item.nome} onFechar={() => setModal(null)}>
+          <EscolherMaquinasPeca maquinas={maquinas} valor={modal.item.maquinaIds || []} aberto onSalvar={(ids) => salvarMaquinasDaPeca(modal.item, ids)} />
+        </Modal>
+      )}
+      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo} esgotadas={estoque.filter((it) => it.saldo <= 0)} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} maquinaInicial={abrirSaida ? abrirSaida.maquinaId : ""} />}
       {modal && modal.tipo === "ajuste" && <ModalAjusteAlmox item={modal.item} onFechar={() => setModal(null)} onSalvar={salvarAjuste} />}
     </div>
   );
@@ -14403,7 +14447,35 @@ function acharPecaAlmox(estoque, nome, codigo) {
   return nota >= 0.5 ? melhor : null;
 }
 
-function ModalEntradaAlmox({ estoque, veValores, naNuvem, onFechar, onSalvar }) {
+// "serve para": várias máquinas (a mesma peça pode servir para 2, 3 tratores); nenhuma = serve para qualquer uma
+function EscolherMaquinasPeca({ maquinas, valor, onMudar, onSalvar, aberto: abertoInicial }) {
+  const [sel, setSel] = useState(valor || []);
+  const [aberto, setAberto] = useState(!!abertoInicial);
+  const lista = maquinas || [];
+  const trocar = (id) => { const n = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]; setSel(n); onMudar && onMudar(n); };
+  const rot = (id) => { const m = lista.find((x) => x.id === id); return m ? rotuloMaquina(m) : "máquina excluída"; };
+  if (!aberto) return (
+    <button onClick={() => setAberto(true)} style={{ width: "100%", textAlign: "left", marginTop: 6, background: sel.length ? "#EEF4FB" : "#fff", color: C.navy, border: `1.5px dashed ${C.navy}`, borderRadius: 10, padding: "8px 10px", fontWeight: 800, fontSize: 12.5 }}>
+      🚜 {sel.length ? `Serve para: ${sel.map(rot).join(", ")}` : "Peça de uma máquina específica? Toque para escolher"}
+    </button>
+  );
+  return (
+    <div style={{ marginTop: 6, background: "#F4F7FB", borderRadius: 10, padding: "8px 10px" }}>
+      <div style={{ fontWeight: 800, fontSize: 13, color: C.navy }}>🚜 Serve para quais máquinas?</div>
+      <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 6 }}>Marque uma ou mais. Sem nenhuma marcada, a peça serve para qualquer máquina (filtro comum, óleo, parafuso…).</div>
+      {!lista.length && <div style={{ fontSize: 12.5, color: C.amarelo, fontWeight: 700 }}>Cadastre as máquinas primeiro.</div>}
+      <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+        {lista.map((m) => { const on = sel.includes(m.id); return (
+          <button key={m.id} onClick={() => trocar(m.id)} style={{ padding: "7px 10px", borderRadius: 9, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` }}>{on ? "✓ " : ""}{rotuloMaquina(m)}{m.tipo ? <span style={{ fontWeight: 600, opacity: 0.75 }}> · {m.tipo}</span> : null}</button>
+        ); })}
+      </div>
+      {sel.some((id) => !lista.find((m) => m.id === id)) && <button onClick={() => { const n = sel.filter((id) => lista.find((m) => m.id === id)); setSel(n); onMudar && onMudar(n); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontWeight: 800, fontSize: 12, padding: "4px 0 0" }}>tirar máquinas excluídas do cadastro</button>}
+      {onSalvar && <BotaoSalvar texto={sel.length ? `Salvar · ${sel.length} máquina${sel.length === 1 ? "" : "s"}` : "Salvar · serve para qualquer máquina"} onClick={() => onSalvar(sel)} />}
+    </div>
+  );
+}
+
+function ModalEntradaAlmox({ estoque, maquinas, veValores, naNuvem, onFechar, onSalvar }) {
   const vazia = () => ({ nome: "", qtd: "", unidade: "un", valorUnit: "", categoria: "", codigo: "", local: "" });
   const [linhas, setLinhas] = useState([vazia()]);
   const [data, setData] = useState(hojeISO());
@@ -14415,12 +14487,15 @@ function ModalEntradaAlmox({ estoque, veValores, naNuvem, onFechar, onSalvar }) 
     if (k !== i) return l;
     const n = { ...l, ...mud };
     // escolheu uma peça que já existe: traz unidade, categoria, código e prateleira
-    if (mud.nome != null) { const ex = estoque.find((e) => semAcento(e.nome) === semAcento(mud.nome)); if (ex) Object.assign(n, { unidade: ex.unidade, categoria: ex.categoria, codigo: n.codigo || ex.codigo, local: n.local || ex.local }); }
+    if (mud.nome != null) { const ex = estoque.find((e) => semAcento(e.nome) === semAcento(mud.nome)); if (ex) Object.assign(n, { unidade: ex.unidade, categoria: ex.categoria, codigo: n.codigo || ex.codigo, local: n.local || ex.local });
+      // máquinas: a peça existente traz as dela; trocou para outra peça, solta as que vieram sozinhas (as marcadas à mão ficam)
+      if (ex && (!(l.maquinaIds || []).length || l.maqAuto)) Object.assign(n, { maquinaIds: ex.maquinaIds || [], maqAuto: true, maqKey: (n.maqKey || 0) + 1 });
+      else if (!ex && l.maqAuto) Object.assign(n, { maquinaIds: [], maqAuto: false, maqKey: (n.maqKey || 0) + 1 }); }
     return n;
   }));
   // itens lidos (foto, PDF ou planilha) entram na lista para conferir e editar
   const acrescentar = (lidos) => {
-    const novos = lidos.map((l) => { const ex = acharPecaAlmox(estoque, l.nome, l.codigo); return { ...vazia(), ...l, nome: ex ? ex.nome : l.nome, unidade: ex ? ex.unidade : (l.unidade || "un"), categoria: ex ? ex.categoria : "", codigo: l.codigo || (ex && ex.codigo) || "", local: l.local || (ex && ex.local) || "" }; });
+    const novos = lidos.map((l) => { const ex = acharPecaAlmox(estoque, l.nome, l.codigo); return { ...vazia(), ...l, nome: ex ? ex.nome : l.nome, unidade: ex ? ex.unidade : (l.unidade || "un"), categoria: ex ? ex.categoria : "", codigo: l.codigo || (ex && ex.codigo) || "", local: l.local || (ex && ex.local) || "", maquinaIds: ex ? ex.maquinaIds : undefined }; });
     setLinhas((atual) => [...atual.filter((l) => l.nome.trim() || l.qtd), ...novos]);
     setAviso(`✓ ${novos.length} ${novos.length === 1 ? "item lido" : "itens lidos"}. Confira quantidade e valor antes de dar entrada.`);
   };
@@ -14483,17 +14558,18 @@ function ModalEntradaAlmox({ estoque, veValores, naNuvem, onFechar, onSalvar }) 
             <div style={{ flex: 1 }}><label>Código</label><input value={l.codigo} onChange={(e) => mudar(i, { codigo: e.target.value })} placeholder="opcional" /></div>
             <div style={{ flex: 1 }}><label>Prateleira</label><input value={l.local} onChange={(e) => mudar(i, { local: e.target.value })} placeholder="opcional" /></div>
           </div>
+          <EscolherMaquinasPeca key={l.maqKey || 0} maquinas={maquinas} valor={l.maquinaIds || []} onMudar={(ids) => mudar(i, { maquinaIds: ids, maqAuto: false })} />
         </div>
       ))}
       <button onClick={() => setLinhas([...linhas, vazia()])} style={{ width: "100%", marginTop: 8, background: "#fff", color: C.navy, border: `1.5px dashed ${C.navy}`, borderRadius: 10, padding: 9, fontWeight: 800 }}>+ Outro item</button>
       <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>O custo da peça entra quando ela sai para a máquina, na safra daquele dia. Enquanto está na prateleira, conta como valor parado no estoque.</div>
       <BotaoSalvar disabled={!prontas.length} texto={`Dar entrada em ${prontas.length} ${prontas.length === 1 ? "item" : "itens"}`}
-        onClick={() => onSalvar(prontas.map((l) => ({ nome: l.nome.trim(), qtd: num(l.qtd), unidade: l.unidade, valorUnit: num(l.valorUnit) || null, categoria: l.categoria || categoriaAlmoxDe(l.nome), codigo: String(l.codigo || "").trim(), local: String(l.local || "").trim(), data, nf: nf.trim(), fornecedor: fornecedor.trim(), origem: "manual", custoNaRetirada: true })))} />
+        onClick={() => onSalvar(prontas.map((l) => ({ nome: l.nome.trim(), qtd: num(l.qtd), unidade: l.unidade, valorUnit: num(l.valorUnit) || null, categoria: l.categoria || categoriaAlmoxDe(l.nome), codigo: String(l.codigo || "").trim(), local: String(l.local || "").trim(), data, nf: nf.trim(), fornecedor: fornecedor.trim(), maquinaIds: l.maquinaIds, origem: "manual", custoNaRetirada: true })))} />
     </Modal>
   );
 }
 
-function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar, maquinaInicial }) {
+function ModalSaidaAlmox({ estoque, esgotadas, maquinas, naNuvem, onFechar, onSalvar, maquinaInicial }) {
   const [busca, setBusca] = useState("");
   const [itens, setItens] = useState([]);            // [{chave, qtd}]
   const [maquinaId, setMaquinaId] = useState(maquinaInicial || "");
@@ -14505,7 +14581,12 @@ function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar, maqui
   const [lendo, setLendo] = useState(false);
   const [aviso, setAviso] = useState("");
   const [escolhendo, setEscolhendo] = useState(true);
-  const lista = estoque.filter((e) => !itens.some((i) => i.chave === e.chave) && (!busca.trim() || semAcento(`${e.nome} ${e.codigo} ${e.local}`).includes(semAcento(busca)))).slice(0, 30);
+  const naoEscolhidas = estoque.filter((e) => !itens.some((i) => i.chave === e.chave));
+  const grupos = pecasParaMaquina(naoEscolhidas, maquinaId, busca);
+  const lista = [...grupos.daMaquina, ...grupos.gerais, ...grupos.outras];
+  const maqSel = (maquinas || []).find((m) => m.id === maquinaId) || null;
+  const acabaram = maquinaId ? (esgotadas || []).filter((e) => (e.maquinaIds || []).includes(maquinaId)) : [];
+  const rotDe = (ids) => ids.map((id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? rotuloMaquina(m) : ""; }).filter(Boolean).join(", ");
   const incluir = (e, qtd) => { setItens((l) => (l.some((x) => x.chave === e.chave) ? l : [...l, { chave: e.chave, qtd: qtd != null ? String(qtd) : "1" }])); setBusca(""); setEscolhendo(false); };
   async function lerRequisicao(ev) {
     const f = (ev.target.files || [])[0]; ev.target.value = ""; if (!f) return;
@@ -14556,14 +14637,21 @@ function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar, maqui
       {escolhendo || !itens.length ? (
         <div style={{ marginTop: 6 }}>
           <input autoFocus={!itens.length} value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Procurar peça pelo nome, código ou prateleira" style={{ marginTop: 0 }} />
-          <div style={{ marginTop: 6, maxHeight: 240, overflowY: "auto" }}>
-            {lista.map((e) => (
-              <button key={e.chave} onClick={() => incluir(e)} style={{ width: "100%", textAlign: "left", display: "flex", justifyContent: "space-between", gap: 8, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 10px", marginBottom: 5 }}>
-                <span><b style={{ color: C.navy }}>{e.nome}</b><span style={{ display: "block", fontSize: 11, color: C.cinza }}>{e.categoria}{e.local ? ` · 📍 ${e.local}` : ""}</span></span>
-                <b style={{ color: C.verdeEscuro, whiteSpace: "nowrap" }}>{fmtN(e.saldo)} {e.unidade}</b>
-              </button>
+          <div style={{ marginTop: 6, maxHeight: 320, overflowY: "auto" }}>
+            {[["maq", grupos.daMaquina, maqSel ? `🚜 Peças do ${rotuloMaquina(maqSel)}` : ""], ["ger", grupos.gerais, grupos.daMaquina.length || grupos.outras.length ? "Peças que servem para qualquer máquina" : ""], ["out", grupos.outras, "Peças marcadas para outras máquinas"]].map(([k, l, tit]) => l.length > 0 && (
+              <div key={k}>
+                {tit && <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: 0.5, textTransform: "uppercase", color: k === "maq" ? C.navy : C.cinza, margin: "6px 0 4px" }}>{tit}</div>}
+                {l.slice(0, k === "maq" ? 80 : 30).map((e) => (
+                  <button key={e.chave} onClick={() => incluir(e)} style={{ width: "100%", textAlign: "left", display: "flex", justifyContent: "space-between", gap: 8, background: k === "maq" ? "#EEF4FB" : "#fff", border: `1.5px solid ${k === "maq" ? C.navy : C.borda}`, borderRadius: 10, padding: "8px 10px", marginBottom: 5 }}>
+                    <span><b style={{ color: C.navy }}>{e.nome}</b><span style={{ display: "block", fontSize: 11, color: C.cinza }}>{e.categoria}{e.codigo ? ` · cód. ${e.codigo}` : ""}{e.local ? ` · 📍 ${e.local}` : ""}{k === "out" ? ` · é do(a) ${rotDe(e.maquinaIds)}` : ""}</span></span>
+                    <b style={{ color: C.verdeEscuro, whiteSpace: "nowrap" }}>{fmtN(e.saldo)} {e.unidade}</b>
+                  </button>
+                ))}
+              </div>
             ))}
-            {!lista.length && <div style={{ fontSize: 13, color: C.cinza }}>Nada com esse nome no estoque.</div>}
+            {acabaram.length > 0 && !busca.trim() && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700, margin: "4px 0 6px" }}>Acabou no estoque desta máquina: {acabaram.map((e) => e.nome).join(", ")}.</div>}
+            {!lista.length && <div style={{ fontSize: 13, color: C.cinza }}>{busca.trim() ? "Nada com esse nome no estoque." : "Nenhuma peça com saldo."}</div>}
+            {!busca.trim() && grupos.outras.length === 0 && naoEscolhidas.some((e) => (e.maquinaIds || []).length && !(e.maquinaIds || []).includes(maquinaId)) && <div style={{ fontSize: 11.5, color: C.cinza }}>Peças de outras máquinas aparecem quando você procura pelo nome.</div>}
           </div>
         </div>
       ) : (
