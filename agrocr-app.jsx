@@ -6513,7 +6513,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const almoxPendRef = useRef("");
   const [funcionarios, setFuncionarios] = useState([]);
   const [checklists, setChecklists] = useState([]);   // pegar/devolver máquina
-  const [maquinaQr, setMaquinaQr] = useState(null);   // QR Code do vidro da máquina: abre direto o pegar/devolver dela
+  const [maquinaQr, setMaquinaQr] = useState(null);   // QR Code do vidro da máquina: abre o menu dela
+  const [abrirDaMaquina, setAbrirDaMaquina] = useState(null);   // {tipo: abast|manut|saida, maquinaId, em}
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
@@ -7153,7 +7154,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       )}
 
       {secao === "diesel" && (
-        <SecaoDiesel checklists={checklists} podeApagar={podeApagar} onAbrirInventario={veFinanceiro ? () => { setVoltarPara({ secao: "diesel", rotulo: "Máquinas e diesel" }); setSecao("fin"); setAbaFin("maq"); } : null} fazenda={fazenda} maquinas={maquinas} combustivel={combustivel} manutencoes={manutencoes}
+        <SecaoDiesel abrirDaMaquina={abrirDaMaquina} checklists={checklists} podeApagar={podeApagar} onAbrirInventario={veFinanceiro ? () => { setVoltarPara({ secao: "diesel", rotulo: "Máquinas e diesel" }); setSecao("fin"); setAbaFin("maq"); } : null} fazenda={fazenda} maquinas={maquinas} combustivel={combustivel} manutencoes={manutencoes}
           planoOps={(((custos || []).find((c) => c.ehPlano) || {}).operacional) || []} notas={notas}
           onRemoverCustos={(ids) => { if ((custos || []).some((c) => ids.includes(c.id))) gravar(kCusto(fazenda.id, safra), (custos || []).filter((c) => !ids.includes(c.id)), setCustos, custos); }}
           caminhoes={(colheitas || []).filter((c) => c.tipo === "caminhao")}
@@ -7491,7 +7492,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -14150,8 +14151,9 @@ function consumoAlmoxPorMaquina(movs) {
   return Object.values(r).sort((a, b) => b.valor - a.valor);
 }
 
-function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, consultor, veValores, naNuvem, safra, registrar, onSalvar, onSalvarManut, onLancarCustos, onTirarCustos }) {
-  const [modal, setModal] = useState(null);         // entrada · saida · {tipo:"ajuste", item}
+function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, consultor, veValores, naNuvem, safra, registrar, onSalvar, onSalvarManut, onLancarCustos, onTirarCustos, abrirSaida }) {
+  const [modal, setModal] = useState(abrirSaida ? "saida" : null);         // entrada · saida · {tipo:"ajuste", item}
+  useEffect(() => { if (abrirSaida) setModal("saida"); }, [abrirSaida && abrirSaida.em]);
   const [busca, setBusca] = useState("");
   const [categoria, setCategoria] = useState("");
   const [aberto, setAberto] = useState(null);       // chave do item com histórico aberto
@@ -14309,7 +14311,7 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
       </div>
 
       {modal === "entrada" && <ModalEntradaAlmox estoque={estoque} veValores={veValores} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarEntrada} />}
-      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} />}
+      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} maquinaInicial={abrirSaida ? abrirSaida.maquinaId : ""} />}
       {modal && modal.tipo === "ajuste" && <ModalAjusteAlmox item={modal.item} onFechar={() => setModal(null)} onSalvar={salvarAjuste} />}
     </div>
   );
@@ -14434,10 +14436,10 @@ function ModalEntradaAlmox({ estoque, veValores, naNuvem, onFechar, onSalvar }) 
   );
 }
 
-function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar }) {
+function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar, maquinaInicial }) {
   const [busca, setBusca] = useState("");
   const [itens, setItens] = useState([]);            // [{chave, qtd}]
-  const [maquinaId, setMaquinaId] = useState("");
+  const [maquinaId, setMaquinaId] = useState(maquinaInicial || "");
   const [data, setData] = useState(hojeISO());
   const [horimetro, setHorimetro] = useState("");
   const [servico, setServico] = useState("");
@@ -14546,7 +14548,7 @@ function ModalAjusteAlmox({ item, onFechar, onSalvar }) {
   );
 }
 
-function SecaoDiesel({ checklists, podeApagar, fazenda, maquinas, combustivel, manutencoes, caminhoes, usuario, consultor, registrar, onSalvarComb, onSalvarManut, onLancarCusto, onAbrirInventario, almox, onSalvarAlmox, veValores, naNuvem, safra, onLancarCustos, onTirarCustos, veAlmox, planoOps, notas, onRemoverCustos }) {
+function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas, combustivel, manutencoes, caminhoes, usuario, consultor, registrar, onSalvarComb, onSalvarManut, onLancarCusto, onAbrirInventario, almox, onSalvarAlmox, veValores, naNuvem, safra, onLancarCustos, onTirarCustos, veAlmox, planoOps, notas, onRemoverCustos }) {
   // nota × descarga: notas de diesel destinadas sem descarga ligada, e descargas sem nota
   const notasPend = notasDieselPendentes(notas, combustivel);
   const ligarDescarga = (entrada, notaId) => {
@@ -14557,6 +14559,13 @@ function SecaoDiesel({ checklists, podeApagar, fazenda, maquinas, combustivel, m
   };
   const [aba, setAba] = useState("abast");
   const [modal, setModal] = useState(null);   // "abast" | "entrada" | "manut"
+  // veio do menu da máquina (QR do vidro): abre a janela certa já com a máquina escolhida
+  useEffect(() => {
+    if (!abrirDaMaquina) return;
+    if (abrirDaMaquina.tipo === "saida") { setAba("almox"); setModal(null); }
+    else { setAba(abrirDaMaquina.tipo === "manut" ? "manut" : "abast"); setModal(abrirDaMaquina.tipo); }
+  }, [abrirDaMaquina && abrirDaMaquina.em]);
+  const maqDoMenu = (t) => (abrirDaMaquina && abrirDaMaquina.tipo === t ? abrirDaMaquina.maquinaId : "");
   const [tirando, setTirando] = useState(null);
   const [novoTanque, setNovoTanque] = useState("");
   const [verTanques, setVerTanques] = useState(false);
@@ -14807,11 +14816,11 @@ function SecaoDiesel({ checklists, podeApagar, fazenda, maquinas, combustivel, m
       )}
 
       {aba === "almox" && veAlmox !== false && (
-        <SecaoAlmoxarifado podeApagar={podeApagar} almox={almox} maquinas={maquinas} manutencoes={manutencoes} usuario={usuario} consultor={consultor} veValores={veValores} naNuvem={naNuvem} safra={safra}
+        <SecaoAlmoxarifado abrirSaida={abrirDaMaquina && abrirDaMaquina.tipo === "saida" ? abrirDaMaquina : null} podeApagar={podeApagar} almox={almox} maquinas={maquinas} manutencoes={manutencoes} usuario={usuario} consultor={consultor} veValores={veValores} naNuvem={naNuvem} safra={safra}
           registrar={registrar} onSalvar={onSalvarAlmox} onSalvarManut={onSalvarManut} onLancarCustos={onLancarCustos} onTirarCustos={onTirarCustos} />
       )}
 
-      {modal === "abast" && <ModalAbastecimento maquinas={maquinas} tanques={tanques} caminhoes={caminhoes} usuario={usuario} planoOps={planoOps} talhoes={fazenda.talhoes || []} onFechar={() => setModal(null)}
+      {modal === "abast" && <ModalAbastecimento maquinaInicial={maqDoMenu("abast")} maquinas={maquinas} tanques={tanques} caminhoes={caminhoes} usuario={usuario} planoOps={planoOps} talhoes={fazenda.talhoes || []} onFechar={() => setModal(null)}
         onSalvar={(c) => { onSalvarComb([...(combustivel || []), { id: idNovo(), tipo: "abastecimento", ...c }]); registrar && registrar("Abastecimento", `${c.maquinaId ? nomeMaq(c.maquinaId) : c.veiculo} · ${fmtN(c.litros)} L`); setModal(null); }} />}
       {modal === "transf" && <ModalTransferenciaDiesel tanques={tanques} saldoDoTanque={saldoDoTanque} usuario={usuario} onFechar={() => setModal(null)}
         onCadastrarTanque={(nome) => { const id = idNovo(); onSalvarComb([...(combustivel || []), { id, tipo: "tanque", nome, quem: (usuario && usuario.nomeUsuario) || "" }]); registrar && registrar("Tanque cadastrado", nome); return id; }}
@@ -14828,14 +14837,14 @@ function SecaoDiesel({ checklists, podeApagar, fazenda, maquinas, combustivel, m
           });
           setModal(null);
         }} />}
-      {modal === "manut" && <ModalManutencao maquinas={maquinas} usuario={usuario} onFechar={() => setModal(null)}
+      {modal === "manut" && <ModalManutencao maquinaInicial={maqDoMenu("manut")} maquinas={maquinas} usuario={usuario} onFechar={() => setModal(null)}
         onSalvar={(c) => { onSalvarManut([...(manutencoes || []), { id: idNovo(), ...c }]); registrar && registrar("Manutenção registrada", `${nomeMaq(c.maquinaId)} · ${c.servico}`); setModal(null); }} />}
     </div>
   );
 }
 
-function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, onSalvar, planoOps, talhoes }) {
-  const [maquinaId, setMaquinaId] = useState("");
+function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, onSalvar, planoOps, talhoes, maquinaInicial }) {
+  const [maquinaId, setMaquinaId] = useState(maquinaInicial || "");
   // opcional: o que a máquina está fazendo e onde — liga o diesel ao planejamento operacional
   const [servicoSel, setServicoSel] = useState("");   // id da operação planejada | "__outro__" | ""
   const [servicoLivre, setServicoLivre] = useState("");
@@ -15121,8 +15130,8 @@ function ModalEntradaDiesel({ tanques, usuario, onFechar, onSalvar, notasPendent
   );
 }
 
-function ModalManutencao({ maquinas, usuario, onFechar, onSalvar }) {
-  const [maquinaId, setMaquinaId] = useState("");
+function ModalManutencao({ maquinas, usuario, onFechar, onSalvar, maquinaInicial }) {
+  const [maquinaId, setMaquinaId] = useState(maquinaInicial || "");
   const [data, setData] = useState(hojeISO());
   const [horimetro, setHorimetro] = useState("");
   const [servico, setServico] = useState("");
@@ -23362,7 +23371,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
         <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Imprimir as etiquetas</button>
         <BotaoPdfWhats compacto nome={`etiquetas-qr-${fazenda.nome}`} titulo={`Etiquetas QR das máquinas · ${fazenda.nome}`} alvo={() => folha.current} />
       </div>
-      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Imprima, recorte e cole cada etiqueta no vidro ou no painel da máquina (de preferência com plástico por cima). O operador aponta a câmera do celular: abre direto o pegar ou o devolver daquela máquina.</div>
+      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Imprima, recorte e cole cada etiqueta no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
       <div ref={folha} className="imprimivel" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, background: "#fff", padding: 8 }}>
         {(maquinas || []).map((m) => (
           <div key={m.id} style={{ border: "2px dashed #9AA7B4", borderRadius: 12, padding: 12, textAlign: "center", breakInside: "avoid", background: "#fff" }}>
@@ -23371,7 +23380,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
             <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{[m.tipo, fazenda.nome].filter(Boolean).join(" · ")}</div>
             <div style={{ display: "flex", justifyContent: "center" }}><QRCodeSvg texto={linkDaMaquina(fazenda.id, m.id)} tam={170} /></div>
             <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 13.5, marginTop: 6 }}>🚜 Aponte a câmera do celular</div>
-            <div style={{ fontSize: 11.5, color: C.navyEscuro }}>para PEGAR ou DEVOLVER esta máquina · checklist e foto do horímetro</div>
+            <div style={{ fontSize: 11.5, color: C.navyEscuro }}>pegar ou devolver · abastecer · peças · manutenção</div>
           </div>
         ))}
         {(maquinas || []).length === 0 && <div style={{ color: C.cinza, padding: 20 }}>Nenhuma máquina cadastrada.</div>}
@@ -23380,15 +23389,16 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
   );
 }
 
-function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito }) {
+function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel }) {
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
   const [etiquetas, setEtiquetas] = useState(false);
-  // veio do QR Code do vidro: máquina livre → pegar; em uso → devolver
+  const [menuMaq, setMenuMaq] = useState(null);   // id da máquina do QR (menu com pegar/abastecer/peça/manutenção)
+  // veio do QR Code do vidro: com acesso a Máquinas e diesel, abre o menu da máquina; no acesso do campo, direto o pegar/devolver
+  const pegarOuDevolver = (id) => { const uso = (situacaoMaquinas(checklists)[id] || {}).emUso; setMenuMaq(null); setForm(uso ? { tipo: "devolver", saida: uso } : { tipo: "pegar", maquinaInicial: id }); };
   useEffect(() => {
     if (!maquinaQr || !maquinaQr.id) return;
-    const uso = (situacaoMaquinas(checklists)[maquinaQr.id] || {}).emUso;
-    setEtiquetas(false);
-    setForm(uso ? { tipo: "devolver", saida: uso } : { tipo: "pegar", maquinaInicial: maquinaQr.id });
+    setEtiquetas(false); setForm(null);
+    if (onAbrirDiesel && !restrito) setMenuMaq(maquinaQr.id); else pegarOuDevolver(maquinaQr.id);
   }, [maquinaQr && maquinaQr.em]);
   const [filtroMaq, setFiltroMaq] = useState("");
   const [aberto, setAberto] = useState(null);
@@ -23403,6 +23413,31 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
     setForm(null);
   };
   if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} />;
+  if (menuMaq && !form) {
+    const m = (maquinas || []).find((x) => x.id === menuMaq);
+    const uso = (situacaoMaquinas(checklists)[menuMaq] || {}).emUso;
+    const botao = (ico, tit, sub, cor, acao) => (
+      <button onClick={acao} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left", padding: "14px 14px", borderRadius: 14, background: cor || "#fff", border: cor ? "none" : `1.5px solid ${C.borda}`, marginBottom: 8 }}>
+        <span style={{ fontSize: 30, flex: "none" }}>{ico}</span>
+        <span><b style={{ fontSize: 17, color: cor ? "#fff" : C.navy }}>{tit}</b><br /><span style={{ fontSize: 12.5, color: cor ? "#E6F2DD" : C.cinza }}>{sub}</span></span>
+      </button>
+    );
+    return (
+      <div>
+        <button onClick={() => setMenuMaq(null)} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy, marginBottom: 10 }}>← Voltar</button>
+        <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: "12px 14px", marginBottom: 10 }}>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 19 }}>🚜 {m ? rotuloMaquina(m) : "Máquina não encontrada"}</div>
+          <div style={{ fontSize: 13, color: uso ? "#7A5C00" : C.verdeEscuro, fontWeight: 700 }}>{!m ? "Esta etiqueta é de uma máquina que saiu do cadastro." : uso ? `Em uso com ${uso.quem} desde ${fmtD(uso.dia)} ${uso.hora}` : `Livre${m.tipo ? ` · ${m.tipo}` : ""}`}</div>
+        </div>
+        {m && (<>
+          {botao(uso ? "↩" : "🚜", uso ? "Devolver a máquina" : "Pegar a máquina", "Checklist, horímetro com foto e fotos", C.verde, () => pegarOuDevolver(m.id))}
+          {botao("⛽", "Abastecer", "Litros, horímetro e de qual tanque", null, () => onAbrirDiesel("abast", m.id))}
+          {botao("📦", "Retirar peça, óleo ou filtro", "Sai do almoxarifado para esta máquina", null, () => onAbrirDiesel("saida", m.id))}
+          {botao("🔧", "Lançar manutenção", "Serviço feito, horímetro e próxima revisão", null, () => onAbrirDiesel("manut", m.id))}
+        </>)}
+      </div>
+    );
+  }
   if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinaInicial={form.maquinaInicial} quemFixo={restrito} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={restrito ? [] : funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
   const linhaRegistro = (rotulo, c) => {
     if (!c) return null;
