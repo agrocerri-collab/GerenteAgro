@@ -6974,7 +6974,13 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "inicio" && <FaixaAvisos naNuvem={naNuvem} />}
       {secao === "inicio" && mostrar("visitas") && <AvisoVisitaAndamento fazenda={fazenda} onAbrir={() => { ABRIR_VISITA.fid = fazenda.id; setSecao("visitas"); }} />}
       {secao === "inicio" && (
-        <PainelHoje estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
+        <PainelHoje avisosMaquinas={(() => { if (!mostrar("diesel")) return null; try {
+          const dm = { checklists, combustivel, manutencoes }, vencidas = [], perto = [];
+          for (const m of maquinas || []) { const r = revisaoDaMaquina(m.id, dm); const nome = rotuloMaquina(m);
+            if (r.vencida) vencidas.push({ nome, texto: r.falta != null && r.falta <= 0 ? `${nome}: passou ${fmtN(-r.falta)} h do alvo (${fmtN(r.prox.proximoHorimetro)} h)` : `${nome}: data era ${fmtD(r.prox.proximaData)}` });
+            else if (r.perto) perto.push({ nome, texto: `${nome}: faltam ${fmtN(r.falta)} h` }); }
+          return { vencidas, perto, problemas: problemasAbertos(checklists) };
+        } catch (e) { return null; } })()} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
       {secao === "fungicidas" && <SecaoFungicidas fazenda={fazenda} apls={apls} lavoura={lavoura} consultor={consultor || podeCad} onAtualizarFazenda={onAtualizarFazenda} irPara={(sec, mod) => { setSecao(sec); setModulo(mod || null); }} />}
@@ -7498,7 +7504,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -9013,10 +9019,17 @@ function TempoAgora({ fazenda, kml }) {
   );
 }
 
-function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque }) {
+function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas }) {
   const hoje = hojeISO();
   const hojeMs = Date.now();
   const linhas = [];
+  // máquinas: troca vencida / perto e problemas do checklist em aberto
+  if (avisosMaquinas) {
+    const { vencidas, perto, problemas } = avisosMaquinas;
+    if (vencidas.length) linhas.push({ cor: C.vermelho, icone: "🚜", titulo: `Troca/revisão vencida: ${vencidas.map((x) => x.nome).join(", ")}`, sub: vencidas.slice(0, 2).map((x) => x.texto).join(" · "), ir: () => irPara("diesel") });
+    if (perto.length) linhas.push({ cor: C.amarelo, icone: "🚜", titulo: `Troca em até 30 h: ${perto.map((x) => x.nome).join(", ")}`, sub: perto.slice(0, 2).map((x) => x.texto).join(" · "), ir: () => irPara("diesel") });
+    if (problemas.length) linhas.push({ cor: C.amarelo, icone: "🚜", titulo: `${problemas.length} problema${problemas.length === 1 ? "" : "s"} de máquina em aberto`, sub: problemas.slice(0, 2).map((p) => `${p.maquinaNome}: ${p.nome}${p.obs.length ? ` (${p.obs[p.obs.length - 1]})` : ""}`).join(" · "), ir: () => irPara("checklist") });
+  }
   // produto com validade vencida ou a menos de 60 dias, e que ainda tem saldo na fazenda
   const vencendo = (estoque || []).map((l) => ({ l, sv: situacaoValidade(l.validade, hoje) })).filter((x) => x.sv && x.sv.nivel !== "ok" && (x.l.entregue - x.l.usado + x.l.ajuste) > 0);
   if (vencendo.length) {
@@ -14693,6 +14706,46 @@ function ModalAjusteAlmox({ item, onFechar, onSalvar }) {
   );
 }
 
+function CustoHoraMaquinas({ maquinas, dados }) {
+  const [periodo, setPeriodo] = useState("365");
+  const desde = periodo === "tudo" ? "" : diaLocal(new Date(Date.now() - Number(periodo) * 86400000));
+  const linhas = custoPorHoraMaquinas(maquinas, dados, desde);
+  const semHoras = linhas.filter((l) => !(l.horas > 0));
+  const precoL = linhas.length ? linhas[0].precoL : precoMedioDiesel(dados.combustivel || []);
+  const total = linhas.reduce((s, l) => s + l.total, 0);
+  const cel = (rot, v, forte) => <div style={{ minWidth: 0 }}><div style={{ fontSize: 10.5, color: C.cinza, fontWeight: 700 }}>{rot}</div><div style={{ fontSize: forte ? 15 : 13, fontWeight: forte ? 900 : 700, color: C.navy, fontVariantNumeric: "tabular-nums" }}>{v}</div></div>;
+  return (
+    <div>
+      <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 14px", marginBottom: 10 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>💰 Quanto custa a hora de cada máquina</div>
+        <div style={{ fontSize: 12, color: C.cinza, marginTop: 2 }}>Diesel (litros × preço médio{precoL > 0 ? ` de ${fmtMoeda(precoL)}/L` : ""}) + peças do almoxarifado + serviços que vieram por nota fiscal, divididos pelas horas trabalhadas (diferença do horímetro no período). Moto: por km.</div>
+        <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+          {[["90", "90 dias"], ["365", "12 meses"], ["tudo", "Tudo"]].map(([id, r]) => <button key={id} onClick={() => setPeriodo(id)} style={{ flex: 1, padding: "8px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13, background: periodo === id ? C.navy : "#fff", color: periodo === id ? "#fff" : C.navyEscuro, border: `1.5px solid ${periodo === id ? C.navy : C.borda}` }}>{r}</button>)}
+        </div>
+        {precoL <= 0 && <div style={{ fontSize: 12, color: C.amarelo, fontWeight: 700, marginTop: 6 }}>Sem preço do diesel: lance o valor nas entradas de diesel para o diesel entrar na conta.</div>}
+      </div>
+      {!linhas.length && <Vazio icone="trator" titulo="Ainda sem dados no período" texto="O custo aparece quando houver abastecimentos, peças retiradas ou serviços por nota para as máquinas, e o horímetro anotado no checklist ou no abastecimento." />}
+      {linhas.length > 0 && <div style={{ fontSize: 12.5, color: C.navyEscuro, fontWeight: 800, marginBottom: 6 }}>Total no período: {fmtMoeda(total)}</div>}
+      {linhas.map((l) => (
+        <div key={l.maquina.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${l.porHora != null ? C.navy : C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <b style={{ color: C.navy, fontSize: 14.5 }}>{rotuloMaquina(l.maquina)}</b>
+            <span style={{ fontWeight: 900, fontSize: 18, color: l.porHora != null ? C.navy : C.cinza, whiteSpace: "nowrap" }}>{l.porHora != null ? `${fmtMoeda(l.porHora)}/${l.un}` : "sem horímetro"}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(84px, 1fr))", gap: 6, marginTop: 6 }}>
+            {cel(l.un === "km" ? "Rodou" : "Horas", l.horas != null ? `${fmtN(l.horas)} ${l.un}` : "—")}
+            {cel("Diesel", `${fmtMoeda(l.diesel)}${l.litrosHora != null ? ` · ${fmtN(l.litrosHora)} L/${l.un}` : ""}`)}
+            {cel("Peças", fmtMoeda(l.pecas))}
+            {cel("Serviços", fmtMoeda(l.servicos))}
+            {cel("Total", fmtMoeda(l.total), true)}
+          </div>
+        </div>
+      ))}
+      {semHoras.length > 0 && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>"Sem horímetro": precisa de pelo menos duas leituras no período (no pegar/devolver, no abastecimento ou na manutenção) para dividir por hora.</div>}
+    </div>
+  );
+}
+
 function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas, combustivel, manutencoes, caminhoes, usuario, consultor, registrar, onSalvarComb, onSalvarManut, onLancarCusto, onAbrirInventario, almox, onSalvarAlmox, veValores, naNuvem, safra, onLancarCustos, onTirarCustos, veAlmox, planoOps, notas, onRemoverCustos }) {
   // nota × descarga: notas de diesel destinadas sem descarga ligada, e descargas sem nota
   const notasPend = notasDieselPendentes(notas, combustivel);
@@ -14777,7 +14830,7 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
         </button>
       )}
       <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-        {[["abast", "⛽ Abastecimento"], ["manut", "🔧 Manutenção"], ...(veAlmox === false ? [] : [["almox", "📦 Almoxarifado"]])].map(([id, rot]) => (
+        {[["abast", "⛽ Abastecimento"], ["manut", "🔧 Manutenção"], ...(veAlmox === false ? [] : [["almox", "📦 Almoxarifado"]]), ...(veValores ? [["custo", "💰 Custo/hora"]] : [])].map(([id, rot]) => (
           <button key={id} onClick={() => setAba(id)} style={{
             flex: 1, padding: "10px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13,
             background: aba === id ? C.navy : "#fff", color: aba === id ? "#fff" : C.cinza,
@@ -14926,18 +14979,21 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
           </button>
           {(maquinas || []).map((m) => {
             const doM = (manutencoes || []).filter((x) => x.maquinaId === m.id).sort((a, b) => (a.data || "").localeCompare(b.data || ""));
-            const prox = proximaDe(m.id);
-            const hAtual = horimetroDe(m.id);
-            const falta = prox && hAtual > 0 ? num(prox.proximoHorimetro) - hAtual : null;
+            const rv = revisaoDaMaquina(m.id, { checklists, combustivel, manutencoes });
+            const prox = rv.prox;
+            const hAtual = rv.hAtual || horimetroDe(m.id);
+            const falta = rv.falta;
             return (
               <div key={m.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 14px", marginBottom: 8 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <b style={{ color: C.navy }}>{m.nome}</b>
-                  <span style={{ fontSize: 11, color: C.cinza }}>{hAtual > 0 ? `horímetro ${fmtN(hAtual)} h` : ""}</span>
+                  <b style={{ color: C.navy }}>{rotuloMaquina(m)}</b>
+                  <span style={{ fontSize: 11, color: C.cinza }}>{hAtual > 0 ? `${ehMoto(m) ? "km" : "horímetro"} ${fmtN(hAtual)}${ehMoto(m) ? "" : " h"}` : ""}</span>
                 </div>
                 {prox && (
-                  <div style={{ fontSize: 12, marginTop: 2, fontWeight: 700, color: falta != null && falta <= 0 ? C.vermelho : falta != null && falta <= 30 ? C.amarelo : C.verdeEscuro }}>
+                  <div style={{ fontSize: 12, marginTop: 2, fontWeight: 700, color: rv.vencida ? C.vermelho : falta != null && falta <= 30 ? C.amarelo : C.verdeEscuro }}>
                     {falta != null && falta <= 0 ? `⚠ TROCA VENCIDA — alvo era ${fmtN(prox.proximoHorimetro)} h`
+                      : rv.dataVencida ? `⚠ REVISÃO VENCIDA — data era ${fmtD(prox.proximaData)}`
+                      : !num(prox.proximoHorimetro) ? `Próxima revisão: ${fmtD(prox.proximaData)}`
                       : `Próxima troca: ${fmtN(prox.proximoHorimetro)} h${falta != null ? ` (faltam ${fmtN(falta)} h)` : ""}${prox.proximaData ? ` · ou ${fmtD(prox.proximaData)}` : ""}`}
                   </div>
                 )}
@@ -14959,6 +15015,8 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
           )}
         </div>
       )}
+
+      {aba === "custo" && veValores && <CustoHoraMaquinas maquinas={maquinas} dados={{ checklists, combustivel, manutencoes, almox }} />}
 
       {aba === "almox" && veAlmox !== false && (
         <SecaoAlmoxarifado abrirSaida={abrirDaMaquina && abrirDaMaquina.tipo === "saida" ? abrirDaMaquina : null} podeApagar={podeApagar} almox={almox} maquinas={maquinas} manutencoes={manutencoes} usuario={usuario} consultor={consultor} veValores={veValores} naNuvem={naNuvem} safra={safra}
@@ -23404,9 +23462,64 @@ function usosDasMaquinas(checklists) {
     return { pegar: p, devolver: v, horas, km, problemasSaida: probs(p), problemasVolta: probs(v), naoObservadosSaida: naoObs(p), naoObservadosVolta: naoObs(v) };
   }).sort((a, b) => String(b.pegar.em || "").localeCompare(String(a.pegar.em || "")));
 }
+// ---- máquinas num ciclo só ----
+// leituras do medidor (horímetro; moto = km) vindas do checklist, dos abastecimentos e das manutenções
+function leiturasDaMaquina(mid, d) {
+  const out = [];
+  for (const c of (d && d.checklists) || []) if (c && c.maquinaId === mid && (c.tipo === "pegar" || c.tipo === "devolver")) { const v = c.km != null ? num(c.km) : num(c.horimetro); if (v > 0) out.push({ data: c.dia || String(c.em || "").slice(0, 10), v }); }
+  for (const c of (d && d.combustivel) || []) if (c && c.tipo === "abastecimento" && c.maquinaId === mid && num(c.horimetro) > 0) out.push({ data: c.data || "", v: num(c.horimetro) });
+  for (const m of (d && d.manutencoes) || []) if (m && m.maquinaId === mid && num(m.horimetro) > 0) out.push({ data: m.data || "", v: num(m.horimetro) });
+  return out;
+}
+// próxima troca/revisão: a última manutenção com alvo (horímetro ou data); vencida quando passou de um dos dois
+function revisaoDaMaquina(mid, d, hoje) {
+  const ms = ((d && d.manutencoes) || []).filter((m) => m && m.maquinaId === mid && (num(m.proximoHorimetro) > 0 || m.proximaData)).sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")));
+  const prox = ms.length ? ms[ms.length - 1] : null;
+  const hAtual = leiturasDaMaquina(mid, d).reduce((mx, l) => Math.max(mx, l.v), 0);
+  const falta = prox && num(prox.proximoHorimetro) > 0 && hAtual > 0 ? Math.round((num(prox.proximoHorimetro) - hAtual) * 10) / 10 : null;
+  const dataVencida = !!(prox && prox.proximaData && prox.proximaData < (hoje || diaLocal()));
+  const vencida = !!prox && ((falta != null && falta <= 0) || dataVencida);
+  return { prox, hAtual, falta, dataVencida, vencida, perto: !!prox && !vencida && falta != null && falta <= 30 };
+}
+// problema marcado no checklist fica em aberto até alguém dar "resolvido" (registro à parte, tipo "resolvido")
+function problemasAbertos(checklists) {
+  const lista = checklists || [];
+  const resolvidoEm = {};
+  for (const c of lista) if (c && c.tipo === "resolvido") { const k = c.maquinaId + "|" + c.item; if (String(c.em || "") > String(resolvidoEm[k] || "")) resolvidoEm[k] = c.em; }
+  const g = {};
+  const ordem = lista.filter((c) => c && (c.tipo === "pegar" || c.tipo === "devolver") && c.maquinaId).slice().sort((a, b) => String(a.em || "").localeCompare(String(b.em || "")));
+  for (const c of ordem) for (const [item, st] of Object.entries(c.itens || {})) {
+    const k = c.maquinaId + "|" + item;
+    if (String(c.em || "") <= String(resolvidoEm[k] || "")) continue;
+    if (st === "problema") {
+      const x = g[k] || (g[k] = { chave: k, maquinaId: c.maquinaId, maquinaNome: c.maquinaNome || "", item, nome: nomeItemChecklist(item), desde: c, ultimo: c, vezes: 0, obs: [], okDepois: false });
+      x.ultimo = c; x.vezes++; x.okDepois = false; if (c.maquinaNome) x.maquinaNome = c.maquinaNome;
+      const o = String((c.itensObs || {})[item] || "").trim(); if (o && !x.obs.includes(o)) x.obs.push(o);
+    } else if (st === "ok" && g[k]) g[k].okDepois = true;
+  }
+  return Object.values(g).sort((a, b) => String(a.desde.em || "").localeCompare(String(b.desde.em || "")));
+}
+// custo por hora de cada máquina no período: diesel (litros × preço médio) + peças do almoxarifado (custo médio) +
+// serviços que vieram de nota fiscal; horas = maior − menor leitura do horímetro no período (moto: R$/km)
+function custoPorHoraMaquinas(maquinas, d, desde) {
+  const dd = desde || "";
+  const precoL = precoMedioDiesel((d && d.combustivel) || []);
+  const est = {}; for (const it of estoqueAlmoxarifado((d && d.almox) || [])) est[it.chave] = it;
+  return (maquinas || []).map((m) => {
+    const lt = leiturasDaMaquina(m.id, d).filter((l) => String(l.data || "") >= dd);
+    const vs = lt.map((l) => l.v);
+    const horas = vs.length >= 2 ? Math.round((Math.max(...vs) - Math.min(...vs)) * 10) / 10 : null;
+    const litros = ((d && d.combustivel) || []).filter((c) => c.tipo === "abastecimento" && c.maquinaId === m.id && String(c.data || "") >= dd).reduce((s, c) => s + num(c.litros), 0);
+    const diesel = Math.round(litros * precoL * 100) / 100;
+    const pecas = Math.round(((d && d.almox) || []).filter((x) => x.tipo === "saida" && x.maquinaId === m.id && String(x.data || "") >= dd).reduce((s, x) => { const it = est[chaveAlmox(x.nome, x.unidade)]; return s + num(x.qtd) * (it ? it.custoMedio : 0); }, 0) * 100) / 100;
+    const servicos = Math.round(((d && d.manutencoes) || []).filter((x) => x.maquinaId === m.id && x.origem !== "almoxarifado" && num(x.valor) > 0 && String(x.data || "") >= dd).reduce((s, x) => s + num(x.valor), 0) * 100) / 100;
+    const total = Math.round((diesel + pecas + servicos) * 100) / 100;
+    return { maquina: m, un: ehMoto(m) ? "km" : "h", horas, litros, diesel, pecas, servicos, total, porHora: horas > 0 ? Math.round((total / horas) * 100) / 100 : null, litrosHora: horas > 0 && litros > 0 ? Math.round((litros / horas) * 10) / 10 : null, precoL };
+  }).filter((x) => x.total > 0 || x.horas > 0).sort((a, b) => b.total - a.total);
+}
 const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...ITENS_SEM_MOTOR, ...ITENS_MOTO, ...Object.values(ITENS_POR_TIPO).flat(), ...ITENS_LEGADO].find((x) => x[0] === k) || [k, k])[1];
 
-function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar, maquinaInicial, quemFixo }) {
+function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar, maquinaInicial, quemFixo, abertos, revisaoDe }) {
   const devolvendo = tipo === "devolver";
   const [maquinaId, setMaquinaId] = useState(saida ? saida.maquinaId : (maquinaInicial || ""));
   const [quem, setQuem] = useState(saida ? saida.quem : ((usuario && usuario.nomeUsuario) || ""));
@@ -23468,6 +23581,19 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
           })}
         </div>
       </>)}
+
+      {(() => {
+        const mid = maquinaId; if (!mid) return null;
+        const ab = (abertos || []).filter((p) => p.maquinaId === mid);
+        const rv = revisaoDe ? revisaoDe(mid) : null;
+        if (!ab.length && !(rv && rv.vencida)) return null;
+        return (
+          <div style={{ background: "#FFF0F0", border: `1.5px solid ${C.vermelho}`, borderRadius: 10, padding: "8px 10px", marginTop: 10 }}>
+            {rv && rv.vencida && <div style={{ fontSize: 13.5, fontWeight: 900, color: C.vermelho }}>🔧 Troca/revisão VENCIDA{rv.falta != null && rv.falta <= 0 ? ` — alvo era ${fmtN(rv.prox.proximoHorimetro)} h, está com ${fmtN(rv.hAtual)} h` : rv.prox.proximaData ? ` desde ${fmtD(rv.prox.proximaData)}` : ""}. Avise o encarregado.</div>}
+            {ab.length > 0 && <div style={{ fontSize: 13, fontWeight: 800, color: "#8A1F1F", marginTop: rv && rv.vencida ? 4 : 0 }}>⚠ Já avisado e ainda não resolvido: {ab.map((p) => `${p.nome}${p.obs.length ? ` (${p.obs[p.obs.length - 1]})` : ""} desde ${fmtD(p.desde.dia)}`).join(" · ")}</div>}
+          </div>
+        );
+      })()}
 
       {titulo(++n, devolvendo ? "Quem está devolvendo?" : "Quem vai usar?")}
       {quemFixo ? <div style={{ fontSize: 15, fontWeight: 800, color: C.navy, padding: "6px 0" }}>{quem}</div>
@@ -23623,7 +23749,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
   );
 }
 
-function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel }) {
+function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut }) {
   const acoes = acoesDiesel || ["abast", "saida", "manut"];
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
   const [etiquetas, setEtiquetas] = useState(false);
@@ -23638,6 +23764,22 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
   const [filtroMaq, setFiltroMaq] = useState("");
   const [aberto, setAberto] = useState(null);
   const [soPendentes, setSoPendentes] = useState(false);
+  const [resolvendo, setResolvendo] = useState(null);   // {chave, obs, naManut}
+  const [verProblemas, setVerProblemas] = useState(true);
+  const abertos = problemasAbertos(checklists);
+  const dadosMaq = { checklists, combustivel, manutencoes };
+  const revisaoDe = manutencoes ? (mid) => revisaoDaMaquina(mid, dadosMaq) : null;
+  const resolver = (p, obs, naManut) => {
+    const agora = new Date();
+    const rec = { id: idNovo(), tipo: "resolvido", maquinaId: p.maquinaId, maquinaNome: p.maquinaNome, item: p.item, obs: String(obs || "").trim(), quem: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "", em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora) };
+    onSalvar([...(checklists || []), rec]);
+    if (naManut && onSalvarManut) {
+      const h = leiturasDaMaquina(p.maquinaId, dadosMaq).reduce((mx, l) => Math.max(mx, l.v), 0);
+      onSalvarManut([...(manutencoes || []), { id: idNovo(), maquinaId: p.maquinaId, data: diaLocal(agora), horimetro: h || null, servico: `${p.nome}: ${rec.obs || "resolvido"} (problema avisado no checklist${p.obs.length ? ` — ${p.obs.join("; ")}` : ""})`, oleos: null, proximoHorimetro: null, proximaData: null, quem: rec.quem, origem: "checklist" }]);
+    }
+    registrar && registrar("Problema de máquina resolvido", `${p.maquinaNome} · ${p.nome}${rec.obs ? ` · ${rec.obs}` : ""}`);
+    setResolvendo(null);
+  };
   const sit = situacaoMaquinas(checklists);
   const confs = conferenciasDe(checklists);
   const podeConferir = !restrito;
@@ -23686,7 +23828,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       </div>
     );
   }
-  if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinaInicial={form.maquinaInicial} quemFixo={restrito} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={restrito ? [] : funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
+  if (form) return <FormChecklist abertos={abertos} revisaoDe={revisaoDe} tipo={form.tipo} saida={form.saida} maquinaInicial={form.maquinaInicial} quemFixo={restrito} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={restrito ? [] : funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
   const linhaRegistro = (rotulo, c) => {
     if (!c) return null;
     const probs = Object.entries(c.itens || {}).filter(([, st]) => st === "problema").map(([k]) => nomeItemChecklist(k) + ((c.itensObs || {})[k] ? ` (${c.itensObs[k]})` : ""));
@@ -23709,6 +23851,33 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       {restrito && onAbrirDiesel && acoes.includes("abast") && <button onClick={() => onAbrirDiesel("abast", "")} style={{ width: "100%", padding: 14, background: "#fff", color: C.navy, border: `2px solid ${C.navy}`, borderRadius: 14, fontWeight: 900, fontSize: 16, marginBottom: 10 }}>⛽ Abastecer uma máquina</button>}
       {podeEtiquetas && !restrito && <button onClick={() => setEtiquetas(true)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 12, fontWeight: 800, fontSize: 14, marginBottom: 10 }}>🏷️ Etiquetas com QR Code para colar nas máquinas</button>}
 
+      {!restrito && abertos.length > 0 && (
+        <div style={{ background: "#fff", border: `1.5px solid ${C.vermelho}`, borderRadius: 12, padding: "10px 12px", marginBottom: 12 }}>
+          <button onClick={() => setVerProblemas(!verProblemas)} style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontWeight: 900, color: C.vermelho, fontSize: 15 }}>🔧 {abertos.length} problema{abertos.length === 1 ? "" : "s"} em aberto para a oficina</span>
+            <span style={{ color: C.cinza, fontSize: 12 }}>{verProblemas ? "▴" : "▾"}</span>
+          </button>
+          {verProblemas && abertos.map((p) => (
+            <div key={p.chave} style={{ borderTop: `1px solid ${C.fundo}`, padding: "8px 0 4px", marginTop: 6 }}>
+              <div style={{ fontSize: 13.5, color: C.navyEscuro }}><b>{p.maquinaNome}</b> · <b style={{ color: C.vermelho }}>{p.nome}</b>{p.obs.length ? `: ${p.obs.join("; ")}` : ""}</div>
+              <div style={{ fontSize: 12, color: C.cinza }}>avisado por {p.desde.quem} em {fmtD(p.desde.dia)}{p.vezes > 1 ? ` · avisado ${p.vezes} vezes (último: ${p.ultimo.quem}, ${fmtD(p.ultimo.dia)})` : ""}{p.okDepois ? " · no último checklist marcaram ok" : ""}</div>
+              {resolvendo && resolvendo.chave === p.chave ? (
+                <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", marginTop: 6 }}>
+                  <label style={{ marginTop: 0 }}>O que foi feito?</label>
+                  <input value={resolvendo.obs} onChange={(e) => setResolvendo({ ...resolvendo, obs: e.target.value })} placeholder="Ex.: calibrado / trocado o pneu" style={{ marginTop: 0 }} />
+                  {onSalvarManut && <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, marginTop: 6 }}><input type="checkbox" checked={resolvendo.naManut} onChange={(e) => setResolvendo({ ...resolvendo, naManut: e.target.checked })} style={{ width: 18, height: 18, marginTop: 0 }} /> Registrar na manutenção da máquina</label>}
+                  <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                    <button onClick={() => setResolvendo(null)} style={{ flex: 1, padding: 10, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>Cancelar</button>
+                    <button onClick={() => resolver(p, resolvendo.obs, resolvendo.naManut)} style={{ flex: 2, padding: 10, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900 }}>✓ Resolvido</button>
+                  </div>
+                </div>
+              ) : (
+                <button onClick={() => setResolvendo({ chave: p.chave, obs: "", naManut: !!onSalvarManut })} style={{ marginTop: 4, padding: "7px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 9, fontWeight: 900, fontSize: 13 }}>✓ Resolver</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {emUso.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 6 }}>Em uso agora</div>
