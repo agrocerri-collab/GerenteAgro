@@ -179,6 +179,27 @@ async function quemChama(req, appGerenteAgro) {
 }
 const publico = (c) => ({ apelido: c.apelido || "", nome: c.nome || "", doc: c.doc || "", validade: c.validade || "", fazendaPadrao: c.fazendaPadrao || "", ultimaBusca: c.ultimaBusca || null, ultimoStatus: c.ultimoStatus || "", totalNotas: c.totalNotas || 0, ultNSU: c.ultNSU || "0", proximaBuscaApos: c.proximaBuscaApos || null, uf: c.uf || UF_PADRAO });
 
+// ---------- vários certificados na mesma conta (fazenda com vários sócios, Daniel 23/12/2026) ----------
+// O 1º continua em certificados/{uid} ("principal"); os outros em certificados/{uid}--{id}, com dono = uid.
+// A SEFAZ só entrega as notas do CPF/CNPJ dono do certificado — cada sócio precisa do dele.
+const idDoCert = (uid, certId) => (!certId || certId === "principal" || certId === uid ? uid : `${uid}--${String(certId).replace(/[^A-Za-z0-9_-]/g, "")}`);
+const idPublico = (uid, docId) => (docId === uid ? "principal" : String(docId).slice(uid.length + 2));
+async function certificadosDaConta(db, uid) {
+  const out = [];
+  const p = await db.collection("certificados").doc(uid).get();
+  if (p.exists) out.push(p);
+  const q = await db.collection("certificados").where("dono", "==", uid).get();
+  for (const d of q.docs) if (d.id !== uid) out.push(d);
+  return out;
+}
+// certificado de um CPF/CNPJ (ciência da nota, emissão): o do documento; senão o principal; senão o primeiro
+async function certificadoDoDoc(db, uid, doc) {
+  const lista = await certificadosDaConta(db, uid);
+  const d = String(doc || "").replace(/\D/g, "");
+  return (d && lista.find((c) => String(c.data().doc || "").replace(/\D/g, "") === d)) || lista.find((c) => c.id === uid) || lista[0] || null;
+}
+const listaPublica = (uid, lista) => lista.map((d) => ({ id: idPublico(uid, d.id), ...publico(d.data()) }));
+
 // ---------- a busca em si ----------
 async function buscarNotas(db, uid, certDoc, opcoes) {
   const c = certDoc.data();
@@ -334,10 +355,22 @@ function registrar(appGerenteAgro) {
       if (!quem) { res.status(401).json({ erro: "entre na sua conta" }); return; }
       const corpo = req.body || {};
       const acao = String(corpo.acao || "status");
-      const ref = quem.db.collection("certificados").doc(quem.uid);
-      const certDoc = await ref.get();
+      let ref = quem.db.collection("certificados").doc(idDoCert(quem.uid, corpo.certId));
+      let certDoc = await ref.get();
+      // ciência sem certificado escolhido: usa o do CPF/CNPJ para quem a nota saiu
+      if (acao === "ciencia" && !corpo.certId && corpo.fazendaId && corpo.chave) {
+        let docDest = "";
+        try { const n = await quem.db.collection("fazendas").doc(String(corpo.fazendaId)).collection("notas").doc(String(corpo.chave).replace(/\D/g, "")).get(); docDest = n.exists ? n.data().docDest || "" : ""; } catch (e) {}
+        const c = await certificadoDoDoc(quem.db, quem.uid, docDest);
+        if (c) { certDoc = c; ref = c.ref; }
+      }
 
-      if (acao === "status") { res.json({ certificado: certDoc.exists ? publico(certDoc.data()) : null }); return; }
+      if (acao === "status") {
+        const lista = await certificadosDaConta(quem.db, quem.uid);
+        const principal = lista.find((d) => d.id === quem.uid) || lista[0] || null;
+        res.json({ certificado: principal ? { id: idPublico(quem.uid, principal.id), ...publico(principal.data()) } : null, certificados: listaPublica(quem.uid, lista) });
+        return;
+      }
 
       if (acao === "guardar") {
         const pfx = String(corpo.pfx || "").replace(/^data:[^,]*,/, "");
@@ -348,14 +381,25 @@ function registrar(appGerenteAgro) {
         catch (e) { res.status(400).json({ erro: "não consegui abrir o certificado: senha errada ou arquivo inválido (" + (e.message || e) + ")" }); return; }
         if (info.validade < new Date().toISOString().slice(0, 10)) { res.status(400).json({ erro: `este certificado venceu em ${info.validade}` }); return; }
         const docInformado = String(corpo.doc || "").replace(/\D/g, "");
+        // certificado NOVO (outro sócio): se o mesmo CPF/CNPJ já está na conta, renova aquele; se a conta não tem
+        // nenhum, vira o principal; senão ganha um lugar próprio (certificados/{uid}--{id}, dono = uid)
+        if (corpo.novo && !corpo.certId) {
+          const lista = await certificadosDaConta(quem.db, quem.uid);
+          const docNovo = String(info.doc || docInformado).replace(/\D/g, "");
+          const mesmo = docNovo && lista.find((d) => String(d.data().doc || "").replace(/\D/g, "") === docNovo);
+          ref = mesmo ? mesmo.ref : !lista.some((d) => d.id === quem.uid) ? quem.db.collection("certificados").doc(quem.uid)
+            : quem.db.collection("certificados").doc(idDoCert(quem.uid, Date.now().toString(36) + Math.random().toString(36).slice(2, 6)));
+          certDoc = await ref.get();
+        }
         const dados = {
           apelido: String(corpo.apelido || info.nome || "").slice(0, 80), nome: info.nome, doc: info.doc || docInformado, validade: info.validade,
           pfx: cifrar(pfx), senha: cifrar(senha), fazendaPadrao: String(corpo.fazendaPadrao || (certDoc.exists && certDoc.data().fazendaPadrao) || ""),
           mapaIe: corpo.mapaIe && typeof corpo.mapaIe === "object" ? corpo.mapaIe : ((certDoc.exists && certDoc.data().mapaIe) || {}),
           uf: String(corpo.uf || UF_PADRAO), ultNSU: certDoc.exists ? certDoc.data().ultNSU || "0" : "0", projeto: quem.projeto, atualizadoEm: new Date().toISOString(),
+          dono: quem.uid,
         };
         await ref.set(dados, { merge: true });
-        res.json({ ok: true, certificado: publico(dados) });
+        res.json({ ok: true, certificado: { id: idPublico(quem.uid, ref.id), ...publico(dados) }, certificados: listaPublica(quem.uid, await certificadosDaConta(quem.db, quem.uid)) });
         return;
       }
 
@@ -369,10 +413,10 @@ function registrar(appGerenteAgro) {
         if (corpo.doc) mud.doc = String(corpo.doc).replace(/\D/g, "");
         if (corpo.zerarNSU) { mud.ultNSU = "0"; mud.proximaBuscaApos = null; }
         await ref.set(mud, { merge: true });
-        res.json({ ok: true, certificado: publico({ ...certDoc.data(), ...mud }) });
+        res.json({ ok: true, certificado: { id: idPublico(quem.uid, ref.id), ...publico({ ...certDoc.data(), ...mud }) } });
         return;
       }
-      if (acao === "remover") { await ref.delete(); res.json({ ok: true }); return; }
+      if (acao === "remover") { await ref.delete(); res.json({ ok: true, certificados: listaPublica(quem.uid, await certificadosDaConta(quem.db, quem.uid)) }); return; }
       if (acao === "buscar") {
         const r = await buscarNotas(quem.db, quem.uid, certDoc, { forcar: !!corpo.forcar });
         res.json({ ok: true, ...r });
@@ -416,4 +460,4 @@ function registrar(appGerenteAgro) {
   return { sefaz, sefazAgendado };
 }
 
-module.exports = { registrar, lerXmlCompleto: notaCompleta, quemChama, abrirPfx, decifrar, soap, tag, CERT_KEY };
+module.exports = { registrar, lerXmlCompleto: notaCompleta, quemChama, abrirPfx, decifrar, soap, tag, CERT_KEY, certificadoDoDoc, idDoCert };

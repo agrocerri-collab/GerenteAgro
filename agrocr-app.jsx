@@ -12675,7 +12675,18 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
   const [tirando, setTirando] = useState(null);
   const [novaIe, setNovaIe] = useState("");
   // ---- certificado digital / SEFAZ ----
-  const [cert, setCert] = useState(undefined);       // undefined = verificando, null = nenhum
+  const [cert, setCert] = useState(undefined);       // undefined = verificando, null = nenhum · é o certificado ESCOLHIDO na lista
+  const [certs, setCerts] = useState([]);            // todos os certificados da conta (um por sócio)
+  const certSelRef = useRef("");
+  const aplicarCerts = (lista) => {
+    const l = Array.isArray(lista) ? lista : [];
+    setCerts(l);
+    const sel = l.find((c) => c.id === certSelRef.current) || l[0] || null;
+    certSelRef.current = sel ? sel.id : "";
+    setCert(sel);
+  };
+  const statusParaLista = (r) => (r && Array.isArray(r.certificados) ? r.certificados : r && r.certificado ? [{ id: "principal", ...r.certificado }] : []);
+  const escolherCert = (id) => { certSelRef.current = id; setCert(certs.find((c) => c.id === id) || null); setCadRes(null); setRemovendoCert(false); };
   const [certErro, setCertErro] = useState("");
   const [certForm, setCertForm] = useState(null);    // {arquivo, senha, apelido, doc}
   const [verCert, setVerCert] = useState(false);
@@ -12738,12 +12749,18 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
   useEffect(() => {
     if (!naNuvem) { setCert(null); return; }
     let vivo = true;
-    Nuvem.chamarSefaz({ acao: "status" }).then((r) => { if (vivo) setCert(r.certificado || null); }).catch((e) => { if (vivo) { setCert(null); setCertErro(e.message || String(e)); } });
+    Nuvem.chamarSefaz({ acao: "status" }).then((r) => { if (vivo) aplicarCerts(statusParaLista(r)); }).catch((e) => { if (vivo) { setCert(null); setCertErro(e.message || String(e)); } });
     return () => { vivo = false; };
   }, []);
   async function sefaz(corpo) {
     setSefazOcupado(true); setCertErro(""); setSefazMsg("");
-    try { const r = await Nuvem.chamarSefaz(corpo); if (r && r.certificado !== undefined) setCert(r.certificado); return r; }
+    try {
+      // cada ação vai para o certificado escolhido, a menos que o pedido diga outro
+      const r = await Nuvem.chamarSefaz({ certId: certSelRef.current || undefined, ...corpo });
+      if (r && Array.isArray(r.certificados)) { if (r.certificado && r.certificado.id) certSelRef.current = r.certificado.id; aplicarCerts(r.certificados); }
+      else if (r && r.certificado) { setCerts((l) => l.map((c) => (c.id === r.certificado.id ? r.certificado : c))); setCert(r.certificado); }
+      return r;
+    }
     catch (e) { setCertErro(e.message || String(e)); return null; }
     finally { setSefazOcupado(false); }
   }
@@ -12756,19 +12773,31 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
       : `SEFAZ ${r.cStat} (${r.xMotivo}): ${r.novas} nota${r.novas === 1 ? "" : "s"} nova${r.novas === 1 ? "" : "s"}${r.resumos ? ` · ${r.resumos} só com resumo — dê ciência para receber os itens` : ""}${r.atualizadas ? ` · ${r.atualizadas} completada${r.atualizadas === 1 ? "" : "s"}` : ""}.`);
     if (r.novas) registrar && registrar("Notas buscadas na SEFAZ", `${r.novas} nova${r.novas === 1 ? "" : "s"}`);
     const st = await Nuvem.chamarSefaz({ acao: "status" }).catch(() => null);
-    if (st) setCert(st.certificado || null);
+    if (st) aplicarCerts(statusParaLista(st));
+  }
+  // um sócio por vez (a SEFAZ entrega as notas de cada CPF/CNPJ só para o certificado dele)
+  async function buscarTodos() {
+    const msgs = [];
+    for (const c of certs) {
+      const r = await sefaz({ acao: "buscar", forcar: true, certId: c.id });
+      msgs.push(`${c.nome || c.apelido || fmtDoc(c.doc)}: ${!r ? "erro" : r.pulou ? "espera o intervalo de 1 h" : r.cStat === "137" ? "nada novo" : r.cStat === "656" ? "a SEFAZ pediu 1 h" : `${r.novas} nota${r.novas === 1 ? "" : "s"} nova${r.novas === 1 ? "" : "s"}`}`);
+      if (r && r.novas) registrar && registrar("Notas buscadas na SEFAZ", `${c.nome || c.apelido}: ${r.novas} nova${r.novas === 1 ? "" : "s"}`);
+    }
+    const st = await Nuvem.chamarSefaz({ acao: "status" }).catch(() => null);
+    if (st) aplicarCerts(statusParaLista(st));
+    setSefazMsg(msgs.join(" · "));
   }
   async function guardarCert() {
     if (!certForm || !certForm.arquivo || !certForm.senha) return;
     const b64 = await new Promise((ok, err) => { const le = new FileReader(); le.onload = () => ok(String(le.result).split(",")[1] || ""); le.onerror = err; le.readAsDataURL(certForm.arquivo); });
-    const r = await sefaz({ acao: "guardar", pfx: b64, senha: certForm.senha, apelido: certForm.apelido, doc: certForm.doc, fazendaPadrao: fazenda.id, mapaIe });
+    const r = await sefaz({ acao: "guardar", pfx: b64, senha: certForm.senha, apelido: certForm.apelido, doc: certForm.doc, fazendaPadrao: fazenda.id, mapaIe, novo: !!certForm.novo, certId: certForm.novo ? "" : (certSelRef.current || undefined) });
     if (!r) return;
     setCertForm(null);
     registrar && registrar("Certificado digital guardado", r.certificado ? `${r.certificado.nome || r.certificado.apelido} · válido até ${fmtD(r.certificado.validade)}` : "");
     await buscarSefaz(true);
   }
   async function darCiencia(n) {
-    const r = await sefaz({ acao: "ciencia", chave: n.chave, fazendaId: fazenda.id });
+    const r = await sefaz({ acao: "ciencia", chave: n.chave, fazendaId: fazenda.id, certId: "" });   // o servidor usa o certificado do CPF/CNPJ da nota
     if (!r) return;
     mudarNota(n.id, { ciencia: new Date().toISOString() });
     registrar && registrar("Ciência da operação registrada", `NF ${n.numero || "s/n"} ${n.emitente || ""}`);
@@ -13127,14 +13156,35 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
       {naNuvem && (
         <div style={{ ...cartao, borderColor: cert ? C.verde : C.borda }}>
           <button onClick={() => setVerCert(!verCert)} className="nao-imprimir" style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <span style={{ fontWeight: 900, color: C.navy, fontSize: 13 }}>🔐 Certificado digital · notas direto da SEFAZ
-              <span style={{ fontWeight: 600, color: cert ? C.verdeEscuro : C.cinza, fontSize: 12 }}> {cert === undefined ? "· verificando…" : cert ? `· ${cert.nome || cert.apelido} · até ${fmtD(cert.validade)}` : "· não cadastrado"}</span>
+            <span style={{ fontWeight: 900, color: C.navy, fontSize: 13 }}>🔐 Certificados digitais · notas direto da SEFAZ
+              <span style={{ fontWeight: 600, color: cert ? C.verdeEscuro : C.cinza, fontSize: 12 }}> {cert === undefined ? "· verificando…" : certs.length > 1 ? `· ${certs.length} certificados (sócios)` : cert ? `· ${cert.nome || cert.apelido} · até ${fmtD(cert.validade)}` : "· não cadastrado"}</span>
             </span>
             <span style={{ color: C.cinza, fontSize: 12, flex: "none" }}>{verCert ? "▴" : "▾"}</span>
           </button>
           {verCert && (
             <div style={{ marginTop: 8 }}>
-              {cert ? (
+              {certs.length > 0 && !certForm && (
+                <div className="nao-imprimir" style={{ display: "grid", gap: 6, marginBottom: 10 }}>
+                  {certs.length > 1 && <div style={{ fontSize: 12, color: C.cinza }}>Um certificado por sócio: cada um puxa as notas do CPF/CNPJ dele. Toque para ver ou mexer em um.</div>}
+                  {certs.map((c) => {
+                    const dias = c.validade ? diasEntreISO(hojeISO(), c.validade) : null, on = cert && cert.id === c.id;
+                    return (
+                      <button key={c.id} onClick={() => escolherCert(c.id)} style={{ textAlign: "left", padding: "8px 10px", borderRadius: 10, background: on ? "#EEF4FB" : "#fff", border: `1.5px solid ${on ? C.navy : C.borda}` }}>
+                        <b style={{ color: C.navy, fontSize: 13.5 }}>{on ? "● " : ""}{c.nome || c.apelido || "certificado"}</b>
+                        <span style={{ fontSize: 12, color: C.cinza }}>{c.doc ? ` · ${fmtDoc(c.doc)}` : ""} · válido até {fmtD(c.validade)}</span>
+                        {dias != null && dias < 0 && <span style={{ fontSize: 12, color: C.vermelho, fontWeight: 800 }}> · VENCIDO</span>}
+                        {dias != null && dias >= 0 && dias <= 30 && <span style={{ fontSize: 12, color: "#B8860B", fontWeight: 800 }}> · vence em {dias} dia{dias === 1 ? "" : "s"}</span>}
+                        <div style={{ fontSize: 11.5, color: C.cinza }}>{c.ultimaBusca ? `última busca ${fmtQuando(c.ultimaBusca)} · ${c.ultimoStatus || ""}` : "ainda não buscou"} · {c.totalNotas || 0} nota{c.totalNotas === 1 ? "" : "s"}</div>
+                      </button>
+                    );
+                  })}
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button onClick={() => setCertForm({ arquivo: null, senha: "", apelido: "", doc: "", novo: true })} style={{ flex: "1 1 200px", padding: 10, background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>+ Adicionar o certificado de outro sócio</button>
+                    {certs.length > 1 && <button disabled={sefazOcupado} onClick={buscarTodos} style={{ flex: "1 1 160px", padding: 10, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13, opacity: sefazOcupado ? 0.6 : 1 }}>🔄 Buscar em todos ({certs.length})</button>}
+                  </div>
+                </div>
+              )}
+              {cert && !certForm ? (
                 <>
                   <div style={{ fontSize: 12.5, color: C.navyEscuro }}><b>{cert.nome || cert.apelido}</b>{cert.doc ? ` · ${fmtDoc(cert.doc)}` : ""} · válido até <b>{fmtD(cert.validade)}</b></div>
                   <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 2 }}>
@@ -13186,7 +13236,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                     <button disabled={sefazOcupado} onClick={() => buscarSefaz(true)} style={{ flex: 2, padding: 11, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13, opacity: sefazOcupado ? 0.6 : 1 }}>{sefazOcupado ? "⏳ falando com a SEFAZ…" : "🔄 Buscar notas agora"}</button>
                     <button disabled={sefazOcupado} onClick={() => sefaz({ acao: "configurar", mapaIe, fazendaPadrao: cert.fazendaPadrao || fazenda.id }).then((r) => r && setSefazMsg("Inscrições estaduais atualizadas no certificado."))} style={{ flex: 1, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 12 }}>Atualizar IEs</button>
                     {removendoCert ? (
-                      <button disabled={sefazOcupado} onClick={async () => { const r = await sefaz({ acao: "remover" }); if (r) { setCert(null); setRemovendoCert(false); registrar && registrar("Certificado digital removido", ""); } }} style={{ flex: 1, padding: 11, background: C.vermelho, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 12 }}>confirmar remoção</button>
+                      <button disabled={sefazOcupado} onClick={async () => { const nome = cert ? (cert.nome || cert.apelido) : ""; const r = await sefaz({ acao: "remover" }); if (r) { certSelRef.current = ""; aplicarCerts(r.certificados || []); setRemovendoCert(false); registrar && registrar("Certificado digital removido", nome); } }} style={{ flex: 1, padding: 11, background: C.vermelho, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 12 }}>confirmar remoção</button>
                     ) : (
                       <button onClick={() => setRemovendoCert(true)} style={{ flex: 0.7, padding: 11, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, fontSize: 12 }}>remover</button>
                     )}
@@ -13194,6 +13244,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                 </>
               ) : certForm ? (
                 <div className="nao-imprimir">
+                  {certForm.novo && certs.length > 0 && <div style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 8, padding: "6px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>Certificado de outro sócio — os que já estão guardados continuam ({certs.map((c) => c.nome || c.apelido).join(", ")}). Se for do mesmo CPF/CNPJ de um deles, ele é renovado.</div>}
                   <label style={{ marginTop: 0 }}>Arquivo do certificado (.pfx ou .p12)</label>
                   <input type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={(e) => setCertForm({ ...certForm, arquivo: (e.target.files || [])[0] || null })} />
                   <div style={{ display: "flex", gap: 8 }}>
@@ -13209,7 +13260,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                   </div>
                 </div>
               ) : (
-                <button className="nao-imprimir" disabled={cert === undefined} onClick={() => setCertForm({ arquivo: null, senha: "", apelido: "", doc: fiscal.doc || "" })} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14 }}>+ Cadastrar o certificado digital (.pfx)</button>
+                <button className="nao-imprimir" disabled={cert === undefined} onClick={() => setCertForm({ arquivo: null, senha: "", apelido: "", doc: fiscal.doc || "", novo: true })} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14 }}>+ Cadastrar o certificado digital (.pfx)</button>
               )}
               <div style={{ fontSize: 11, color: C.cinza, marginTop: 8, lineHeight: 1.5 }}>
                 Como funciona: a SEFAZ entrega para o CPF/CNPJ do certificado todas as notas emitidas contra ele — inclusive de várias inscrições estaduais. Primeiro chega o <b>resumo</b> (emitente, valor, data); os <b>itens</b> só vêm depois da <b>ciência da operação</b>, que você dá aqui com um toque. Depois é destinar cada item e marcar o pagamento.

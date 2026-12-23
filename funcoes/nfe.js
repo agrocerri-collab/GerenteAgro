@@ -244,9 +244,16 @@ function registrar(appGerenteAgro) {
       const quem = await S.quemChama(req, appGerenteAgro);
       if (!quem) { res.status(401).json({ erro: "entre na sua conta" }); return; }
       const corpo = req.body || {};
-      const certDoc = await quem.db.collection("certificados").doc(quem.uid).get();
-      if (!certDoc.exists) { res.status(400).json({ erro: "guarde o certificado digital do emitente primeiro (Notas fiscais → Certificado digital)" }); return; }
       if (!corpo.fazendaId) { res.status(400).json({ erro: "fazenda não informada" }); return; }
+      // vários certificados na conta (sócios): o escolhido; senão o do CPF/CNPJ emitente da fazenda; senão o principal
+      let certDoc = null;
+      if (corpo.certId) { const d = await quem.db.collection("certificados").doc(S.idDoCert(quem.uid, corpo.certId)).get(); certDoc = d.exists ? d : null; }
+      if (!certDoc) {
+        let docEmit = String(corpo.docEmitente || "");
+        if (!docEmit) { try { const f = await quem.db.collection("fazendas").doc(String(corpo.fazendaId)).get(); docEmit = f.exists ? ((f.data().fiscal || {}).doc || "") : ""; } catch (e) {} }
+        certDoc = await S.certificadoDoDoc(quem.db, quem.uid, docEmit);
+      }
+      if (!certDoc || !certDoc.exists) { res.status(400).json({ erro: "guarde o certificado digital do emitente primeiro (Notas fiscais → Certificado digital)" }); return; }
       const acao = String(corpo.acao || "");
       if (acao === "emitir") { res.json(await emitir(quem.db, certDoc, corpo)); return; }
       if (acao === "consultar") { res.json({ ok: true, ...(await consultar(certDoc, corpo.chave, corpo.uf, corpo.ambiente)) }); return; }
