@@ -64,6 +64,8 @@ const dolarGuardado = () => {
   try { const c = JSON.parse(localStorage.getItem("agrocr:dolar") || "null"); return (c && c.d && num(c.d.valor)) || 0; } catch (e) { return 0; }
 };
 // tipos de custo além dos insumos — o que compõe o custo real da fazenda
+// "Frota 12 · John Deere 6110J": o nº da frota separa máquinas iguais
+const rotuloMaquina = (m) => (m ? (String(m.frota == null ? "" : m.frota).trim() ? `Frota ${String(m.frota).trim()} · ${m.nome || ""}` : (m.nome || "")) : "");
 const TIPOS_MAQUINA = ["Trator", "Pulverizador", "Pulverizador de sulco", "Distribuidor a lanço", "Plantadeira", "Colheitadeira", "Caminhão", "Implemento", "Outro"];
 const ehPulverizador = (m) => !!m && /^pulverizador$/i.test(String(m.tipo || ""));
 const ehDistribuidor = (m) => !!m && /distribuidor|lan[çc]o/i.test(String(m.tipo || ""));
@@ -12649,7 +12651,7 @@ function RelatorioNotasFiscais({ fazenda, safra, notas, naNuvem, maquinas, custo
 function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registrar, onSalvar, onLancarCustos, onLancarCompras, onDesfazer, onAtualizarFazenda, produtosCatalogo, maquinas, manutencoes, onSalvarManut, custos, onSalvarCustos, onLancarAlmox, combustivel, onSalvarComb, prog, entregas, onSalvarEntregas }) {
   // chegada do produto na fazenda, por nota (só notas com insumo)
   const chegadaDe = (() => { const m = {}; for (const c of notasComChegada(notas, entregas, prog)) m[c.nota.id] = c; return m; })();
-  const nomeMaquina = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? m.nome : ""; };
+  const nomeMaquina = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? rotuloMaquina(m) : ""; };
   const todas = (notas || []).slice().sort((a, b) => (b.data || "").localeCompare(a.data || ""));
   // busca por empresa (emitente), número da NF ou produto da nota; chips com as empresas da safra
   const [busca, setBusca] = useState("");
@@ -13372,7 +13374,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                     <label style={{ marginTop: 0 }}>Tudo para uma máquina só <span style={{ fontWeight: 500, color: C.cinza }}>(peças, filtros, parafusos… viram manutenção desta máquina — insumo e diesel não mudam)</span></label>
                     <select value="" onChange={(e) => { const mid = e.target.value; if (mid) mudarNota(n.id, { itens: itensParaUmaMaquina(n.itens, mid) }); }}>
                       <option value="">escolher a máquina…</option>
-                      {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.tipo ? m.tipo + " · " : ""}{m.nome}</option>)}
+                      {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.tipo ? m.tipo + " · " : ""}{rotuloMaquina(m)}</option>)}
                     </select>
                   </div>
                 )}
@@ -13410,7 +13412,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                         {DESTINOS_COM_MAQUINA.includes(it.destino) && (maquinas || []).length > 0 && (
                           <select value={it.maquinaId || ""} onChange={(e) => mudarItem(n, ix, { maquinaId: e.target.value || null })} style={{ flex: 1, padding: 7, fontSize: 12.5, fontWeight: it.maquinaId ? 700 : 400, color: it.maquinaId ? C.navyEscuro : C.cinza }}>
                             <option value="">qual máquina?</option>
-                            {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.tipo ? m.tipo + " · " : ""}{m.nome}</option>)}
+                            {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.tipo ? m.tipo + " · " : ""}{rotuloMaquina(m)}</option>)}
                           </select>
                         )}
                         {it.destino === DESTINO_INSUMO && (
@@ -14469,7 +14471,7 @@ function ModalSaidaAlmox({ estoque, maquinas, naNuvem, onFechar, onSalvar }) {
       <label style={{ marginTop: 0 }}>Para qual máquina? <span style={{ color: C.vermelho }}>*</span></label>
       <select value={maquinaId} onChange={(e) => setMaquinaId(e.target.value)} style={{ borderColor: maquinaId ? C.borda : C.vermelho }}>
         <option value="">escolha a máquina…</option>
-        {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}{m.tipo ? ` · ${m.tipo}` : ""}</option>)}
+        {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{rotuloMaquina(m)}{m.tipo ? ` · ${m.tipo}` : ""}</option>)}
       </select>
       {!(maquinas || []).length && <div style={{ fontSize: 12, color: C.amarelo, fontWeight: 700, marginTop: 4 }}>Cadastre as máquinas no Inventário de máquinas primeiro.</div>}
 
@@ -14904,7 +14906,7 @@ function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, o
         <option value="">Escolha…</option>
         {(maquinas || []).length > 0 && (
           <optgroup label="Máquinas da fazenda">
-            {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}{m.terceirizada ? " (terceirizada)" : ""}</option>)}
+            {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{rotuloMaquina(m)}{m.terceirizada ? " (terceirizada)" : ""}</option>)}
           </optgroup>
         )}
         {(caminhoes || []).length > 0 && (
@@ -15132,7 +15134,7 @@ function ModalManutencao({ maquinas, usuario, onFechar, onSalvar }) {
       <label style={{ marginTop: 0 }}>Máquina</label>
       <select value={maquinaId} onChange={(e) => setMaquinaId(e.target.value)}>
         <option value="">Escolha…</option>
-        {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+        {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{rotuloMaquina(m)}</option>)}
       </select>
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}><label>Data</label><input type="date" value={data} onChange={(e) => setData(e.target.value)} /></div>
@@ -15234,7 +15236,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
               {lista.filter((m) => (m.tipo || "Outro") === tp).map((m) => (
                 <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "5px 0", borderTop: `1px solid ${C.fundo}`, fontSize: 13 }}>
                   <span style={{ minWidth: 0 }}>
-                    <b>{m.nome}</b>{m.marca ? ` · ${m.marca}` : ""}{m.ano ? ` · ${m.ano}` : ""}
+                    {String(m.frota == null ? "" : m.frota).trim() && <span style={{ background: C.navy, color: "#fff", fontSize: 11, fontWeight: 900, borderRadius: 6, padding: "1px 7px", marginRight: 6 }}>Frota {String(m.frota).trim()}</span>}<b>{m.nome}</b>{m.marca ? ` · ${m.marca}` : ""}{m.ano ? ` · ${m.ano}` : ""}
                     {num(m.valor) > 0 && <span style={{ background: C.verdeBg, color: C.verdeEscuro, fontSize: 10.5, fontWeight: 800, borderRadius: 20, padding: "2px 8px", marginLeft: 6 }}>💰 {fmtMoeda(m.valor)}</span>}
                     {m.financiado && <span style={{ background: "#FFF6DF", color: "#7A5A00", fontSize: 10.5, fontWeight: 800, borderRadius: 20, padding: "2px 8px", marginLeft: 6 }}>🏦 financiada{m.banco ? ` · ${m.banco}` : ""}{m.parcelasRestantes ? ` · ${m.parcelasRestantes}×` : ""}{num(m.valorParcela) > 0 ? ` ${fmtMoeda(m.valorParcela)}` : ""}</span>}
                     {m.financiado && m.parcelasRestantes > 0 && num(m.valorParcela) > 0 && m.proximoVencimento && onLancarParcelas && (
@@ -15253,7 +15255,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     </span>
                   ) : (
                     <span style={{ display: "flex", gap: 8, flex: "none" }}>
-                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
+                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", frota: m.frota != null ? String(m.frota) : "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
                         style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700 }}>editar</button>
                       <button onClick={() => setTirando(m.id)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12 }}>tirar</button>
                     </span>
@@ -15340,7 +15342,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
             </div>
           )}
           {!form && !lidasIA ? (
-            <button onClick={() => setForm({ tipo: TIPOS_MAQUINA[0], nome: "", marca: "", ano: "", obs: "" })}
+            <button onClick={() => setForm({ tipo: TIPOS_MAQUINA[0], nome: "", marca: "", ano: "", obs: "", frota: "" })}
               style={{ width: "100%", marginTop: 8, padding: 11, background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14 }}>
               + Adicionar máquina / implemento
             </button>
@@ -15353,10 +15355,21 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                   <select value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>{TIPOS_MAQUINA.map((t) => <option key={t}>{t}</option>)}</select>
                 </div>
                 <div style={{ flex: 1 }}>
+                  <label style={{ marginTop: 0 }}>Nº da frota</label>
+                  <input value={form.frota || ""} onChange={(e) => setForm({ ...form, frota: e.target.value })} placeholder="Ex.: 12" />
+                </div>
+                <div style={{ flex: 1 }}>
                   <label style={{ marginTop: 0 }}>Ano (opcional)</label>
                   <input inputMode="numeric" value={form.ano} onChange={(e) => setForm({ ...form, ano: e.target.value })} placeholder="Ex.: 2021" />
                 </div>
               </div>
+              {(() => {
+                const f = String(form.frota || "").trim().toLowerCase();
+                const igual = f ? lista.find((x) => x.id !== form.editandoId && String(x.frota == null ? "" : x.frota).trim().toLowerCase() === f) : null;
+                if (igual) return <div style={{ fontSize: 12.5, color: C.vermelho, fontWeight: 800, marginTop: 4 }}>A frota {form.frota} já é do(a) {igual.nome}. Use outro número.</div>;
+                const mesmoNome = !f && String(form.nome || "").trim() ? lista.filter((x) => x.id !== form.editandoId && String(x.nome || "").trim().toLowerCase() === String(form.nome).trim().toLowerCase()).length : 0;
+                return mesmoNome ? <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 4 }}>Já tem {mesmoNome} máquina com este nome: coloque o nº da frota para não confundir.</div> : null;
+              })()}
               <label>Nome / modelo</label>
               <input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Ex.: John Deere 6110J" />
               <label>Marca (opcional)</label>
@@ -15466,7 +15479,9 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                   const engrenagens = form.tipo === "Plantadeira"
                     ? { motoras: form.motoras != null ? dentes(form.motoras) : (atualEng.motoras || []), movidas: form.movidas != null ? dentes(form.movidas) : (atualEng.movidas || []), zs: form.zs != null ? dentes(form.zs) : (atualEng.zs || []) }
                     : null;
-                  const dados = { tipo: form.tipo, nome: txt(form.nome), marca: txt(form.marca), ano: txt(form.ano), obs: txt(form.obs), terceirizada: !!form.terceirizada, engrenagens,
+                  const frotaRepetida = txt(form.frota) && lista.some((x) => x.id !== form.editandoId && String(x.frota == null ? "" : x.frota).trim().toLowerCase() === txt(form.frota).toLowerCase());
+                  if (frotaRepetida) return;
+                  const dados = { tipo: form.tipo, nome: txt(form.nome), marca: txt(form.marca), ano: txt(form.ano), frota: txt(form.frota), obs: txt(form.obs), terceirizada: !!form.terceirizada, engrenagens,
                     capacidadeL: (ehPulverizador(form) || ehPulverizadorSulco(form)) && num(form.capacidadeL) > 0 ? num(form.capacidadeL) : null,
                     capacidadeKg: ehDistribuidor(form) && num(form.capacidadeKg) > 0 ? num(form.capacidadeKg) : null,
                     bicos: ehPulverizador(form) ? listaBicos(form.bicos) : [],
@@ -15477,11 +15492,11 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     parcelasRestantes: form.financiado && num(form.parcelasRestantes) > 0 ? Math.round(num(form.parcelasRestantes)) : null, valorParcela: form.financiado && num(form.valorParcela) > 0 ? num(form.valorParcela) : null, proximoVencimento: form.financiado ? (form.proximoVencimento || null) : null };
                   if (form.editandoId) {
                     onSalvar(lista.map((x) => (x.id === form.editandoId ? { ...x, ...dados } : x)));
-                    registrar && registrar("Máquina editada", `${dados.tipo} · ${dados.nome}`);
+                    registrar && registrar("Máquina editada", `${dados.tipo} · ${rotuloMaquina(dados)}`);
                   } else {
                     const nova = { id: idNovo(), ...dados };
                     onSalvar([...lista, nova]);
-                    registrar && registrar("Máquina cadastrada", `${dados.tipo} · ${dados.nome}${form.paraGrupo ? " · grupo inteiro" : ""}`);
+                    registrar && registrar("Máquina cadastrada", `${dados.tipo} · ${rotuloMaquina(dados)}${form.paraGrupo ? " · grupo inteiro" : ""}`);
                     if (form.paraGrupo && onReplicarGrupo) onReplicarGrupo(nova);
                   }
                   setForm(null);
@@ -23236,7 +23251,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
             return (
               <button key={x.id} disabled={!!uso} onClick={() => { setMaquinaId(x.id); setItens({}); }} style={{ textAlign: "left", padding: "10px 10px", borderRadius: 12, opacity: uso ? 0.55 : 1,
                 background: maquinaId === x.id ? C.navy : "#fff", border: `1.5px solid ${maquinaId === x.id ? C.navy : C.borda}` }}>
-                <b style={{ color: maquinaId === x.id ? "#fff" : C.navy, fontSize: 14 }}>{x.nome}</b>
+                <b style={{ color: maquinaId === x.id ? "#fff" : C.navy, fontSize: 14 }}>{rotuloMaquina(x)}</b>
                 <div style={{ fontSize: 11.5, color: maquinaId === x.id ? "#DDE6F0" : C.cinza }}>{uso ? `em uso por ${uso.quem}` : (x.tipo || "")}</div>
               </button>
             );
@@ -23314,7 +23329,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
         <button onClick={onCancelar} style={{ flex: 1, padding: 12, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, color: C.navy }}>Cancelar</button>
         <button disabled={faltam.length > 0 || horaBaixa} onClick={() => {
           const agora = new Date();
-          onSalvar({ id: idNovo(), tipo, maquinaId, maquinaNome: m ? m.nome : (saida && saida.maquinaNome) || "", saidaId: devolvendo ? saida.id : "", quem: quem.trim(),
+          onSalvar({ id: idNovo(), tipo, maquinaId, maquinaNome: m ? rotuloMaquina(m) : (saida && saida.maquinaNome) || "", saidaId: devolvendo ? saida.id : "", quem: quem.trim(),
             registradoPor: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "",
             em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora), horimetro: hNum, fotoHorimetro: fotoHor,
             operacao: devolvendo ? saida.operacao || "" : operacao, talhaoIds: devolvendo ? saida.talhaoIds || [] : talhaoIds,
@@ -23351,6 +23366,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
       <div ref={folha} className="imprimivel" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, background: "#fff", padding: 8 }}>
         {(maquinas || []).map((m) => (
           <div key={m.id} style={{ border: "2px dashed #9AA7B4", borderRadius: 12, padding: 12, textAlign: "center", breakInside: "avoid", background: "#fff" }}>
+            {String(m.frota == null ? "" : m.frota).trim() && <div style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 22, borderRadius: 8, padding: "2px 14px", marginBottom: 4 }}>FROTA {String(m.frota).trim()}</div>}
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{m.nome}</div>
             <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{[m.tipo, fazenda.nome].filter(Boolean).join(" · ")}</div>
             <div style={{ display: "flex", justifyContent: "center" }}><QRCodeSvg texto={linkDaMaquina(fazenda.id, m.id)} tam={170} /></div>
@@ -23425,7 +23441,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{restrito ? "Seus registros" : "Histórico"}</div>
         <select value={filtroMaq} onChange={(e) => setFiltroMaq(e.target.value)} style={{ width: "auto", marginTop: 0, padding: "6px 8px", fontSize: 12.5 }}>
           <option value="">Todas as máquinas</option>
-          {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{rotuloMaquina(m)}</option>)}
         </select>
       </div>
       {usos.length === 0 && <Vazio icone="trator" titulo="Nenhum registro ainda" texto="Quando alguém pegar uma máquina pelo botão verde, aparece aqui quem usou, as horas e como entregou." />}
@@ -23870,7 +23886,7 @@ function EscolherCategoriasForn({ valor, onMudar, rotulo }) {
 }
 const UNIDADES_COTACAO = ["un", "L", "kg", "jogo", "m", "cx", "galão", "balde"];
 const zapLimpo = (n) => { const d = String(n || "").replace(/\D/g, "").replace(/^0+/, ""); return d ? (d.length <= 11 ? "55" + d : d) : ""; };
-const nomeMaquina = (m) => (m ? [m.nome, m.marca, m.ano].filter(Boolean).join(" · ") : "");
+const nomeMaquina = (m) => (m ? [rotuloMaquina(m), m.marca, m.ano].filter(Boolean).join(" · ") : "");
 // mensagem do pedido (texto do WhatsApp)
 function textoCotacao(cot, fazenda, quem) {
   const t = TIPOS_COTACAO.find((x) => x[0] === cot.tipo) || TIPOS_COTACAO[TIPOS_COTACAO.length - 1];
