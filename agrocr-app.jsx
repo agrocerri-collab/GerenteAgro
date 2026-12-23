@@ -66,7 +66,13 @@ const dolarGuardado = () => {
 // tipos de custo além dos insumos — o que compõe o custo real da fazenda
 // "Frota 12 · John Deere 6110J": o nº da frota separa máquinas iguais
 const rotuloMaquina = (m) => (m ? (String(m.frota == null ? "" : m.frota).trim() ? `Frota ${String(m.frota).trim()} · ${m.nome || ""}` : (m.nome || "")) : "");
-const TIPOS_MAQUINA = ["Trator", "Pulverizador", "Pulverizador de sulco", "Distribuidor a lanço", "Plantadeira", "Colheitadeira", "Caminhão", "Implemento", "Outro"];
+const TIPOS_MAQUINA = ["Trator", "Pulverizador", "Pulverizador de sulco", "Distribuidor a lanço", "Plantadeira", "Colheitadeira", "Caminhão", "Moto", "Implemento", "Outro"];
+const ehMoto = (m) => !!m && /^moto/i.test(String(m.tipo || ""));
+// motor próprio: decide a lista do checklist (rebocado/acoplado não tem óleo do motor nem radiador)
+const MOTOR_SEMPRE = ["Trator", "Colheitadeira", "Caminhão", "Moto"];
+const MOTOR_PADRAO_NAO = ["Plantadeira", "Implemento", "Pulverizador de sulco", "Distribuidor a lanço"];
+const tipoComMotorAEscolher = (tipo) => !MOTOR_SEMPRE.includes(tipo) && !["Plantadeira", "Implemento"].includes(tipo);
+const temMotor = (m) => { if (!m) return true; if (MOTOR_SEMPRE.includes(m.tipo)) return true; if (m.motor === "sim") return true; if (m.motor === "nao") return false; return !MOTOR_PADRAO_NAO.includes(m.tipo); };
 const ehPulverizador = (m) => !!m && /^pulverizador$/i.test(String(m.tipo || ""));
 const ehDistribuidor = (m) => !!m && /distribuidor|lan[çc]o/i.test(String(m.tipo || ""));
 const ehPulverizadorSulco = (m) => !!m && /sulco/i.test(String(m.tipo || ""));
@@ -15315,7 +15321,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     </span>
                   ) : (
                     <span style={{ display: "flex", gap: 8, flex: "none" }}>
-                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", frota: m.frota != null ? String(m.frota) : "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
+                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", frota: m.frota != null ? String(m.frota) : "", motor: m.motor || "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
                         style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700 }}>editar</button>
                       <button onClick={() => setTirando(m.id)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12 }}>tirar</button>
                     </span>
@@ -15430,6 +15436,13 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                 const mesmoNome = !f && String(form.nome || "").trim() ? lista.filter((x) => x.id !== form.editandoId && String(x.nome || "").trim().toLowerCase() === String(form.nome).trim().toLowerCase()).length : 0;
                 return mesmoNome ? <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 4 }}>Já tem {mesmoNome} máquina com este nome: coloque o nº da frota para não confundir.</div> : null;
               })()}
+              {tipoComMotorAEscolher(form.tipo) && (
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 800, color: C.navyEscuro }}>Tem motor próprio?</span>
+                  {[["sim", "Sim (autopropelido)"], ["nao", "Não (rebocado / no trator)"]].map(([v, r]) => { const on = (form.motor || (temMotor({ tipo: form.tipo }) ? "sim" : "nao")) === v; return <button key={v} onClick={() => setForm({ ...form, motor: v })} style={{ padding: "6px 10px", borderRadius: 8, fontWeight: 800, fontSize: 12.5, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.navy : C.borda}` }}>{r}</button>; })}
+                  <span style={{ fontSize: 11.5, color: C.cinza, flex: "1 1 100%" }}>Define o checklist: sem motor não pergunta óleo do motor nem radiador.</span>
+                </div>
+              )}
               <label>Nome / modelo</label>
               <input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Ex.: John Deere 6110J" />
               <label>Marca (opcional)</label>
@@ -15541,7 +15554,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     : null;
                   const frotaRepetida = txt(form.frota) && lista.some((x) => x.id !== form.editandoId && String(x.frota == null ? "" : x.frota).trim().toLowerCase() === txt(form.frota).toLowerCase());
                   if (frotaRepetida) return;
-                  const dados = { tipo: form.tipo, nome: txt(form.nome), marca: txt(form.marca), ano: txt(form.ano), frota: txt(form.frota), obs: txt(form.obs), terceirizada: !!form.terceirizada, engrenagens,
+                  const dados = { tipo: form.tipo, nome: txt(form.nome), marca: txt(form.marca), ano: txt(form.ano), frota: txt(form.frota), motor: tipoComMotorAEscolher(form.tipo) ? form.motor || "" : "", obs: txt(form.obs), terceirizada: !!form.terceirizada, engrenagens,
                     capacidadeL: (ehPulverizador(form) || ehPulverizadorSulco(form)) && num(form.capacidadeL) > 0 ? num(form.capacidadeL) : null,
                     capacidadeKg: ehDistribuidor(form) && num(form.capacidadeKg) > 0 ? num(form.capacidadeKg) : null,
                     bicos: ehPulverizador(form) ? listaBicos(form.bicos) : [],
@@ -23250,12 +23263,32 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
 // =========================== CHECKLIST DE MÁQUINA ===========================
 // O operador PEGA a máquina (horímetro com foto, operação, checklist, limpeza, fotos) e DEVOLVE (o mesmo, na volta).
 // Registro não se edita nem se apaga: é a prova de quem usou e como entregou (Daniel 22/12/2026).
-const ITENS_CHECKLIST = [["oleo", "Óleo do motor no nível"], ["agua", "Água do radiador"], ["hidraulico", "Óleo hidráulico"], ["pneus", "Pneus e calibragem"],
-  ["vazamento", "Sem vazamento"], ["luzes", "Luzes e sinalização"], ["freio", "Freio"], ["graxa", "Engraxado"], ["filtroar", "Filtro de ar"], ["cabine", "Cabine e vidros"], ["seguranca", "Extintor e cinto"]];
-const ITENS_POR_TIPO = { Pulverizador: [["bicos", "Bicos e filtros de linha"], ["mangueiras", "Mangueiras e barra"]], "Pulverizador de sulco": [["bicos", "Bicos e mangueiras"]],
-  Plantadeira: [["discos", "Discos, linhas e correntes"]], Colheitadeira: [["plataforma", "Plataforma e correias"], ["peneiras", "Peneiras e saca-palha"]], Caminhão: [["documentos", "Documentos do veículo"]] };
-const itensDaMaquina = (m) => [...ITENS_CHECKLIST, ...((m && ITENS_POR_TIPO[m.tipo]) || [])];
-const OPERACOES_CHECKLIST = ["Plantio", "Pulverização", "Colheita", "Adubação / lanço", "Preparo de solo", "Transporte", "Roçada", "Oficina / manutenção", "Outro"];
+// máquina com motor (checklist diário do trator, papel do Grupo Pelissari)
+const ITENS_CHECKLIST = [["oleo", "Óleo do motor no nível"], ["agua", "Água do radiador"], ["hidraulico", "Óleo hidráulico"], ["filtroar", "Filtro de ar (limpo)"], ["filtrocomb", "Filtro de combustível"],
+  ["correias", "Correias (tensão e estado)"], ["vazamento", "Sem vazamento de óleo ou água"], ["freio", "Freios e embreagem"], ["direcao", "Direção e comandos"], ["pneus", "Pneus e calibragem"],
+  ["luzes", "Luzes e sinalização"], ["limpador", "Limpador de para-brisa"], ["graxa", "Engraxado"], ["cabine", "Cabine e vidros limpos"], ["extintor", "Extintor de incêndio"], ["cinto", "Cinto de segurança"], ["documentos", "Documentação"]];
+// implemento rebocado/acoplado (plantadeira, grade, carreta…): sem óleo do motor nem radiador
+const ITENS_SEM_MOTOR = [["estrutura", "Estrutura, pinos e travas"], ["mangueirashid", "Mangueiras e engates hidráulicos"], ["vazamento", "Sem vazamento"], ["pneus", "Pneus e calibragem"], ["graxa", "Engraxado"], ["luzes", "Luzes e sinalização"]];
+// moto (checklist diário de motos)
+const ITENS_MOTO = [["oleo", "Óleo do motor no nível"], ["filtroar", "Filtro de ar (limpo)"], ["vazamento", "Sem vazamento de óleo ou água"], ["freio", "Freios e embreagem"], ["pneus", "Pneus e calibragem"], ["luzes", "Luzes e sinalização"]];
+const ITENS_POR_TIPO = { Trator: [["engate", "Engate / tomada de força (TDP)"]], Pulverizador: [["bicos", "Bicos e filtros de linha"], ["mangueiras", "Mangueiras e barra"]], "Pulverizador de sulco": [["bicos", "Bicos e mangueiras"]],
+  "Distribuidor a lanço": [["esteira", "Esteira e discos de distribuição"]], Plantadeira: [["discos", "Discos, linhas e correntes"]], Colheitadeira: [["plataforma", "Plataforma e correias"], ["peneiras", "Peneiras e saca-palha"]] };
+const ITENS_LEGADO = [["seguranca", "Extintor e cinto"], ["documentos", "Documentos do veículo"]];   // registros antigos
+const itensDaMaquina = (m) => {
+  if (ehMoto(m)) return ITENS_MOTO;
+  const out = [], vistos = new Set();
+  for (const it of [...(temMotor(m) ? ITENS_CHECKLIST : ITENS_SEM_MOTOR), ...((m && ITENS_POR_TIPO[m.tipo]) || [])]) if (!vistos.has(it[0])) { vistos.add(it[0]); out.push(it); }
+  return out;
+};
+const OPERACOES_CHECKLIST = ["Plantio", "Pulverização", "Colheita", "Adubação / lanço", "Preparo de solo", "Transporte", "Deslocamento / ronda", "Roçada", "Oficina / manutenção", "Outro"];
+// moto anda por km; o resto por horímetro
+const medidaDo = (c) => (c && c.km != null ? { v: num(c.km), un: "km", nome: "km" } : { v: num(c && c.horimetro), un: "h", nome: "horímetro" });
+// visto do supervisor: registro à parte (tipo "conferencia") — o checklist do operador nunca é alterado
+function conferenciasDe(checklists) {
+  const out = {};
+  for (const c of checklists || []) if (c && c.tipo === "conferencia") for (const id of c.refIds || []) if (!out[id]) out[id] = c;
+  return out;
+}
 const NIVEIS_COMBUSTIVEL = [["cheio", "Cheio"], ["3/4", "3/4"], ["1/2", "1/2"], ["1/4", "1/4"], ["reserva", "Reserva"]];
 // situação de cada máquina: a última retirada sem devolução = em uso
 function situacaoMaquinas(checklists) {
@@ -23276,13 +23309,14 @@ function usosDasMaquinas(checklists) {
   const volta = {}; for (const c of lista) if (c.tipo === "devolver" && c.saidaId) volta[c.saidaId] = c;
   return lista.filter((c) => c.tipo === "pegar").map((p) => {
     const v = volta[p.id] || null;
-    const horas = v && num(v.horimetro) >= num(p.horimetro) ? Math.round((num(v.horimetro) - num(p.horimetro)) * 10) / 10 : null;
+    const horas = p.km == null && v && num(v.horimetro) >= num(p.horimetro) ? Math.round((num(v.horimetro) - num(p.horimetro)) * 10) / 10 : null;
+    const km = p.km != null && v && v.km != null && num(v.km) >= num(p.km) ? Math.round(num(v.km) - num(p.km)) : null;
     const probs = (x) => (x ? Object.entries(x.itens || {}).filter(([, st]) => st === "problema").map(([k]) => k) : []);
     const naoObs = (x) => (x ? Object.entries(x.itens || {}).filter(([, st]) => st === "nao_observei").map(([k]) => k) : []);
-    return { pegar: p, devolver: v, horas, problemasSaida: probs(p), problemasVolta: probs(v), naoObservadosSaida: naoObs(p), naoObservadosVolta: naoObs(v) };
+    return { pegar: p, devolver: v, horas, km, problemasSaida: probs(p), problemasVolta: probs(v), naoObservadosSaida: naoObs(p), naoObservadosVolta: naoObs(v) };
   }).sort((a, b) => String(b.pegar.em || "").localeCompare(String(a.pegar.em || "")));
 }
-const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...Object.values(ITENS_POR_TIPO).flat()].find((x) => x[0] === k) || [k, k])[1];
+const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...ITENS_SEM_MOTOR, ...ITENS_MOTO, ...Object.values(ITENS_POR_TIPO).flat(), ...ITENS_LEGADO].find((x) => x[0] === k) || [k, k])[1];
 
 function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios, talhoes, onCancelar, onSalvar, maquinaInicial, quemFixo }) {
   const devolvendo = tipo === "devolver";
@@ -23293,6 +23327,8 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
   const [operacao, setOperacao] = useState(saida ? saida.operacao : "");
   const [talhaoIds, setTalhaoIds] = useState(saida ? saida.talhaoIds || [] : []);
   const [itens, setItens] = useState({});
+  const [itensObs, setItensObs] = useState({});   // o que tem em cada item com problema
+  const [gasolina, setGasolina] = useState("");   // moto: litros abastecidos
   const [limpeza, setLimpeza] = useState("");
   const [combustivel, setCombustivel] = useState("");
   const [fotos, setFotos] = useState([]);
@@ -23301,14 +23337,16 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
   const [lendo, setLendo] = useState("");
   const m = (maquinas || []).find((x) => x.id === maquinaId) || null;
   const lista = itensDaMaquina(m);
-  const hIni = saida ? num(saida.horimetro) : 0;
+  const usaKm = m ? ehMoto(m) : !!(saida && saida.km != null);
+  const un = usaKm ? "km" : "h", medNome = usaKm ? "a quilometragem" : "o horímetro";
+  const hIni = saida ? num(usaKm ? saida.km : saida.horimetro) : 0;
   const hNum = num(String(horimetro).replace(",", "."));
   const horaBaixa = devolvendo && horimetro !== "" && hNum < hIni;
   const faltam = [
-    !maquinaId && "a máquina", !quem.trim() && "quem vai usar", !(hNum > 0) && "o horímetro", !fotoHor && "a foto do horímetro",
+    !maquinaId && "a máquina", !quem.trim() && "quem vai usar", !(hNum > 0) && medNome, !fotoHor && (usaKm ? "a foto do painel (km)" : "a foto do horímetro"),
     !devolvendo && !operacao && "a operação", lista.some(([k]) => !itens[k]) && "o checklist", !limpeza && "se está limpa ou suja",
     !combustivel && "o combustível", !fotos.length && "pelo menos 1 foto da máquina",
-    Object.values(itens).includes("problema") && !obs.trim() && "o que está com problema (observação)",
+    ...lista.filter(([k]) => itens[k] === "problema" && !String(itensObs[k] || "").trim()).map(([, nome]) => `o que tem em "${nome}"`),
     Object.values(itens).includes("nao_observei") && !ciente && "confirmar que fica responsável pelos itens não observados",
   ].filter(Boolean);
   const naoObservados = lista.filter(([k]) => itens[k] === "nao_observei").map(([, nome]) => nome);
@@ -23324,7 +23362,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
   return (
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14 }}>
       <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{devolvendo ? "↩ Devolver a máquina" : "🚜 Pegar uma máquina"}</div>
-      <div style={{ fontSize: 12.5, color: C.cinza }}>{devolvendo ? `${saida.maquinaNome} · pegou ${fmtD(saida.dia)} às ${saida.hora} com ${fmtN(hIni)} h` : "Confira a máquina antes de sair. Tudo fica registrado com o seu nome."}</div>
+      <div style={{ fontSize: 12.5, color: C.cinza }}>{devolvendo ? `${saida.maquinaNome} · pegou ${fmtD(saida.dia)} às ${saida.hora} com ${fmtN(hIni)} ${un}` : "Confira a máquina antes de sair. Tudo fica registrado com o seu nome."}</div>
 
       {!devolvendo && (<>
         {titulo(++n, "Qual máquina?")}
@@ -23333,7 +23371,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
           {(maquinas || []).map((x) => {
             const uso = situacao[x.id] && situacao[x.id].emUso;
             return (
-              <button key={x.id} disabled={!!uso} onClick={() => { setMaquinaId(x.id); setItens({}); }} style={{ textAlign: "left", padding: "10px 10px", borderRadius: 12, opacity: uso ? 0.55 : 1,
+              <button key={x.id} disabled={!!uso} onClick={() => { setMaquinaId(x.id); setItens({}); setItensObs({}); }} style={{ textAlign: "left", padding: "10px 10px", borderRadius: 12, opacity: uso ? 0.55 : 1,
                 background: maquinaId === x.id ? C.navy : "#fff", border: `1.5px solid ${maquinaId === x.id ? C.navy : C.borda}` }}>
                 <b style={{ color: maquinaId === x.id ? "#fff" : C.navy, fontSize: 14 }}>{rotuloMaquina(x)}</b>
                 <div style={{ fontSize: 11.5, color: maquinaId === x.id ? "#DDE6F0" : C.cinza }}>{uso ? `em uso por ${uso.quem}` : (x.tipo || "")}</div>
@@ -23352,14 +23390,14 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
           </select>
         : <input value={quem} onChange={(e) => setQuem(e.target.value)} placeholder="Nome do operador" style={{ marginTop: 0 }} />}
 
-      {titulo(++n, `Horímetro ${devolvendo ? "na devolução" : "agora"} (com foto)`)}
+      {titulo(++n, `${usaKm ? "Quilometragem (km)" : "Horímetro"} ${devolvendo ? "na devolução" : "agora"} (com foto)`)}
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <input inputMode="decimal" value={horimetro} onChange={(e) => setHorimetro(e.target.value)} placeholder={devolvendo ? `maior que ${fmtN(hIni)}` : "Ex.: 3450,5"} style={{ flex: "1 1 140px", marginTop: 0, fontSize: 20, fontWeight: 800 }} />
-        {btnFoto(fotoHor ? "📷 Tirar de novo" : "📷 Foto do horímetro", setFotoHor, 900, 0.6)}
+        <input inputMode="decimal" value={horimetro} onChange={(e) => setHorimetro(e.target.value)} placeholder={devolvendo ? `maior que ${fmtN(hIni)}` : usaKm ? "Ex.: 25430" : "Ex.: 3450,5"} style={{ flex: "1 1 140px", marginTop: 0, fontSize: 20, fontWeight: 800 }} />
+        {btnFoto(fotoHor ? "📷 Tirar de novo" : usaKm ? "📷 Foto do painel" : "📷 Foto do horímetro", setFotoHor, 900, 0.6)}
         {fotoHor && <img src={fotoHor} alt="" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8 }} />}
       </div>
-      {horaBaixa && <div style={{ fontSize: 12.5, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>O horímetro está MENOR que na retirada ({fmtN(hIni)} h). Confira o número.</div>}
-      {devolvendo && hNum > hIni && <div style={{ fontSize: 12.5, color: C.verdeEscuro, fontWeight: 800, marginTop: 4 }}>Usou {fmtN(Math.round((hNum - hIni) * 10) / 10)} horas.</div>}
+      {horaBaixa && <div style={{ fontSize: 12.5, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>{usaKm ? "A quilometragem" : "O horímetro"} está MENOR que na retirada ({fmtN(hIni)} {un}). Confira o número.</div>}
+      {devolvendo && hNum > hIni && <div style={{ fontSize: 12.5, color: C.verdeEscuro, fontWeight: 800, marginTop: 4 }}>{usaKm ? `Rodou ${fmtN(Math.round(hNum - hIni))} km.` : `Usou ${fmtN(Math.round((hNum - hIni) * 10) / 10)} horas.`}</div>}
 
       {!devolvendo && (<>
         {titulo(++n, "Para qual operação?")}
@@ -23380,6 +23418,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
               <button onClick={() => setItens({ ...itens, [k]: "ok" })} style={{ ...chip(itens[k] === "ok", C.verde), padding: "7px 10px" }}>✓ ok</button>
               <button onClick={() => setItens({ ...itens, [k]: "problema" })} style={{ ...chip(itens[k] === "problema", C.vermelho), padding: "7px 8px" }}>⚠ problema</button>
               <button onClick={() => setItens({ ...itens, [k]: "nao_observei" })} style={{ ...chip(itens[k] === "nao_observei", "#B8860B"), padding: "7px 8px" }}>👁 não observei</button>
+              {itens[k] === "problema" && <input value={itensObs[k] || ""} onChange={(e) => setItensObs({ ...itensObs, [k]: e.target.value })} placeholder="O que tem? Ex.: dianteiro esquerdo baixo" style={{ flex: "1 1 100%", marginTop: 2, fontSize: 14, borderColor: String(itensObs[k] || "").trim() ? C.borda : C.vermelho }} />}
             </div>
           ))}
           <button onClick={() => setItens(Object.fromEntries(lista.map(([k]) => [k, itens[k] === "problema" || itens[k] === "nao_observei" ? itens[k] : "ok"])))} style={{ background: "transparent", border: "none", color: C.verdeEscuro, fontWeight: 800, fontSize: 12.5, padding: "2px 0", textAlign: "left" }}>✓ marcar o resto como ok</button>
@@ -23393,6 +23432,10 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
       </div>
       <div style={{ fontSize: 12, color: C.cinza, margin: "8px 0 4px" }}>Combustível no tanque</div>
       <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{NIVEIS_COMBUSTIVEL.map(([k, r]) => <button key={k} onClick={() => setCombustivel(k)} style={{ ...chip(combustivel === k), padding: "7px 10px" }}>{r}</button>)}</div>
+      {usaKm && (<>
+        <div style={{ fontSize: 12, color: C.cinza, margin: "8px 0 4px" }}>⛽ Gasolina abastecida (litros) — deixe vazio se não abasteceu</div>
+        <input inputMode="decimal" value={gasolina} onChange={(e) => setGasolina(e.target.value)} placeholder="Ex.: 8" style={{ marginTop: 0, maxWidth: 160, fontSize: 18, fontWeight: 800 }} />
+      </>)}
 
       {titulo(++n, "Fotos da máquina (frente, lados, cabine)")}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -23407,7 +23450,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
       {lendo && <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>preparando a foto…</div>}
 
       {titulo(++n, "Observação")}
-      <textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder={Object.values(itens).includes("problema") ? "Conte o que está com problema (obrigatório)" : "Opcional"} style={{ marginTop: 0 }} />
+      <textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Observações gerais (opcional)" style={{ marginTop: 0 }} />
 
       {naoObservados.length > 0 && (
         <div style={{ background: "#FFF6E5", border: "1.5px solid #E0B252", borderRadius: 10, padding: "8px 10px", marginTop: 10 }}>
@@ -23426,9 +23469,11 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
           const agora = new Date();
           onSalvar({ id: idNovo(), tipo, maquinaId, maquinaNome: m ? rotuloMaquina(m) : (saida && saida.maquinaNome) || "", saidaId: devolvendo ? saida.id : "", quem: quem.trim(),
             registradoPor: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "",
-            em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora), horimetro: hNum, fotoHorimetro: fotoHor,
+            em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora), horimetro: usaKm ? null : hNum, km: usaKm ? hNum : null, fotoHorimetro: fotoHor,
+            itensObs: Object.fromEntries(lista.filter(([k]) => itens[k] === "problema" && String(itensObs[k] || "").trim()).map(([k]) => [k, String(itensObs[k]).trim()])),
+            gasolinaL: usaKm && num(String(gasolina).replace(",", ".")) > 0 ? num(String(gasolina).replace(",", ".")) : null,
             operacao: devolvendo ? saida.operacao || "" : operacao, talhaoIds: devolvendo ? saida.talhaoIds || [] : talhaoIds,
-            itens, limpeza, combustivel, fotos, obs: obs.trim(), horasUsadas: devolvendo ? Math.round((hNum - hIni) * 10) / 10 : null,
+            itens, limpeza, combustivel, fotos, obs: obs.trim(), horasUsadas: devolvendo && !usaKm ? Math.round((hNum - hIni) * 10) / 10 : null, kmRodados: devolvendo && usaKm ? Math.round(hNum - hIni) : null,
             responsavelNaoObservados: naoObservados.length ? quem.trim() : "" });
         }} style={{ flex: 2, padding: 13, background: faltam.length || horaBaixa ? C.borda : C.verde, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>
           {devolvendo ? "✓ Devolvi a máquina" : "✓ Peguei a máquina"}
@@ -23504,14 +23549,27 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
   }, [maquinaQr && maquinaQr.em]);
   const [filtroMaq, setFiltroMaq] = useState("");
   const [aberto, setAberto] = useState(null);
+  const [soPendentes, setSoPendentes] = useState(false);
   const sit = situacaoMaquinas(checklists);
+  const confs = conferenciasDe(checklists);
+  const podeConferir = !restrito;
+  const naoConferidos = (u) => [u.pegar, u.devolver].filter((c) => c && !confs[c.id]);
+  const conferir = (u) => {
+    const refs = naoConferidos(u); if (!refs.length) return;
+    const agora = new Date();
+    const rec = { id: idNovo(), tipo: "conferencia", refIds: refs.map((c) => c.id), maquinaNome: u.pegar.maquinaNome || "", quem: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "", em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora) };
+    onSalvar([...(checklists || []), rec]);
+    registrar && registrar("Checklist conferido", `${rec.maquinaNome} · ${u.pegar.quem} · conferido por ${rec.quem}`);
+  };
   const emUso = Object.values(sit).map((x) => x.emUso).filter(Boolean);
-  const usos = usosDasMaquinas(checklists).filter((u) => (!filtroMaq || u.pegar.maquinaId === filtroMaq) && (!restrito || u.pegar.quem === (usuario && usuario.nomeUsuario)));
+  const todosUsos = usosDasMaquinas(checklists).filter((u) => (!filtroMaq || u.pegar.maquinaId === filtroMaq) && (!restrito || u.pegar.quem === (usuario && usuario.nomeUsuario)));
+  const pendentesConf = todosUsos.filter((u) => naoConferidos(u).length > 0);
+  const usos = soPendentes ? pendentesConf : todosUsos;
   const talhoes = (fazenda && fazenda.talhoes) || [];
   const nomeT = (id) => (talhoes.find((t) => t.id === id) || {}).nome || "";
   const salvar = (rec) => {
     onSalvar([...(checklists || []), rec]);
-    registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · horímetro ${fmtN(rec.horimetro)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : ` · ${rec.operacao}`}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}${Object.values(rec.itens || {}).includes("nao_observei") ? ` · 👁 itens não observados (responsável: ${rec.quem})` : ""}`);
+    registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · ${medidaDo(rec).nome} ${fmtN(medidaDo(rec).v)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : rec.tipo === "devolver" && rec.kmRodados != null ? ` · rodou ${fmtN(rec.kmRodados)} km` : ` · ${rec.operacao}`}${rec.gasolinaL ? ` · ${fmtN(rec.gasolinaL)} L de gasolina` : ""}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}${Object.values(rec.itens || {}).includes("nao_observei") ? ` · 👁 itens não observados (responsável: ${rec.quem})` : ""}`);
     setForm(null);
   };
   if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} />;
@@ -23543,13 +23601,15 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
   if (form) return <FormChecklist tipo={form.tipo} saida={form.saida} maquinaInicial={form.maquinaInicial} quemFixo={restrito} maquinas={maquinas} situacao={sit} usuario={usuario} funcionarios={restrito ? [] : funcionarios} talhoes={talhoes} onCancelar={() => setForm(null)} onSalvar={salvar} />;
   const linhaRegistro = (rotulo, c) => {
     if (!c) return null;
-    const probs = Object.entries(c.itens || {}).filter(([, st]) => st === "problema").map(([k]) => nomeItemChecklist(k));
+    const probs = Object.entries(c.itens || {}).filter(([, st]) => st === "problema").map(([k]) => nomeItemChecklist(k) + ((c.itensObs || {})[k] ? ` (${c.itensObs[k]})` : ""));
+    const md = medidaDo(c), cf = confs[c.id];
     return (
       <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 4 }}>
-        <b>{rotulo}</b> {fmtD(c.dia)} {c.hora} · <b>{c.quem}</b> · horímetro {fmtN(num(c.horimetro))} · {c.limpeza === "suja" ? "🟤 suja" : "🧼 limpa"} · combustível {(NIVEIS_COMBUSTIVEL.find((x) => x[0] === c.combustivel) || [, c.combustivel])[1] || "—"}
+        <b>{rotulo}</b> {fmtD(c.dia)} {c.hora} · <b>{c.quem}</b> · {md.nome} {fmtN(md.v)} ·{c.gasolinaL ? ` ⛽ ${fmtN(c.gasolinaL)} L gasolina ·` : ""} {c.limpeza === "suja" ? "🟤 suja" : "🧼 limpa"} · combustível {(NIVEIS_COMBUSTIVEL.find((x) => x[0] === c.combustivel) || [, c.combustivel])[1] || "—"}
         {probs.length > 0 && <div style={{ color: C.vermelho, fontWeight: 800 }}>⚠ Problema: {probs.join(", ")}</div>}
         {(() => { const nobs = Object.entries(c.itens || {}).filter(([, st]) => st === "nao_observei").map(([k]) => nomeItemChecklist(k)); return nobs.length ? <div style={{ color: "#8A5A00", fontWeight: 800 }}>👁 Não observou: {nobs.join(", ")} — responsabilidade de {c.responsavelNaoObservados || c.quem}</div> : null; })()}
         {c.obs && <div style={{ color: C.cinza }}>“{c.obs}”</div>}
+        {cf && <div style={{ color: C.verdeEscuro, fontWeight: 800 }}>🖊 Conferido por {cf.quem} · {fmtD(cf.dia)} {cf.hora}</div>}
       </div>
     );
   };
@@ -23568,7 +23628,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
             <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${C.amarelo}`, borderRadius: 12, padding: "10px 12px", marginBottom: 6 }}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <b style={{ color: C.navy, fontSize: 15 }}>{u.maquinaNome}</b>
-                <div style={{ fontSize: 12.5, color: C.navyEscuro }}>com <b>{u.quem}</b> desde {fmtD(u.dia)} {u.hora} · {u.operacao}{(u.talhaoIds || []).length ? ` · ${u.talhaoIds.map(nomeT).filter(Boolean).join(", ")}` : ""} · saiu com {fmtN(num(u.horimetro))} h</div>
+                <div style={{ fontSize: 12.5, color: C.navyEscuro }}>com <b>{u.quem}</b> desde {fmtD(u.dia)} {u.hora} · {u.operacao}{(u.talhaoIds || []).length ? ` · ${u.talhaoIds.map(nomeT).filter(Boolean).join(", ")}` : ""} · saiu com {fmtN(medidaDo(u).v)} {medidaDo(u).un}</div>
               </span>
               <button onClick={() => setForm({ tipo: "devolver", saida: u })} style={{ flex: "none", padding: "11px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14 }}>↩ Devolver</button>
             </div>
@@ -23576,8 +23636,13 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
         </div>
       )}
 
+      {podeConferir && (pendentesConf.length > 0 || soPendentes) && (
+        <button onClick={() => setSoPendentes(!soPendentes)} style={{ width: "100%", textAlign: "left", padding: "10px 12px", marginBottom: 10, borderRadius: 12, background: soPendentes ? C.navy : "#FFF6E5", color: soPendentes ? "#fff" : "#7A4A00", border: soPendentes ? "none" : "1.5px solid #E0B252", fontWeight: 900, fontSize: 14 }}>
+          🖊 {pendentesConf.length} checklist{pendentesConf.length === 1 ? "" : "s"} para o supervisor conferir {soPendentes ? "· ver todos" : "· ver só esses"}
+        </button>
+      )}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{restrito ? "Seus registros" : "Histórico"}</div>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{restrito ? "Seus registros" : soPendentes ? "Para conferir" : "Histórico"}</div>
         <select value={filtroMaq} onChange={(e) => setFiltroMaq(e.target.value)} style={{ width: "auto", marginTop: 0, padding: "6px 8px", fontSize: 12.5 }}>
           <option value="">Todas as máquinas</option>
           {(maquinas || []).map((m) => <option key={m.id} value={m.id}>{rotuloMaquina(m)}</option>)}
@@ -23590,20 +23655,23 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
           <div key={p.id} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${comProb ? C.vermelho : v ? C.verde : C.amarelo}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <b style={{ color: C.navy, fontSize: 14.5 }}>{p.maquinaNome}</b>
-              <span style={{ fontSize: 12.5, fontWeight: 800, color: v ? C.verdeEscuro : "#7A5C00" }}>{v ? (u.horas != null ? `${fmtN(u.horas)} h de uso` : "devolvida") : "em uso"}</span>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: v ? C.verdeEscuro : "#7A5C00" }}>{v ? (u.horas != null ? `${fmtN(u.horas)} h de uso` : u.km != null ? `${fmtN(u.km)} km rodados` : "devolvida") : "em uso"}</span>
             </div>
             <div style={{ fontSize: 12.5, color: C.cinza }}>{p.operacao}{(p.talhaoIds || []).length ? ` · ${p.talhaoIds.map(nomeT).filter(Boolean).join(", ")}` : ""}</div>
             {linhaRegistro("Pegou", p)}
             {linhaRegistro("Devolveu", v)}
             {sujaVolta && <div style={{ fontSize: 12.5, color: "#8A5A2B", fontWeight: 800, marginTop: 2 }}>🟤 Devolvida suja</div>}
-            <button onClick={() => setAberto(aberto === p.id ? null : p.id)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12.5, padding: "4px 0 0" }}>{aberto === p.id ? "fechar fotos" : "📷 ver fotos"}</button>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
+              <button onClick={() => setAberto(aberto === p.id ? null : p.id)} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12.5, padding: 0 }}>{aberto === p.id ? "fechar fotos" : "📷 ver fotos"}</button>
+              {podeConferir && naoConferidos(u).length > 0 && <button onClick={() => conferir(u)} style={{ marginLeft: "auto", padding: "8px 12px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 13 }}>🖊 Conferir{v && naoConferidos(u).length === 1 && confs[p.id] ? " a devolução" : ""}</button>}
+            </div>
             {aberto === p.id && (
               <div style={{ display: "grid", gap: 6, marginTop: 4 }}>
                 {[["Retirada", p], ["Devolução", v]].filter(([, c]) => c).map(([r, c]) => (
                   <div key={r}>
                     <div style={{ fontSize: 11.5, fontWeight: 800, color: C.cinza }}>{r}</div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {c.fotoHorimetro && <figure style={{ margin: 0 }}><FotoNuvem src={c.fotoHorimetro} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, display: "block" }} /><figcaption style={{ fontSize: 10.5, color: C.cinza, textAlign: "center" }}>horímetro</figcaption></figure>}
+                      {c.fotoHorimetro && <figure style={{ margin: 0 }}><FotoNuvem src={c.fotoHorimetro} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, display: "block" }} /><figcaption style={{ fontSize: 10.5, color: C.cinza, textAlign: "center" }}>{c.km != null ? "painel (km)" : "horímetro"}</figcaption></figure>}
                       {(c.fotos || []).map((f, i) => <FotoNuvem key={i} src={f} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, display: "block" }} />)}
                     </div>
                   </div>
