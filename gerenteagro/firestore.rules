@@ -462,6 +462,10 @@ service cloud.firestore {
       // campo — quem tem acesso à fazenda lê e cria; excluir é da consultoria
       match /combustivel/{doc} {
         allow read, create, update: if temAcessoAFazenda(fazendaId);
+        // acesso do campo (ponto + máquinas): vê os tanques e só CRIA abastecimento com o próprio nome; não edita nem apaga
+        allow read: if pontoLiberado(fazendaId);
+        allow create: if pontoLiberado(fazendaId) && request.resource.data.get('tipo', '') == 'abastecimento' && request.resource.data.get('uid', '') == request.auth.uid;
+        allow update: if pontoLiberado(fazendaId) && reenvioIgual();
         allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
       }
       match /manutencoes/{doc} {

@@ -22810,6 +22810,10 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
   const [maquinas, setMaquinas] = useState([]);
   const [lista, setLista] = useState([]);
   const ref = useRef([]); ref.current = lista;
+  const [comb, setComb] = useState([]);           // diesel: os tanques para escolher e os abastecimentos
+  const combRef = useRef([]); combRef.current = comb;
+  const [abastecer, setAbastecer] = useState(null);   // {maquinaId}
+  const [aviso, setAviso] = useState("");
   useEffect(() => {
     let vivo = true;
     sGet(kMaq(fazenda.id), []).then((l) => vivo && Array.isArray(l) && l.length && setMaquinas(l));
@@ -22818,8 +22822,20 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
     FOTOS_FAZENDA.id = fazenda.id;
     const s1 = NuvemDados.observarColecao(fazenda.id, "maquinas", null, (l) => { if (!vivo) return; setMaquinas(l || []); sSet(kMaq(fazenda.id), l || []); });
     const s2 = NuvemDados.observarColecao(fazenda.id, "checklists", null, (l) => { if (!vivo) return; setLista(l || []); sSet(kChecklist(fazenda.id), l || []); });
-    return () => { vivo = false; try { s1 && s1(); } catch (e) {} try { s2 && s2(); } catch (e) {} };
+    const s3 = NuvemDados.observarColecao(fazenda.id, "combustivel", null, (l) => { if (!vivo) return; setComb(l || []); sSet(kComb(fazenda.id), l || []); });
+    return () => { vivo = false; try { s1 && s1(); } catch (e) {} try { s2 && s2(); } catch (e) {} try { s3 && s3(); } catch (e) {} };
   }, [fazenda.id]);
+  useEffect(() => { let vivo = true; sGet(kComb(fazenda.id), []).then((l) => vivo && Array.isArray(l) && !combRef.current.length && setComb(l)); return () => { vivo = false; }; }, [fazenda.id]);
+  const salvarAbastecimento = (c) => {
+    const antes = combRef.current;
+    const rec = { id: idNovo(), tipo: "abastecimento", ...c, quem: c.quem || perfil.nomeUsuario || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "", viaAcessoCampo: true };
+    const depois = [...antes, rec];
+    setComb(depois); sSet(kComb(fazenda.id), depois);
+    if (naNuvem) NuvemDados.gravarColecao(fazenda.id, "combustivel", null, antes, depois).catch(() => {});
+    const m = (maquinas || []).find((x) => x.id === c.maquinaId);
+    setAviso(`✓ Abastecimento registrado: ${m ? rotuloMaquina(m) : c.veiculo || ""} · ${fmtN(num(c.litros))} L${navigator.onLine ? "" : " · guardado no celular, sobe quando tiver sinal"}`);
+    setAbastecer(null);
+  };
   const salvar = (nova) => {
     const antes = ref.current;
     let depois = nova;
@@ -22841,7 +22857,11 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
         </div>
         <button onClick={onSair} style={{ flex: "none", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, fontSize: 13 }}>Sair</button>
       </div>
-      <SecaoChecklist restrito fazenda={fazenda} maquinas={maquinas} checklists={lista} usuario={perfil} funcionarios={[]} lavoura={[]} onSalvar={salvar} maquinaQr={qr} />
+      {aviso && <div style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 10, padding: "8px 12px", fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>{aviso}</div>}
+      <SecaoChecklist restrito fazenda={fazenda} maquinas={maquinas} checklists={lista} usuario={perfil} funcionarios={[]} lavoura={[]} onSalvar={salvar} maquinaQr={qr}
+        acoesDiesel={["abast"]} onAbrirDiesel={(tipo, maquinaId) => { setAviso(""); setAbastecer({ maquinaId }); }} />
+      {abastecer && <ModalAbastecimento maquinaInicial={abastecer.maquinaId} maquinas={maquinas} tanques={(comb || []).filter((c) => c.tipo === "tanque")} caminhoes={[]} usuario={perfil} planoOps={[]} talhoes={(fazenda && fazenda.talhoes) || []}
+        onFechar={() => setAbastecer(null)} onSalvar={salvarAbastecimento} />}
     </div>
   );
 }
@@ -23419,7 +23439,8 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
   );
 }
 
-function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel }) {
+function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel }) {
+  const acoes = acoesDiesel || ["abast", "saida", "manut"];
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
   const [etiquetas, setEtiquetas] = useState(false);
   const [menuMaq, setMenuMaq] = useState(null);   // id da máquina do QR (menu com pegar/abastecer/peça/manutenção)
@@ -23428,7 +23449,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
   useEffect(() => {
     if (!maquinaQr || !maquinaQr.id) return;
     setEtiquetas(false); setForm(null);
-    if (onAbrirDiesel && !restrito) setMenuMaq(maquinaQr.id); else pegarOuDevolver(maquinaQr.id);
+    if (onAbrirDiesel) setMenuMaq(maquinaQr.id); else pegarOuDevolver(maquinaQr.id);
   }, [maquinaQr && maquinaQr.em]);
   const [filtroMaq, setFiltroMaq] = useState("");
   const [aberto, setAberto] = useState(null);
@@ -23461,9 +23482,9 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
         </div>
         {m && (<>
           {botao(uso ? "↩" : "🚜", uso ? "Devolver a máquina" : "Pegar a máquina", "Checklist, horímetro com foto e fotos", C.verde, () => pegarOuDevolver(m.id))}
-          {botao("⛽", "Abastecer", "Litros, horímetro e de qual tanque", null, () => onAbrirDiesel("abast", m.id))}
-          {botao("📦", "Retirar peça, óleo ou filtro", "Sai do almoxarifado para esta máquina", null, () => onAbrirDiesel("saida", m.id))}
-          {botao("🔧", "Lançar manutenção", "Serviço feito, horímetro e próxima revisão", null, () => onAbrirDiesel("manut", m.id))}
+          {acoes.includes("abast") && botao("⛽", "Abastecer", "Litros, horímetro e de qual tanque", null, () => onAbrirDiesel("abast", m.id))}
+          {acoes.includes("saida") && botao("📦", "Retirar peça, óleo ou filtro", "Sai do almoxarifado para esta máquina", null, () => onAbrirDiesel("saida", m.id))}
+          {acoes.includes("manut") && botao("🔧", "Lançar manutenção", "Serviço feito, horímetro e próxima revisão", null, () => onAbrirDiesel("manut", m.id))}
         </>)}
       </div>
     );
@@ -23486,6 +23507,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       <div style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>🚜 Pegar / devolver máquina</div>
       <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 10 }}>Toda vez que pegar ou devolver uma máquina: horímetro com foto, checklist e fotos de como ela está. Fica registrado quem usou, quando e como entregou. Funciona sem internet.</div>
       <button onClick={() => setForm({ tipo: "pegar" })} style={{ width: "100%", padding: 16, background: C.verde, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 17, marginBottom: 10 }}>🚜 Pegar uma máquina</button>
+      {restrito && onAbrirDiesel && acoes.includes("abast") && <button onClick={() => onAbrirDiesel("abast", "")} style={{ width: "100%", padding: 14, background: "#fff", color: C.navy, border: `2px solid ${C.navy}`, borderRadius: 14, fontWeight: 900, fontSize: 16, marginBottom: 10 }}>⛽ Abastecer uma máquina</button>}
       {podeEtiquetas && !restrito && <button onClick={() => setEtiquetas(true)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 12, fontWeight: 800, fontSize: 14, marginBottom: 10 }}>🏷️ Etiquetas com QR Code para colar nas máquinas</button>}
 
       {emUso.length > 0 && (
