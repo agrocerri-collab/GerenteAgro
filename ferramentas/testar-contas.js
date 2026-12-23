@@ -1835,7 +1835,7 @@ teste("visita: ficha do talhão na data da visita (DAE, estande) e última pulve
 
 teste("checklist de máquina: em uso até devolver, horas pelo horímetro, problemas na saída e na volta", () => {
   const L = [
-    { id: "p1", tipo: "pegar", maquinaId: "m1", maquinaNome: "Trator", quem: "Zé", em: "2026-12-20T10:00:00Z", horimetro: 3450, itens: { oleo: "ok", freio: "problema" } },
+    { id: "p1", tipo: "pegar", maquinaId: "m1", maquinaNome: "Trator", quem: "Zé", em: "2026-12-20T10:00:00Z", horimetro: 3450, itens: { oleo: "ok", freio: "problema", luzes: "nao_observei" } },
     { id: "d1", tipo: "devolver", saidaId: "p1", maquinaId: "m1", quem: "Zé", em: "2026-12-20T18:00:00Z", horimetro: 3458.5, itens: { oleo: "ok", pneus: "problema" } },
     { id: "p2", tipo: "pegar", maquinaId: "m1", maquinaNome: "Trator", quem: "João", em: "2026-12-21T07:00:00Z", horimetro: 3458.5, itens: {} },
     { id: "p3", tipo: "pegar", maquinaId: "m2", maquinaNome: "Pulverizador", quem: "Ana", em: "2026-12-21T07:30:00Z", horimetro: 900, itens: {} },
@@ -1844,7 +1844,7 @@ teste("checklist de máquina: em uso até devolver, horas pelo horímetro, probl
   const u = C.usosDasMaquinas(L);
   const u1 = u.find((x) => x.pegar.id === "p1");
   return s.m1.emUso && s.m1.emUso.id === "p2" && s.m2.emUso.id === "p3" && u.length === 3 && u[0].pegar.id === "p3"
-    && u1.horas === 8.5 && u1.problemasSaida.join() === "freio" && u1.problemasVolta.join() === "pneus" && !u.find((x) => x.pegar.id === "p2").devolver
+    && u1.horas === 8.5 && u1.problemasSaida.join() === "freio" && u1.problemasVolta.join() === "pneus" && u1.naoObservadosSaida.join() === "luzes" && u1.naoObservadosVolta.length === 0 && !u.find((x) => x.pegar.id === "p2").devolver
     && !C.situacaoMaquinas([L[0], L[1]]).m1.emUso;
 });
 

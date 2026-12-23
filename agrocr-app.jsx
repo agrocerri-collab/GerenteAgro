@@ -23207,7 +23207,8 @@ function usosDasMaquinas(checklists) {
     const v = volta[p.id] || null;
     const horas = v && num(v.horimetro) >= num(p.horimetro) ? Math.round((num(v.horimetro) - num(p.horimetro)) * 10) / 10 : null;
     const probs = (x) => (x ? Object.entries(x.itens || {}).filter(([, st]) => st === "problema").map(([k]) => k) : []);
-    return { pegar: p, devolver: v, horas, problemasSaida: probs(p), problemasVolta: probs(v) };
+    const naoObs = (x) => (x ? Object.entries(x.itens || {}).filter(([, st]) => st === "nao_observei").map(([k]) => k) : []);
+    return { pegar: p, devolver: v, horas, problemasSaida: probs(p), problemasVolta: probs(v), naoObservadosSaida: naoObs(p), naoObservadosVolta: naoObs(v) };
   }).sort((a, b) => String(b.pegar.em || "").localeCompare(String(a.pegar.em || "")));
 }
 const nomeItemChecklist = (k) => ([...ITENS_CHECKLIST, ...Object.values(ITENS_POR_TIPO).flat()].find((x) => x[0] === k) || [k, k])[1];
@@ -23225,6 +23226,7 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
   const [combustivel, setCombustivel] = useState("");
   const [fotos, setFotos] = useState([]);
   const [obs, setObs] = useState("");
+  const [ciente, setCiente] = useState(false);   // marcou "não observei": o operador assume a responsabilidade
   const [lendo, setLendo] = useState("");
   const m = (maquinas || []).find((x) => x.id === maquinaId) || null;
   const lista = itensDaMaquina(m);
@@ -23236,7 +23238,9 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
     !devolvendo && !operacao && "a operação", lista.some(([k]) => !itens[k]) && "o checklist", !limpeza && "se está limpa ou suja",
     !combustivel && "o combustível", !fotos.length && "pelo menos 1 foto da máquina",
     Object.values(itens).includes("problema") && !obs.trim() && "o que está com problema (observação)",
+    Object.values(itens).includes("nao_observei") && !ciente && "confirmar que fica responsável pelos itens não observados",
   ].filter(Boolean);
+  const naoObservados = lista.filter(([k]) => itens[k] === "nao_observei").map(([, nome]) => nome);
   const foto = async (e, max, q) => { const f = (e.target.files || [])[0]; e.target.value = ""; if (!f) return null; try { return await comprimirFoto(f, max, q); } catch (er) { return null; } };
   const titulo = (n, t) => <div style={{ fontSize: 12.5, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 0 6px" }}>{n}. {t}</div>;
   const chip = (on, cor) => ({ padding: "9px 12px", borderRadius: 10, fontWeight: 800, fontSize: 13.5, background: on ? (cor || C.navy) : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? (cor || C.navy) : C.borda}` });
@@ -23300,13 +23304,14 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
       {m && (
         <div style={{ display: "grid", gap: 5 }}>
           {lista.map(([k, nome]) => (
-            <div key={k} style={{ display: "flex", alignItems: "center", gap: 6, background: itens[k] === "problema" ? "#FFF0F0" : itens[k] === "ok" ? C.verdeBg : C.fundo, borderRadius: 10, padding: "6px 8px" }}>
-              <span style={{ flex: 1, fontSize: 13.5, fontWeight: 700, color: C.navyEscuro }}>{nome}</span>
-              <button onClick={() => setItens({ ...itens, [k]: "ok" })} style={{ ...chip(itens[k] === "ok", C.verde), padding: "7px 12px" }}>✓ ok</button>
-              <button onClick={() => setItens({ ...itens, [k]: "problema" })} style={{ ...chip(itens[k] === "problema", C.vermelho), padding: "7px 10px" }}>⚠ problema</button>
+            <div key={k} style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", background: itens[k] === "problema" ? "#FFF0F0" : itens[k] === "ok" ? C.verdeBg : itens[k] === "nao_observei" ? "#FFF6E5" : C.fundo, borderRadius: 10, padding: "6px 8px" }}>
+              <span style={{ flex: "1 1 100%", fontSize: 13.5, fontWeight: 700, color: C.navyEscuro }}>{nome}</span>
+              <button onClick={() => setItens({ ...itens, [k]: "ok" })} style={{ ...chip(itens[k] === "ok", C.verde), padding: "7px 10px" }}>✓ ok</button>
+              <button onClick={() => setItens({ ...itens, [k]: "problema" })} style={{ ...chip(itens[k] === "problema", C.vermelho), padding: "7px 8px" }}>⚠ problema</button>
+              <button onClick={() => setItens({ ...itens, [k]: "nao_observei" })} style={{ ...chip(itens[k] === "nao_observei", "#B8860B"), padding: "7px 8px" }}>👁 não observei</button>
             </div>
           ))}
-          <button onClick={() => setItens(Object.fromEntries(lista.map(([k]) => [k, itens[k] === "problema" ? "problema" : "ok"])))} style={{ background: "transparent", border: "none", color: C.verdeEscuro, fontWeight: 800, fontSize: 12.5, padding: "2px 0", textAlign: "left" }}>✓ marcar o resto como ok</button>
+          <button onClick={() => setItens(Object.fromEntries(lista.map(([k]) => [k, itens[k] === "problema" || itens[k] === "nao_observei" ? itens[k] : "ok"])))} style={{ background: "transparent", border: "none", color: C.verdeEscuro, fontWeight: 800, fontSize: 12.5, padding: "2px 0", textAlign: "left" }}>✓ marcar o resto como ok</button>
         </div>
       )}
 
@@ -23333,6 +23338,16 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
       {titulo(++n, "Observação")}
       <textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} placeholder={Object.values(itens).includes("problema") ? "Conte o que está com problema (obrigatório)" : "Opcional"} style={{ marginTop: 0 }} />
 
+      {naoObservados.length > 0 && (
+        <div style={{ background: "#FFF6E5", border: "1.5px solid #E0B252", borderRadius: 10, padding: "8px 10px", marginTop: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 900, color: "#7A4A00" }}>👁 Você não observou: {naoObservados.join(", ")}.</div>
+          <div style={{ fontSize: 12.5, color: "#7A4A00", marginTop: 2 }}>Item não observado fica como responsabilidade de quem {devolvendo ? "devolve" : "pega"} a máquina. Se der problema nele, a responsabilidade é sua.</div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 800, color: "#7A4A00", marginTop: 6 }}>
+            <input type="checkbox" checked={ciente} onChange={(e) => setCiente(e.target.checked)} style={{ width: 22, height: 22, margin: 0 }} />
+            Estou ciente: fico responsável pela máquina nesses itens
+          </label>
+        </div>
+      )}
       {faltam.length > 0 && <div style={{ fontSize: 12.5, color: "#7A5C00", fontWeight: 700, marginTop: 8 }}>Falta: {faltam.join(", ")}.</div>}
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
         <button onClick={onCancelar} style={{ flex: 1, padding: 12, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, color: C.navy }}>Cancelar</button>
@@ -23342,7 +23357,8 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
             registradoPor: (usuario && usuario.nomeUsuario) || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "",
             em: agora.toISOString(), dia: diaLocal(agora), hora: horaLocal(agora), horimetro: hNum, fotoHorimetro: fotoHor,
             operacao: devolvendo ? saida.operacao || "" : operacao, talhaoIds: devolvendo ? saida.talhaoIds || [] : talhaoIds,
-            itens, limpeza, combustivel, fotos, obs: obs.trim(), horasUsadas: devolvendo ? Math.round((hNum - hIni) * 10) / 10 : null });
+            itens, limpeza, combustivel, fotos, obs: obs.trim(), horasUsadas: devolvendo ? Math.round((hNum - hIni) * 10) / 10 : null,
+            responsavelNaoObservados: naoObservados.length ? quem.trim() : "" });
         }} style={{ flex: 2, padding: 13, background: faltam.length || horaBaixa ? C.borda : C.verde, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15 }}>
           {devolvendo ? "✓ Devolvi a máquina" : "✓ Peguei a máquina"}
         </button>
@@ -23352,14 +23368,14 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
 }
 
 // QR Code desenhado em SVG (gerador em vendor/qrcode.min.js — funciona sem internet)
-function QRCodeSvg({ texto, tam }) {
+function QRCodeSvg({ texto, tam, classe }) {
   const g = window.QRGerador;
   if (!g || !texto) return <div style={{ width: tam || 160, height: tam || 160, background: C.fundo, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.cinza, textAlign: "center" }}>QR indisponível — atualize o app</div>;
   const q = new g.QRCode(-1, g.NIVEL.M); q.addData(String(texto)); q.make();
   const n = q.getModuleCount(), b = 4, total = n + b * 2;
   let d = "";
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + b},${r + b}h1v1h-1z`;
-  return <svg width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" /></svg>;
+  return <svg className={classe} width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" /></svg>;
 }
 const linkDaMaquina = (fazendaId, maquinaId) => `${URL_APP}/#f=${encodeURIComponent(fazendaId)}&s=checklist&q=${encodeURIComponent(maquinaId)}`;
 function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
@@ -23371,16 +23387,30 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
         <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Imprimir as etiquetas</button>
         <BotaoPdfWhats compacto nome={`etiquetas-qr-${fazenda.nome}`} titulo={`Etiquetas QR das máquinas · ${fazenda.nome}`} alvo={() => folha.current} />
       </div>
-      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Imprima, recorte e cole cada etiqueta no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
-      <div ref={folha} className="imprimivel" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, background: "#fff", padding: 8 }}>
+      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Sai 2 etiquetas por folha A4. Imprima, recorte na linha tracejada e cole no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
+      {/* 2 etiquetas por folha A4 (Daniel 23/12/2026): cada uma meia folha, QR grande à esquerda e a frota em destaque */}
+      <style>{`
+        .etq-maq { aspect-ratio: 190 / 132; width: 100%; max-width: 620px; }
+        .etq-maq .etq-qr { width: 46%; height: auto; }
+        @media print {
+          .etq-maq { width: 190mm !important; height: 132mm !important; max-width: none !important; aspect-ratio: auto; margin: 0 auto 6mm !important; }
+          .etq-maq:nth-of-type(2n) { break-after: page; page-break-after: always; }
+          .etq-maq .etq-qr { width: 92mm !important; height: 92mm !important; }
+          .etq-maq .etq-frota { font-size: 30pt !important; }
+          .etq-maq .etq-nome { font-size: 20pt !important; }
+        }
+      `}</style>
+      <div ref={folha} className="imprimivel" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, background: "#fff", padding: 8 }}>
         {(maquinas || []).map((m) => (
-          <div key={m.id} style={{ border: "2px dashed #9AA7B4", borderRadius: 12, padding: 12, textAlign: "center", breakInside: "avoid", background: "#fff" }}>
-            {String(m.frota == null ? "" : m.frota).trim() && <div style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 22, borderRadius: 8, padding: "2px 14px", marginBottom: 4 }}>FROTA {String(m.frota).trim()}</div>}
-            <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>{m.nome}</div>
-            <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{[m.tipo, fazenda.nome].filter(Boolean).join(" · ")}</div>
-            <div style={{ display: "flex", justifyContent: "center" }}><QRCodeSvg texto={linkDaMaquina(fazenda.id, m.id)} tam={170} /></div>
-            <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 13.5, marginTop: 6 }}>🚜 Aponte a câmera do celular</div>
-            <div style={{ fontSize: 11.5, color: C.navyEscuro }}>pegar ou devolver · abastecer · peças · manutenção</div>
+          <div key={m.id} className="etq-maq" style={{ border: "2px dashed #9AA7B4", borderRadius: 14, padding: 14, background: "#fff", display: "flex", alignItems: "center", gap: 16, boxSizing: "border-box", breakInside: "avoid" }}>
+            <QRCodeSvg classe="etq-qr" texto={linkDaMaquina(fazenda.id, m.id)} tam={260} />
+            <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+              {String(m.frota == null ? "" : m.frota).trim() && <div className="etq-frota" style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 28, borderRadius: 10, padding: "4px 16px", marginBottom: 8 }}>FROTA {String(m.frota).trim()}</div>}
+              <div className="etq-nome" style={{ fontWeight: 900, color: C.navy, fontSize: 20, lineHeight: 1.15 }}>{m.nome}</div>
+              <div style={{ fontSize: 13, color: C.cinza, margin: "4px 0 10px" }}>{[m.tipo, m.marca, fazenda.nome].filter(Boolean).join(" · ")}</div>
+              <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 16 }}>🚜 Aponte a câmera do celular</div>
+              <div style={{ fontSize: 13, color: C.navyEscuro, marginTop: 2, lineHeight: 1.35 }}>Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção</div>
+            </div>
           </div>
         ))}
         {(maquinas || []).length === 0 && <div style={{ color: C.cinza, padding: 20 }}>Nenhuma máquina cadastrada.</div>}
@@ -23409,7 +23439,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
   const nomeT = (id) => (talhoes.find((t) => t.id === id) || {}).nome || "";
   const salvar = (rec) => {
     onSalvar([...(checklists || []), rec]);
-    registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · horímetro ${fmtN(rec.horimetro)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : ` · ${rec.operacao}`}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}`);
+    registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · horímetro ${fmtN(rec.horimetro)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : ` · ${rec.operacao}`}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}${Object.values(rec.itens || {}).includes("nao_observei") ? ` · 👁 itens não observados (responsável: ${rec.quem})` : ""}`);
     setForm(null);
   };
   if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} />;
@@ -23446,6 +23476,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
       <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 4 }}>
         <b>{rotulo}</b> {fmtD(c.dia)} {c.hora} · <b>{c.quem}</b> · horímetro {fmtN(num(c.horimetro))} · {c.limpeza === "suja" ? "🟤 suja" : "🧼 limpa"} · combustível {(NIVEIS_COMBUSTIVEL.find((x) => x[0] === c.combustivel) || [, c.combustivel])[1] || "—"}
         {probs.length > 0 && <div style={{ color: C.vermelho, fontWeight: 800 }}>⚠ Problema: {probs.join(", ")}</div>}
+        {(() => { const nobs = Object.entries(c.itens || {}).filter(([, st]) => st === "nao_observei").map(([k]) => nomeItemChecklist(k)); return nobs.length ? <div style={{ color: "#8A5A00", fontWeight: 800 }}>👁 Não observou: {nobs.join(", ")} — responsabilidade de {c.responsavelNaoObservados || c.quem}</div> : null; })()}
         {c.obs && <div style={{ color: C.cinza }}>“{c.obs}”</div>}
       </div>
     );
