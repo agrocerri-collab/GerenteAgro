@@ -6524,6 +6524,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
+  const [verResumo, setVerResumo] = useState(false);
   const [pronto, setPronto] = useState(false);
 
   const [historico, setHistorico] = useState([]);
@@ -6974,7 +6975,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "inicio" && <FaixaAvisos naNuvem={naNuvem} />}
       {secao === "inicio" && mostrar("visitas") && <AvisoVisitaAndamento fazenda={fazenda} onAbrir={() => { ABRIR_VISITA.fid = fazenda.id; setSecao("visitas"); }} />}
       {secao === "inicio" && (
-        <PainelHoje avisosMaquinas={(() => { if (!mostrar("diesel")) return null; try {
+        <PainelHoje onResumo={() => setVerResumo(true)} avisosMaquinas={(() => { if (!mostrar("diesel")) return null; try {
           const dm = { checklists, combustivel, manutencoes }, vencidas = [], perto = [];
           for (const m of maquinas || []) { const r = revisaoDaMaquina(m.id, dm); const nome = rotuloMaquina(m);
             if (r.vencida) vencidas.push({ nome, texto: r.falta != null && r.falta <= 0 ? `${nome}: passou ${fmtN(-r.falta)} h do alvo (${fmtN(r.prox.proximoHorimetro)} h)` : `${nome}: data era ${fmtD(r.prox.proximaData)}` });
@@ -6983,6 +6984,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         } catch (e) { return null; } })()} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
+      {verResumo && <ResumoSemana onFechar={() => setVerResumo(false)} opcoes={{ operacoes: !!mostrar("operacoes"), maquinas: !!mostrar("diesel"), financeiro: !!veFinanceiro }}
+        dados={{ fazenda, apls, chuvas, notas, custos, colheitas, combustivel, checklists, manutencoes, maquinas, lavoura, visitas }} />}
       {secao === "fungicidas" && <SecaoFungicidas fazenda={fazenda} apls={apls} lavoura={lavoura} consultor={consultor || podeCad} onAtualizarFazenda={onAtualizarFazenda} irPara={(sec, mod) => { setSecao(sec); setModulo(mod || null); }} />}
       {(secao === "inicio" || secao === "passos") && (
         <PrimeirosPassos funcao={(usuario && usuario.funcao) || ""} visitas={visitas} combustivel={combustivel} programas={programas} funcionarios={funcionarios} fazenda={fazenda} lavoura={lavoura} apls={apls} prog={prog} custos={custos} maquinas={maquinas} kml={kml} chuvas={chuvas}
@@ -9019,7 +9022,7 @@ function TempoAgora({ fazenda, kml }) {
   );
 }
 
-function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas }) {
+function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo }) {
   const hoje = hojeISO();
   const hojeMs = Date.now();
   const linhas = [];
@@ -9111,6 +9114,137 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
           <span style={{ color: C.navy, fontWeight: 800 }}>›</span>
         </button>
       ))}
+      {onResumo && (
+        <button onClick={onResumo} style={{ width: "100%", marginTop: 8, padding: "10px 12px", background: new Date().getDay() === 1 ? "#E8F5E9" : C.fundo, border: `1.5px solid ${new Date().getDay() === 1 ? C.verde : C.borda}`, borderRadius: 11, display: "flex", alignItems: "center", gap: 8, textAlign: "left" }}>
+          <span style={{ fontSize: 18 }}>📋</span>
+          <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 13.5 }}>{new Date().getDay() === 1 ? "Resumo da semana passada pronto" : "Resumo da semana"}</b><span style={{ display: "block", fontSize: 11.5, color: C.cinza }}>chuva, operações, máquinas e contas · mandar no WhatsApp</span></span>
+          <span style={{ color: C.navy, fontWeight: 800 }}>›</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+// =========================== RESUMO DA SEMANA ===========================
+// Tudo o que aconteceu na fazenda no período, em blocos curtos, e o mesmo em texto para o WhatsApp.
+// "o" diz o que entra (cada um conforme o acesso de quem gera): operacoes, maquinas, financeiro.
+function periodoResumo(tipo, hoje) {
+  const h = hoje || diaLocal();
+  const seg = inicioDaSemana(h);
+  if (tipo === "passada") return { de: somarDias(seg, -7), ate: somarDias(seg, -1), nome: "Semana passada" };
+  if (tipo === "esta") return { de: seg, ate: h, nome: "Esta semana" };
+  return { de: somarDias(h, -6), ate: h, nome: "Últimos 7 dias" };
+}
+function resumoDaSemana(d, de, ate, o) {
+  const op = o || {};
+  const f = d.fazenda || {};
+  const noPer = (dia) => !!dia && dia >= de && dia <= ate;
+  const diaDe = (iso) => { const v = String(iso || ""); if (v.length <= 10) return v; const x = new Date(v); return isNaN(x) ? v.slice(0, 10) : diaLocal(x); };
+  const nomeTal = (tid) => { const t = (f.talhoes || []).find((x) => x.id === tid); return t ? t.nome : ""; };
+  const blocos = [];
+  // chuva (média entre pluviômetros)
+  const ch = (d.chuvas || []).filter((c) => noPer(c.data));
+  const diasChuva = new Set(ch.filter((c) => num(c.mm) > 0).map((c) => c.data)).size;
+  const mm = Math.round(mediaChuva(ch) * 10) / 10;
+  blocos.push({ id: "chuva", ico: "🌧", titulo: "Chuva", resumo: ch.length ? (mm > 0 ? `${fmtN(mm)} mm em ${diasChuva} dia${diasChuva === 1 ? "" : "s"}` : "sem chuva") : "nenhuma chuva lançada", linhas: [] });
+  if (op.operacoes !== false) {
+    // operações feitas no período (plantio em etapas: cada etapa pelo dia em que começou)
+    const porMod = {};
+    for (const a of d.apls || []) for (const [tid, ex] of Object.entries(a.execucoes || {})) {
+      if (!ex) continue;
+      let ha = 0, ok = false;
+      if (Array.isArray(ex.etapas) && ex.etapas.length) { for (const e of ex.etapas) if (noPer(e.inicio)) { ok = true; ha += num(e.areaHa); } }
+      else if (noPer(diaDe(ex.data))) { ok = true; const t = (f.talhoes || []).find((x) => x.id === tid); ha = num(ex.areaExecutada) || (t ? areaAplicada(a, t) : 0); }
+      if (!ok) continue;
+      const m = moduloDe(a);
+      const g = porMod[m] || (porMod[m] = { ha: 0, talhoes: [], produtos: [] });
+      g.ha += ha; const nt = nomeTal(tid); if (nt && !g.talhoes.includes(nt)) g.talhoes.push(nt);
+      for (const p of a.produtos || []) if (p && p.nome && !g.produtos.includes(p.nome)) g.produtos.push(p.nome);
+    }
+    const linhasOp = Object.entries(porMod).map(([m, g]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${fmtN(Math.round(g.ha * 10) / 10)} ha — ${g.talhoes.join(", ")}${g.produtos.length ? ` (${g.produtos.slice(0, 5).join(", ")}${g.produtos.length > 5 ? "…" : ""})` : ""}`);
+    const haTot = Object.values(porMod).reduce((s2, g) => s2 + g.ha, 0);
+    blocos.push({ id: "feito", ico: "✅", titulo: "Operações feitas", resumo: linhasOp.length ? `${fmtN(Math.round(haTot * 10) / 10)} ha no total` : "nenhuma operação lançada", linhas: linhasOp });
+    // o que ainda falta executar
+    const pend = (d.apls || []).filter((a) => !a.prevista && (a.talhaoIds || []).some((tid) => !(a.execucoes || {})[tid]));
+    if (pend.length) {
+      const pm = {}; for (const a of pend) { const m = moduloDe(a); (pm[m] = pm[m] || []).push(a); }
+      const maisAntiga = pend.map((a) => a.dataRecomendada || "").filter(Boolean).sort()[0];
+      blocos.push({ id: "falta", ico: "⏳", titulo: "Falta executar", resumo: `${pend.length} recomendaç${pend.length === 1 ? "ão" : "ões"}${maisAntiga ? ` · a mais antiga de ${fmtD(maisAntiga)}` : ""}`,
+        linhas: Object.entries(pm).map(([m, l]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${l.length} — ${Array.from(new Set(l.flatMap((a) => (a.talhaoIds || []).filter((tid) => !(a.execucoes || {})[tid]).map(nomeTal)).filter(Boolean))).join(", ")}`) });
+    }
+    // fungicida e pragas
+    try {
+      const fung = resumoFungicidas(f, d.apls || [], d.lavoura || [], ate).filter((x) => !x.encerrado && (x.status === "vencida" || x.status === "proxima"));
+      if (fung.length) blocos.push({ id: "fung", ico: "🛡", titulo: "Fungicida", resumo: fung.some((x) => x.status === "vencida") ? "aplicação vencida" : "vence nos próximos dias", linhas: fung.map((x) => `${x.t.nome}: ${x.status === "vencida" ? "vencida" : "vence em breve"}`) });
+    } catch (e) {}
+    const mons = (d.visitas || []).filter((v) => v.ehMonitoramento && noPer(String(v.data || "").slice(0, 10)));
+    const acima = mons.map((m) => ({ m, l: pragasAcima(f, m) })).filter((x) => x.l.length);
+    if (mons.length) blocos.push({ id: "pragas", ico: "🐛", titulo: "Monitoramento", resumo: `${mons.length} monitoramento${mons.length === 1 ? "" : "s"}${acima.length ? ` · ${acima.length} acima do nível` : " · nada acima do nível"}`,
+      linhas: acima.map((x) => `${x.m.talhaoNome}: ${x.l.map((a) => `${a.nome} ${fmtN(a.valor)}${a.unidade}`).join(", ")}`) });
+    // colheita
+    const cargas = (d.colheitas || []).filter((c) => c.tipo === "carga" && noPer(c.data));
+    if (cargas.length) {
+      const pc = {}; for (const c of cargas) { const k = c.cultura || "grão"; pc[k] = (pc[k] || 0) + num(c.pesoDescarga || c.pesoKg); }
+      blocos.push({ id: "colheita", ico: "🌾", titulo: "Colheita", resumo: `${cargas.length} carga${cargas.length === 1 ? "" : "s"}`, linhas: Object.entries(pc).map(([k, kg]) => `${k}: ${fmtN(Math.round(kg / 60))} sacas (${fmtN(Math.round(kg))} kg)`) });
+    }
+  }
+  if (op.maquinas) {
+    const lit = (d.combustivel || []).filter((c) => c.tipo === "abastecimento" && noPer(c.data)).reduce((s2, c) => s2 + num(c.litros), 0);
+    const ab = problemasAbertos(d.checklists || []);
+    const dm = { checklists: d.checklists, combustivel: d.combustivel, manutencoes: d.manutencoes };
+    const venc = (d.maquinas || []).filter((m) => revisaoDaMaquina(m.id, dm, ate).vencida).map(rotuloMaquina);
+    const linhasM = [...(venc.length ? [`Troca/revisão vencida: ${venc.join(", ")}`] : []), ...ab.map((p) => `${p.maquinaNome}: ${p.nome}${p.obs.length ? ` (${p.obs[p.obs.length - 1]})` : ""}`)];
+    if (lit > 0 || linhasM.length) blocos.push({ id: "maquinas", ico: "🚜", titulo: "Máquinas", resumo: [lit > 0 ? `${fmtN(Math.round(lit))} L de diesel` : "", ab.length ? `${ab.length} problema${ab.length === 1 ? "" : "s"} em aberto` : ""].filter(Boolean).join(" · ") || "troca vencida", linhas: linhasM });
+  }
+  if (op.financeiro) {
+    const r = resumoFinanceiroSemana(d.notas || [], d.custos || [], op.hoje || diaLocal(), 7);
+    if (r.vencidas.length || r.semana.length) blocos.push({ id: "contas", ico: "💸", titulo: "Contas", resumo: [r.vencidas.length ? `${fmtMoeda(r.totalVencidas)} vencido` : "", r.semana.length ? `${fmtMoeda(r.totalSemana)} a pagar em 7 dias` : ""].filter(Boolean).join(" · "),
+      linhas: [...r.vencidas.slice(0, 4).map((x) => `Vencida ${fmtD(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`), ...r.semana.slice(0, 5).map((x) => `${fmtD(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`)] });
+  }
+  const periodo = de === ate ? fmtD(de) : `${fmtD(de).slice(0, 5)} a ${fmtD(ate)}`;
+  const texto = [`*Resumo da semana — ${f.nome || "fazenda"}*`, `_${periodo}_`, "",
+    ...blocos.flatMap((b) => [`${b.ico} *${b.titulo}:* ${b.resumo}`, ...b.linhas.map((l) => `   • ${l}`)]), "", `_Gerado pelo ${typeof MARCA_VENDA !== "undefined" && MARCA_VENDA ? "GerenteAgro" : "AgroCR Campo"}_`].join("\n");
+  return { blocos, texto, periodo };
+}
+
+function ResumoSemana({ dados, opcoes, onFechar }) {
+  const hoje = diaLocal();
+  const [tipo, setTipo] = useState(() => { const w = new Date().getDay(); return w === 1 || w === 2 ? "passada" : "esta"; });
+  const [copiado, setCopiado] = useState(false);
+  const folha = useRef(null);
+  const p = periodoResumo(tipo, hoje);
+  const r = resumoDaSemana(dados, p.de, p.ate, { ...opcoes, hoje });
+  const nomeF = (dados.fazenda && dados.fazenda.nome) || "";
+  const copiar = async () => { try { await navigator.clipboard.writeText(r.texto); setCopiado(true); setTimeout(() => setCopiado(false), 2500); } catch (e) {} };
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 60, background: C.fundo, overflowY: "auto" }}>
+      <div style={{ maxWidth: 640, margin: "0 auto", padding: "12px 14px 40px" }}>
+        <div className="nao-imprimir" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <button onClick={onFechar} style={{ padding: "8px 12px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
+          <b style={{ color: C.navy, fontSize: 16 }}>📋 Resumo da semana</b>
+        </div>
+        <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          {[["passada", "Semana passada"], ["esta", "Esta semana"], ["7", "Últimos 7 dias"]].map(([id, rot]) => (
+            <button key={id} onClick={() => setTipo(id)} style={{ flex: 1, padding: "9px 4px", borderRadius: 10, fontWeight: 800, fontSize: 13, background: tipo === id ? C.navy : "#fff", color: tipo === id ? "#fff" : C.navyEscuro, border: `1.5px solid ${tipo === id ? C.navy : C.borda}` }}>{rot}</button>
+          ))}
+        </div>
+        <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: "14px 16px" }}>
+          <div className="titulo" style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>Resumo da semana — {nomeF}</div>
+          <div style={{ fontSize: 13, color: C.cinza, marginBottom: 8 }}>{r.periodo}</div>
+          {r.blocos.map((b) => (
+            <div key={b.id} style={{ borderTop: `1px solid ${C.fundo}`, padding: "8px 0" }}>
+              <div style={{ fontSize: 14.5, color: C.navyEscuro }}><span style={{ marginRight: 6 }}>{b.ico}</span><b style={{ color: C.navy }}>{b.titulo}:</b> {b.resumo}</div>
+              {b.linhas.map((l, i) => <div key={i} style={{ fontSize: 13, color: C.navyEscuro, marginLeft: 26, marginTop: 2 }}>• {l}</div>)}
+            </div>
+          ))}
+        </div>
+        <div className="nao-imprimir" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          <a href={linkWhatsApp(r.texto)} target="_blank" rel="noreferrer" style={{ flex: "1 1 100%", textAlign: "center", padding: 13, background: "#25D366", color: "#fff", borderRadius: 12, fontWeight: 900, fontSize: 15, textDecoration: "none" }}>📲 Mandar no WhatsApp (texto)</a>
+          <BotaoPdfWhats nome={`resumo-semana-${nomeF}`} titulo={`Resumo da semana · ${nomeF} · ${r.periodo}`} alvo={() => folha.current} estilo={{ flex: 1 }} />
+          <button onClick={copiar} style={{ flex: 1, padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>{copiado ? "✓ Copiado" : "📋 Copiar texto"}</button>
+        </div>
+        <div className="nao-imprimir" style={{ fontSize: 12, color: C.cinza, marginTop: 8 }}>Escolha a conversa do produtor (ou o grupo da fazenda) no WhatsApp. Cada um vê só o que o próprio acesso permite: contas só para quem vê o financeiro.</div>
+      </div>
     </div>
   );
 }
