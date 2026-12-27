@@ -61,6 +61,17 @@ function inclusosDoTitular(emailTitular, licTitular, licencas, usuarios) {
 }
 // Indicação: quem indicou um cliente ganha 5% da venda (uma vez por cliente, na primeira contratação).
 const COMISSAO_INDICACAO = 0.05;
+// Consultores que indicam (aparecem na pergunta obrigatória do cadastro; entrou ou saiu alguém, mude aqui)
+const CONSULTORES_INDICACAO = ["Daniel Cerri", "Paulo Alexandre", "Lucas Carvalho", "Vitor Resende", "William Jesus", "Virgulino Neto"];
+// escolha do cadastro → o que é gravado (consultor e pessoa com nome entram na comissão)
+function origemDoCadastro(escolha, texto) {
+  const e = String(escolha || ""), t = String(texto || "").trim();
+  if (!e) return { erro: "Escolha de onde veio a indicação." };
+  if (e.startsWith("consultor:")) return { ondeConheceu: "consultor", ondeDetalhe: e.slice(10) };
+  if (e === "pessoa") return t.split(/\s+/).filter((p) => p.length > 1).length < 2 ? { erro: "Escreva o nome e o sobrenome de quem indicou." } : { ondeConheceu: "indicacao", ondeDetalhe: t };
+  if (e === "outro") return t ? { ondeConheceu: "outro", ondeDetalhe: t } : { erro: "Escreva onde você conheceu o GerenteAgro." };
+  return { ondeConheceu: e, ondeDetalhe: "" };
+}
 // titulares = cadastros donos da própria conta; ajustes = o que o dono corrigiu no painel, por conta: {quem, valor, pagoEm}.
 // Devolve um grupo por pessoa que indicou (mesmo nome com ou sem acento/maiúscula = mesma pessoa).
 function comissoesIndicacao(titulares, licencas, ajustes) {
@@ -2532,9 +2543,8 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
   const [novoEmail, setNovoEmail] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
   const [novaSenha2, setNovaSenha2] = useState("");   // repetir a senha: evita cadastrar com senha digitada errada
-  const [ondeConheceu, setOndeConheceu] = useState("");   // por onde a pessoa chegou (Instagram, indicação…)
-  const [ondeDetalhe, setOndeDetalhe] = useState("");     // de quem foi o Instagram / quem indicou
-  const [foiIndicado, setFoiIndicado] = useState("");     // "sim" | "nao" — obrigatório: quem indicou ganha comissão
+  const [origem, setOrigem] = useState("");               // de onde veio a indicação (obrigatório; ver origemDoCadastro)
+  const [origemTexto, setOrigemTexto] = useState("");     // nome de quem indicou / qual lugar
   const [aceitou, setAceitou] = useState(false);            // "Li e aceito" os termos e a política
 
   // digitou o CEP completo: busca o endereço no ViaCEP e preenche sozinho
@@ -2562,10 +2572,8 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
     if (!novoEnd.trim()) { setMsg("Digite o endereço (rua e número)."); return; }
     if (!novaCidade.trim()) { setMsg("Digite a cidade."); return; }
     if (uf.length !== 2) { setMsg("Digite o estado (2 letras, ex.: TO)."); return; }
-    if (!foiIndicado) { setMsg("Responda se alguém indicou o GerenteAgro para você."); return; }
-    if (foiIndicado === "sim" && ondeDetalhe.trim().split(/\s+/).filter((p) => p.length > 1).length < 2) { setMsg("Escreva o nome e o sobrenome de quem indicou."); return; }
-    if (!ondeConheceu) { setMsg("Conte onde você conheceu o GerenteAgro."); return; }
-    if (ondeConheceu === "instagram" && !ondeDetalhe.trim()) { setMsg("De quem era o Instagram? Escreva o perfil (ex.: @gerenteagro.oficial)."); return; }
+    const deOnde = origemDoCadastro(origem, origemTexto);
+    if (deOnde.erro) { setMsg(deOnde.erro); return; }
     if (!em || !em.includes("@")) { setMsg("Digite um e-mail válido."); return; }
     if ((novaSenha || "").length < 6) { setMsg("A senha precisa de pelo menos 6 caracteres."); return; }
     if (novaSenha !== novaSenha2) { setMsg("As duas senhas não estão iguais — digite a mesma senha nos dois campos."); return; }
@@ -2575,7 +2583,7 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
       const r = await Nuvem.criarContaPropria({
         nome, telefone: novoFone.trim(), cpf, cep,
         endereco: novoEnd.trim(), cidade: novaCidade.trim(), uf,
-        ondeConheceu, ondeDetalhe: ondeDetalhe.trim(),
+        ondeConheceu: deOnde.ondeConheceu, ondeDetalhe: deOnde.ondeDetalhe,
         planoEscolhido: planoNovo === "anual" ? "anual à vista (Pix)" : "mensal no cartão (12x)",
         formaPagamento: planoNovo === "anual" ? "Pix" : "Cartão",
         aceite: { versao: VERSAO_TERMOS, em: new Date().toISOString(), email: em, termos: URL_TERMOS, privacidade: URL_PRIVACIDADE },
@@ -2824,38 +2832,22 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
               <input value={novaUf} onChange={(e) => setNovaUf(e.target.value)} placeholder="TO" maxLength={2} />
             </div>
           </div>
-          <label>Alguém indicou o GerenteAgro para você?</label>
-          <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-            {[["sim", "Sim, fui indicado"], ["nao", "Não"]].map(([v, r]) => (
-              <button key={v} type="button" aria-pressed={foiIndicado === v} onClick={() => { setFoiIndicado(v); setOndeDetalhe(""); setOndeConheceu(v === "sim" ? "indicacao" : ""); }}
-                style={{ flex: 1, padding: 12, borderRadius: 10, fontWeight: 800, fontSize: 14, background: foiIndicado === v ? C.verdeBg : "#fff", color: foiIndicado === v ? C.verdeEscuro : C.navy, border: `2px solid ${foiIndicado === v ? C.verde : C.borda}` }}>
-                {foiIndicado === v ? "✓ " : ""}{r}
-              </button>
-            ))}
-          </div>
-          {foiIndicado === "sim" && (
-            <>
-              <label>Quem indicou? (nome e sobrenome)</label>
-              <input value={ondeDetalhe} onChange={(e) => setOndeDetalhe(e.target.value)} placeholder="Ex.: João da Silva" />
-            </>
-          )}
-          {foiIndicado === "nao" && (<>
-          <label>Onde você conheceu o GerenteAgro?</label>
-          <select value={ondeConheceu} onChange={(e) => { setOndeConheceu(e.target.value); setOndeDetalhe(""); }}>
+          <label>De onde veio a indicação do GerenteAgro?</label>
+          <select value={origem} onChange={(e) => { setOrigem(e.target.value); setOrigemTexto(""); }}>
             <option value="">escolha…</option>
             <option value="instagram">Instagram</option>
+            <option value="facebook">Facebook</option>
             <option value="whatsapp">WhatsApp</option>
-            <option value="feira">Feira ou evento</option>
-            <option value="google">Pesquisa na internet (Google)</option>
-            <option value="outro">Outro</option>
+            {CONSULTORES_INDICACAO.map((n) => <option key={n} value={"consultor:" + n}>Consultor {n}</option>)}
+            <option value="pessoa">Outra pessoa</option>
+            <option value="outro">Outro lugar</option>
           </select>
-          {ondeConheceu && (
+          {(origem === "pessoa" || origem === "outro") && (
             <>
-              <label>{ondeConheceu === "instagram" ? "De quem era o Instagram? (perfil)" : ondeConheceu === "indicacao" ? "Quem indicou?" : ondeConheceu === "consultor" ? "Nome do consultor" : ondeConheceu === "feira" ? "Qual feira ou evento?" : "Conte um pouco mais (opcional)"}</label>
-              <input value={ondeDetalhe} onChange={(e) => setOndeDetalhe(e.target.value)} placeholder={ondeConheceu === "instagram" ? "@gerenteagro.oficial, @perfil.do.amigo…" : ""} />
+              <label>{origem === "pessoa" ? "Quem indicou? (nome e sobrenome)" : "Qual lugar?"}</label>
+              <input value={origemTexto} onChange={(e) => setOrigemTexto(e.target.value)} placeholder={origem === "pessoa" ? "Ex.: João da Silva" : "Ex.: feira, Google…"} />
             </>
           )}
-          </>)}
           <label>E-mail (vai ser o seu login de acesso)</label>
           <input type="email" value={novoEmail} onChange={(e) => setNovoEmail(e.target.value)} placeholder="voce@exemplo.com" autoComplete="email" />
           <label>Senha (mínimo 6 caracteres)</label>
@@ -5756,7 +5748,8 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
         const formulario = (
           editInd && <div style={{ background: C.fundo, borderRadius: 8, padding: "8px 10px", marginTop: 6 }}>
             <label style={{ marginTop: 0 }}>Quem indicou (nome e sobrenome; vazio = sem indicação)</label>
-            <input value={editInd.quem} onChange={(e) => setEditInd({ ...editInd, quem: e.target.value })} />
+            <input list="consultores-ind" value={editInd.quem} onChange={(e) => setEditInd({ ...editInd, quem: e.target.value })} />
+            <datalist id="consultores-ind">{CONSULTORES_INDICACAO.map((n) => <option key={n} value={n} />)}</datalist>
             <label>Valor da venda (R$) — vazio usa o preço do plano</label>
             <input type="number" inputMode="decimal" value={editInd.valor} onChange={(e) => setEditInd({ ...editInd, valor: e.target.value })} />
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
@@ -5872,7 +5865,7 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
             suspensa: { cor: C.vermelho, fundo: "#FDECEA", texto: "suspensa" },
             semLicenca: { cor: "#7A5C00", fundo: "#FFF7E0", texto: "aguardando pagamento" },
           };
-          const ORIGENS = { instagram: "Instagram", indicacao: "indicação", whatsapp: "WhatsApp", feira: "feira/evento", google: "Google", consultor: "consultor", outro: "outro" };
+          const ORIGENS = { instagram: "Instagram", facebook: "Facebook", indicacao: "indicação", whatsapp: "WhatsApp", feira: "feira/evento", google: "Google", consultor: "consultor", outro: "outro" };
           const FORMAS = { pix: "Pix (à vista)", boleto: "boleto", cartao: "cartão de crédito" };
           const pilula = (p, extra) => <span style={{ background: p.fundo, color: p.cor, borderRadius: 20, padding: "2px 9px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", ...(extra || {}) }}>{p.texto}</span>;
           const botaoMini = (rotulo, aoClicar, cor, fundo) => <button onClick={aoClicar} style={{ background: fundo || C.verdeBg, color: cor || C.verdeEscuro, border: "none", borderRadius: 6, padding: "5px 9px", fontWeight: 800, fontSize: 11 }}>{rotulo}</button>;
