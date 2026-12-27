@@ -411,6 +411,15 @@ service cloud.firestore {
       // apagar só o administrador da consultoria (dados de teste)
       // checklist de máquina (pegar/devolver): quem tem acesso à fazenda registra; ninguém edita nem apaga —
       // é a prova de quem usou e como entregou. Apagar só o administrador da consultoria (dados de teste).
+      // 📊 uso do app: contadores do mês (telas abertas e quem abriu). Cada um só soma na PRÓPRIA linha;
+      // quem lê é o administrador da consultoria (relatório em Conta → Uso do app).
+      match /uso/{mes} {
+        allow read, delete: if consultorNaFazenda(fazendaId) && ehAdmin();
+        allow create: if temAcessoAFazenda(fazendaId) && request.resource.data.keys().hasOnly(['mes', 'telas', 'pessoas']) &&
+          request.resource.data.get('pessoas', {}).keys().hasOnly([request.auth.uid]);
+        allow update: if temAcessoAFazenda(fazendaId) && request.resource.data.keys().hasOnly(['mes', 'telas', 'pessoas']) &&
+          request.resource.data.get('pessoas', {}).diff(resource.data.get('pessoas', {})).affectedKeys().hasOnly([request.auth.uid]);
+      }
       match /checklists/{doc} {
         allow read: if temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId);
         allow create: if (temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId)) && request.resource.data.get('uid', '') == request.auth.uid;
