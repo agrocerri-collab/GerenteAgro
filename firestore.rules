@@ -263,21 +263,24 @@ service cloud.firestore {
          request.resource.data.get('conta', '') == minhaConta() &&
          request.resource.data.validaAte is timestamp &&
          request.resource.data.validaAte <= request.time + duration.value(8, 'd')) ||
-        // ...e o titular PAGANDO cria a licença do 1º acesso extra (incluso no plano): só para o e-mail
-        // que ele marcou na própria licença (inclusoEmail), vencendo junto com a dele — só criação
+        // ...e o titular PAGANDO cria a licença dos 2 acessos extras inclusos no plano: só para os e-mails
+        // que ele marcou na própria licença (inclusoEmail e inclusoEmail2), vencendo junto com a dele — só criação
         (multiConta() && temPerfil() && meuPerfil().get('admin', false) == true &&
          request.resource.data.plano == 'incluso' &&
          request.resource.data.get('conta', '') == minhaConta() &&
          exists(/databases/$(database)/documents/licencas/$(request.auth.token.email)) &&
-         get(/databases/$(database)/documents/licencas/$(request.auth.token.email)).data.get('inclusoEmail', '') == email &&
+         email in [get(/databases/$(database)/documents/licencas/$(request.auth.token.email)).data.get('inclusoEmail', ''),
+                   get(/databases/$(database)/documents/licencas/$(request.auth.token.email)).data.get('inclusoEmail2', '')] &&
          request.resource.data.validaAte is timestamp &&
          request.resource.data.validaAte <= get(/databases/$(database)/documents/licencas/$(request.auth.token.email)).data.validaAte);
-      // o titular marca na PRÓPRIA licença qual e-mail recebe o acesso incluso — uma vez só, nada mais muda
+      // o titular marca na PRÓPRIA licença quais e-mails recebem os 2 acessos inclusos — cada vaga uma vez só, nada mais muda
       allow update: if ehDono() ||
         (multiConta() && temPerfil() && meuPerfil().get('admin', false) == true &&
          request.auth.token.email == email &&
-         !('inclusoEmail' in resource.data) &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inclusoEmail']));
+         ((!('inclusoEmail' in resource.data) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inclusoEmail'])) ||
+          ('inclusoEmail' in resource.data && !('inclusoEmail2' in resource.data) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inclusoEmail2']))));
       allow delete: if ehDono();
     }
 

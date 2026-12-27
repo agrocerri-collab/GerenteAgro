@@ -45,14 +45,14 @@
 
 <h2>2. Papéis: quando somos controlador e quando somos operador</h2>
 <ul>
-<li>Somos <b>controlador</b> dos dados de quem se cadastra e paga: nome, CPF/CNPJ, e-mail, telefone, endereço de cobrança, por onde conheceu o aplicativo, registros de acesso e uso, e as conversas de suporte.</li>
+<li>Somos <b>controlador</b> dos dados de quem se cadastra e paga: nome, CPF/CNPJ, e-mail, telefone, endereço de cobrança, por onde conheceu o aplicativo e, se houver, o nome de quem indicou, registros de acesso e uso, e as conversas de suporte.</li>
 <li>Somos <b>operador</b> dos dados pessoais que o cliente lança dentro do aplicativo sobre terceiros — funcionários (nome, cargo, salário, dependentes), fornecedores, motoristas, visitantes técnicos. Nesses casos o cliente é o controlador e nós tratamos os dados só para prestar o serviço, conforme o contrato.</li>
 </ul>
 
 <h2>3. Quais dados tratamos e para quê</h2>
 <div class="tab"><table>
 <tr><th>Dados</th><th>Exemplos</th><th>Finalidade</th><th>Base legal (LGPD, art. 7º)</th></tr>
-<tr><td>Cadastro e login</td><td>nome, e-mail, senha (cifrada pelo provedor de login), telefone, CPF/CNPJ, endereço, por onde conheceu o aplicativo</td><td>criar a conta, autenticar, dar acesso, emitir cobrança, medir a divulgação</td><td>execução de contrato; legítimo interesse</td></tr>
+<tr><td>Cadastro e login</td><td>nome, e-mail, senha (cifrada pelo provedor de login), telefone, CPF/CNPJ, endereço, por onde conheceu o aplicativo e, se houver, o nome de quem indicou</td><td>criar a conta, autenticar, dar acesso, emitir cobrança, medir a divulgação, pagar a comissão de quem indicou</td><td>execução de contrato; legítimo interesse</td></tr>
 <tr><td>Pagamento</td><td>dados de cobrança processados pela plataforma de pagamentos; não guardamos número de cartão</td><td>cobrar o plano, comprovantes</td><td>execução de contrato; obrigação legal (fiscal)</td></tr>
 <tr><td>Dados da fazenda</td><td>fazendas, talhões, mapas KML, operações, estoque, chuvas, colheita, custos, vendas, notas fiscais, diesel, máquinas</td><td>funcionamento do aplicativo</td><td>execução de contrato</td></tr>
 <tr><td>Localização</td><td>posição do aparelho quando a pessoa aciona "onde estou" ou "pegar posição"; posição dos pluviômetros e dos pontos de monitoramento</td><td>mapa da fazenda, pluviômetros, monitoramento de pragas</td><td>consentimento (permissão do aparelho, revogável)</td></tr>
@@ -130,8 +130,8 @@ const EMPRESA = {
   emailPrivacidade: "agrocerri@yahoo.com.br",   // ex.: "privacidade@gerenteagro.com"
   whatsapp: "",           // ex.: "(63) 9 9999-9999"
 };
-const VERSAO = "1.0";
-const VIGENCIA = "14/09/2026";
+const VERSAO = "1.1";
+const VIGENCIA = "27/12/2026";
 // =========================================================================================
 (function () {
   const doc = document.getElementById("doc");

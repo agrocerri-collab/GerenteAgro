@@ -485,9 +485,10 @@ window.Nuvem = (function () {
     } catch (e) { /* sem teste: o acesso fica aguardando pagamento */ }
   }
 
-  // Titular PAGANDO: o 1º acesso extra que ele cria entra na hora, incluso no plano, e vence junto com o
-  // titular. A licença do titular guarda qual e-mail recebeu o incluso (inclusoEmail) — as regras só deixam
-  // criar a licença "incluso" para esse e-mail, uma vez por titular. Do 2º extra em diante: aguarda liberação.
+  // Titular PAGANDO: os 2 primeiros acessos extras que ele cria entram na hora, inclusos no plano (dono + 2 =
+  // 3 acessos), e vencem junto com o titular. A licença do titular guarda quais e-mails receberam (inclusoEmail
+  // e inclusoEmail2) — as regras só deixam criar a licença "incluso" para esses dois, uma vez cada. Do 3º extra
+  // em diante: aguarda liberação.
   async function concederInclusoSeCouber(email) {
     if (!multiConta() || !email) return false;
     try {
@@ -498,37 +499,13 @@ window.Nuvem = (function () {
       if (!minha.exists) return false;
       const m = minha.data();
       if (!m.validaAte || m.validaAte.toDate() <= new Date() || ["teste7", "suspenso", "incluso"].includes(m.plano)) return false;
-      if (m.inclusoEmail) return false;   // já usou o incluso
       const conta = await minhaConta();
       if (!conta) return false;
       const alvo = String(email).toLowerCase();
-      await ref.update({ inclusoEmail: alvo });
-      await db.collection("licencas").doc(alvo).set({
-        plano: "incluso", conta: conta, validaAte: m.validaAte,
-        atualizadoEm: firebase.firestore.Timestamp.fromDate(new Date()),
-        quem: "incluso no plano do titular",
-      });
-      return true;
-    } catch (e) { return false; }
-  }
-  // Titular PAGANDO: o 1º acesso extra que ele cria entra na hora, incluso no plano, e vence junto com o
-  // titular. A licença do titular guarda qual e-mail recebeu o incluso (inclusoEmail) — as regras só deixam
-  // criar a licença "incluso" para esse e-mail, uma vez por titular. Do 2º extra em diante: aguarda liberação.
-  async function concederInclusoSeCouber(email) {
-    if (!multiConta() || !email) return false;
-    try {
-      const eu = firebase.auth().currentUser;
-      if (!eu || !eu.email) return false;
-      const ref = db.collection("licencas").doc(eu.email.toLowerCase());
-      const minha = await ref.get({ source: "server" });
-      if (!minha.exists) return false;
-      const m = minha.data();
-      if (!m.validaAte || m.validaAte.toDate() <= new Date() || ["teste7", "suspenso", "incluso"].includes(m.plano)) return false;
-      if (m.inclusoEmail) return false;   // já usou o incluso
-      const conta = await minhaConta();
-      if (!conta) return false;
-      const alvo = String(email).toLowerCase();
-      await ref.update({ inclusoEmail: alvo });
+      if (alvo === m.inclusoEmail || alvo === m.inclusoEmail2) return false;   // este e-mail já é um dos inclusos
+      const vaga = !m.inclusoEmail ? "inclusoEmail" : !m.inclusoEmail2 ? "inclusoEmail2" : null;
+      if (!vaga) return false;   // já usou os 2 inclusos
+      await ref.update({ [vaga]: alvo });
       await db.collection("licencas").doc(alvo).set({
         plano: "incluso", conta: conta, validaAte: m.validaAte,
         atualizadoEm: firebase.firestore.Timestamp.fromDate(new Date()),
@@ -1086,7 +1063,7 @@ window.Nuvem = (function () {
     criarUsuario, criarConvite, criarContaPropria, observarUsuarios, observarEquipeConsultoria, gravarUsuario, apagarUsuario, observarTodosUsuarios, observarUsuariosDaConta,
     observarFazendas, observarFazendasDaLista, listarTodasFazendas, gravarFazendas, observarConfig, gravarConfig, aoMudarPendencia,
     executarOps, podeRest, valorRest, enviarOps, aoMudarFila, reprocessarFila, tentarFilaDeNovo, descartarDaFila, explicarErro, memoriaOffline, escutar, aoFalharLeitura, avisarLeitura,
-    observarLicenca, observarLicencas, gravarLicenca, apagarLicenca, garantirMeuTeste, concederInclusoSeCouber, observarFrota, gravarFrota, apagarFrota, concederInclusoSeCouber, carimboData, observarMeuUsuario,
+    observarLicenca, observarLicencas, gravarLicenca, apagarLicenca, garantirMeuTeste, concederInclusoSeCouber, observarFrota, gravarFrota, apagarFrota, carimboData, observarMeuUsuario,
     observarPagamento, gravarPagamento, observarSuporte, gravarSuporte, lerNota, transcreverAudio, paraWav16k, caberNaNuvem, chamarSefaz, observarPessoasFazendas, enviarBackupEmail, observarComunidade, enviarComunidade, apagarComunidade, chamarNfe,
     observarFinanceiroDono, gravarFinanceiroDono, apagarFinanceiroDono,
     observarCotacoes, gravarCotacoes,

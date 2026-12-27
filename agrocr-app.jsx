@@ -37,13 +37,58 @@ const PRECO_MENSAL = "R$ 149,99";
 const PRECO_ANUAL = "R$ 1.500,00";   // Pix, boleto ou à vista
 // preço de lançamento: promocional, vai subir — o aviso aparece junto dos preços
 const PRECO_LANCAMENTO = "🏷️ Preço de lançamento — promocional, vai subir";
-const PRECO_ADICIONAL_MENSAL = "R$ 80,00";
+const PRECO_ADICIONAL_MENSAL = "R$ 100,00";
 const PRECO_ADICIONAL_ANUAL = "R$ 800,00";
+// acessos extras que já vêm no plano do titular (dono + 2 = 3 acessos); a trava de verdade é nas regras da nuvem
+const ACESSOS_INCLUSOS = 2;
+// Titular pagou/renovou: quais acessos extras são os inclusos no plano dele. As vagas ainda livres ficam com os
+// acessos que ele criou durante o teste grátis (os mais antigos primeiro); quem foi suspenso pelo dono não volta.
+// A MESMA regra existe em funcoes/asaas.js (pagamento automático) — mudou aqui, mude lá.
+function inclusosDoTitular(emailTitular, licTitular, licencas, usuarios) {
+  const em = String(emailTitular || "").toLowerCase(), t = licTitular || {};
+  const usados = [t.inclusoEmail, t.inclusoEmail2].filter(Boolean);
+  const soPonto = new Set((usuarios || []).filter((u) => u.soPonto === true).map((u) => String(u.email || "").toLowerCase()));
+  const comCadastro = new Set((usuarios || []).map((u) => String(u.email || "").toLowerCase()));
+  const quando = (l) => (l.atualizadoEm && l.atualizadoEm.toDate ? l.atualizadoEm.toDate().getTime() : 0);
+  const novos = (licencas || [])
+    .filter((l) => l.plano === "teste7" && l.email !== em && !usados.includes(l.email) && comCadastro.has(l.email) && !soPonto.has(l.email))
+    .sort((a, b) => quando(a) - quando(b)).slice(0, Math.max(0, ACESSOS_INCLUSOS - usados.length)).map((l) => l.email);
+  const vagas = {}, fila = novos.slice();
+  if (!t.inclusoEmail && fila.length) vagas.inclusoEmail = fila.shift();
+  if (!t.inclusoEmail2 && fila.length) vagas.inclusoEmail2 = fila.shift();
+  const renovar = [...usados, ...novos].filter((e) => e !== em && (licencas || []).some((l) => l.email === e && l.plano !== "suspenso"));
+  return { vagas, renovar };
+}
+// Indicação: quem indicou um cliente ganha 5% da venda (uma vez por cliente, na primeira contratação).
+const COMISSAO_INDICACAO = 0.05;
+// titulares = cadastros donos da própria conta; ajustes = o que o dono corrigiu no painel, por conta: {quem, valor, pagoEm}.
+// Devolve um grupo por pessoa que indicou (mesmo nome com ou sem acento/maiúscula = mesma pessoa).
+function comissoesIndicacao(titulares, licencas, ajustes) {
+  const chave = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  const grupos = {};
+  for (const u of titulares || []) {
+    const aj = (ajustes || {})[u.conta] || {};
+    const quem = String(aj.quem != null ? aj.quem : ["indicacao", "consultor"].includes(u.ondeConheceu) ? (u.ondeDetalhe || "") : "").trim();
+    if (!quem) continue;
+    const l = (licencas || []).find((x) => x.email === String(u.email || "").toLowerCase());
+    const ult = l && l.ultimoPagamento && Number(l.ultimoPagamento.valor) || 0;
+    // mês liberado que venceu sem pagamento registrado não é venda
+    const ativa = !!(l && l.validaAte && l.validaAte.toDate && l.validaAte.toDate() > new Date());
+    const comprou = !!l && !["teste7", "incluso", "suspenso"].includes(l.plano) && (l.plano === "anual" || ativa || ult > 0);
+    const cartao = /cart/i.test(u.formaPagamento || "") || (l && l.plano === "mensal");
+    const venda = Number(aj.valor) > 0 ? Number(aj.valor) : ult >= 500 ? ult : cartao ? Math.round(precoNum(PRECO_MENSAL) * 1200) / 100 : precoNum(PRECO_ANUAL);
+    const comissao = comprou ? Math.round(venda * COMISSAO_INDICACAO * 100) / 100 : 0;
+    const g = grupos[chave(quem)] = grupos[chave(quem)] || { quem, clientes: [], aPagar: 0, pago: 0 };
+    g.clientes.push({ conta: u.conta, nome: u.nome || u.email, desde: String(u.criadoEm || "").slice(0, 10), comprou, venda: comprou ? venda : 0, comissao, pagoEm: aj.pagoEm || "" });
+    if (aj.pagoEm) g.pago += comissao; else g.aPagar += comissao;
+  }
+  return Object.values(grupos).sort((a, b) => b.aPagar - a.aPagar || a.quem.localeCompare(b.quem));
+}
 // endereço do aplicativo — entra no convite de acesso e nas instruções;
 // cada marca aponta para o próprio site, nunca para o da outra
 const URL_APP = MARCA_VENDA ? "https://gerenteagro.web.app" : "https://agrocr-campo.web.app";
 // termos de uso e política de privacidade (versão de venda): páginas do próprio site
-const VERSAO_TERMOS = "1.0";
+const VERSAO_TERMOS = "1.1";
 const URL_TERMOS = URL_APP + "/termos.html";
 const URL_PRIVACIDADE = URL_APP + "/privacidade.html";
 const fmtMoeda = (v) => (num(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -2489,6 +2534,7 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
   const [novaSenha2, setNovaSenha2] = useState("");   // repetir a senha: evita cadastrar com senha digitada errada
   const [ondeConheceu, setOndeConheceu] = useState("");   // por onde a pessoa chegou (Instagram, indicação…)
   const [ondeDetalhe, setOndeDetalhe] = useState("");     // de quem foi o Instagram / quem indicou
+  const [foiIndicado, setFoiIndicado] = useState("");     // "sim" | "nao" — obrigatório: quem indicou ganha comissão
   const [aceitou, setAceitou] = useState(false);            // "Li e aceito" os termos e a política
 
   // digitou o CEP completo: busca o endereço no ViaCEP e preenche sozinho
@@ -2516,8 +2562,10 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
     if (!novoEnd.trim()) { setMsg("Digite o endereço (rua e número)."); return; }
     if (!novaCidade.trim()) { setMsg("Digite a cidade."); return; }
     if (uf.length !== 2) { setMsg("Digite o estado (2 letras, ex.: TO)."); return; }
+    if (!foiIndicado) { setMsg("Responda se alguém indicou o GerenteAgro para você."); return; }
+    if (foiIndicado === "sim" && ondeDetalhe.trim().split(/\s+/).filter((p) => p.length > 1).length < 2) { setMsg("Escreva o nome e o sobrenome de quem indicou."); return; }
     if (!ondeConheceu) { setMsg("Conte onde você conheceu o GerenteAgro."); return; }
-    if (["instagram", "indicacao"].includes(ondeConheceu) && !ondeDetalhe.trim()) { setMsg(ondeConheceu === "instagram" ? "De quem era o Instagram? Escreva o perfil (ex.: @gerenteagro.oficial)." : "Quem indicou? Escreva o nome."); return; }
+    if (ondeConheceu === "instagram" && !ondeDetalhe.trim()) { setMsg("De quem era o Instagram? Escreva o perfil (ex.: @gerenteagro.oficial)."); return; }
     if (!em || !em.includes("@")) { setMsg("Digite um e-mail válido."); return; }
     if ((novaSenha || "").length < 6) { setMsg("A senha precisa de pelo menos 6 caracteres."); return; }
     if (novaSenha !== novaSenha2) { setMsg("As duas senhas não estão iguais — digite a mesma senha nos dois campos."); return; }
@@ -2749,8 +2797,8 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
           </div>
           <div style={{ fontSize: 12, color: C.cinza, marginTop: 8 }}>
             O seu e-mail é o primeiro acesso e vem como <b>administrador</b>. O seu plano
-            já inclui <b>1 acesso extra grátis</b> (para um gerente ou operador) — você
-            compra um e ganha dois. Do segundo acesso extra em diante, cada e-mail a
+            já vem com <b>3 acessos</b>: você e mais 2 pessoas da equipe (gerente,
+            operador). Depois desses, cada e-mail a
             mais custa {PRECO_ADICIONAL_MENSAL}/mês no cartão (até 12x) ou {PRECO_ADICIONAL_ANUAL}/ano à vista no Pix.
           </div>
           <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}>
@@ -2776,23 +2824,38 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
               <input value={novaUf} onChange={(e) => setNovaUf(e.target.value)} placeholder="TO" maxLength={2} />
             </div>
           </div>
+          <label>Alguém indicou o GerenteAgro para você?</label>
+          <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+            {[["sim", "Sim, fui indicado"], ["nao", "Não"]].map(([v, r]) => (
+              <button key={v} type="button" aria-pressed={foiIndicado === v} onClick={() => { setFoiIndicado(v); setOndeDetalhe(""); setOndeConheceu(v === "sim" ? "indicacao" : ""); }}
+                style={{ flex: 1, padding: 12, borderRadius: 10, fontWeight: 800, fontSize: 14, background: foiIndicado === v ? C.verdeBg : "#fff", color: foiIndicado === v ? C.verdeEscuro : C.navy, border: `2px solid ${foiIndicado === v ? C.verde : C.borda}` }}>
+                {foiIndicado === v ? "✓ " : ""}{r}
+              </button>
+            ))}
+          </div>
+          {foiIndicado === "sim" && (
+            <>
+              <label>Quem indicou? (nome e sobrenome)</label>
+              <input value={ondeDetalhe} onChange={(e) => setOndeDetalhe(e.target.value)} placeholder="Ex.: João da Silva" />
+            </>
+          )}
+          {foiIndicado === "nao" && (<>
           <label>Onde você conheceu o GerenteAgro?</label>
           <select value={ondeConheceu} onChange={(e) => { setOndeConheceu(e.target.value); setOndeDetalhe(""); }}>
             <option value="">escolha…</option>
             <option value="instagram">Instagram</option>
-            <option value="indicacao">Indicação de alguém</option>
             <option value="whatsapp">WhatsApp</option>
             <option value="feira">Feira ou evento</option>
             <option value="google">Pesquisa na internet (Google)</option>
-            <option value="consultor">Meu consultor / agrônomo</option>
             <option value="outro">Outro</option>
           </select>
           {ondeConheceu && (
             <>
               <label>{ondeConheceu === "instagram" ? "De quem era o Instagram? (perfil)" : ondeConheceu === "indicacao" ? "Quem indicou?" : ondeConheceu === "consultor" ? "Nome do consultor" : ondeConheceu === "feira" ? "Qual feira ou evento?" : "Conte um pouco mais (opcional)"}</label>
-              <input value={ondeDetalhe} onChange={(e) => setOndeDetalhe(e.target.value)} placeholder={ondeConheceu === "instagram" ? "@gerenteagro.oficial, @perfil.do.amigo…" : ondeConheceu === "indicacao" ? "Nome de quem indicou" : ""} />
+              <input value={ondeDetalhe} onChange={(e) => setOndeDetalhe(e.target.value)} placeholder={ondeConheceu === "instagram" ? "@gerenteagro.oficial, @perfil.do.amigo…" : ""} />
             </>
           )}
+          </>)}
           <label>E-mail (vai ser o seu login de acesso)</label>
           <input type="email" value={novoEmail} onChange={(e) => setNovoEmail(e.target.value)} placeholder="voce@exemplo.com" autoComplete="email" />
           <label>Senha (mínimo 6 caracteres)</label>
@@ -2932,6 +2995,20 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
 const K_FIN_DONO = "agrocr:financeiroDono";
 const FORMAS_PAG = ["Pix", "Boleto", "Transferência", "Cartão", "Dinheiro", "Barter / soja"];
 const CATS_DESPESA = ["Salários", "Combustível", "Impostos", "Software / sistemas", "Escritório", "Veículo", "Outros"];
+// Relatório de recebimentos do dono, em texto para o WhatsApp
+function textoRecebimentos(titulo, lista, comissoes) {
+  const dia = (d) => String(d || "").split("-").reverse().slice(0, 2).join("/");
+  const l = (lista || []).slice().sort((a, b) => (a.data || "").localeCompare(b.data || ""));
+  const total = l.reduce((s, r) => s + num(r.valor), 0);
+  const porForma = {};
+  l.forEach((r) => { const f = r.forma || "Outro"; porForma[f] = (porForma[f] || 0) + num(r.valor); });
+  const pagar = (comissoes || []).filter((g) => g.aPagar > 0);
+  return [`💵 *${MARCA_VENDA ? "GerenteAgro" : "AgroCR"} · Recebimentos de ${titulo}*`, "",
+    ...(l.length ? l.map((r) => `• ${dia(r.data)} · ${r.quem || r.nome || "cliente"} · ${fmtMoeda(r.valor)} · ${r.forma || "—"}`) : ["Nada recebido neste período."]), "",
+    `*Total: ${fmtMoeda(total)}* (${l.length} pagamento${l.length === 1 ? "" : "s"})`,
+    ...(Object.keys(porForma).length > 1 ? [Object.keys(porForma).map((f) => `${f}: ${fmtMoeda(porForma[f])}`).join(" · ")] : []),
+    ...(pagar.length ? ["", "🤝 *Comissões a pagar (5%)*", ...pagar.map((g) => `• ${g.quem}: ${fmtMoeda(g.aPagar)}`)] : [])].join("\n").replace(/\u00a0/g, " ");
+}
 function SecaoFinanceiroDono({ usuario, fazendas, naNuvem, onFechar }) {
   const [itens, setItens] = useState([]);
   const [licencas, setLicencas] = useState([]);
@@ -2980,7 +3057,7 @@ function SecaoFinanceiroDono({ usuario, fazendas, naNuvem, onFechar }) {
 
   // GerenteAgro: as assinaturas viram os "contratos"
   const dataDe = (v) => (v && v.toDate ? v.toDate().toISOString().slice(0, 10) : String(v || "").slice(0, 10));
-  // o 1º acesso extra de cada conta é GRÁTIS (vem incluso no plano do titular)
+  // os 2 primeiros acessos extras de cada conta são GRÁTIS (vêm inclusos no plano do titular)
   const extrasVistos = {};
   const assinaturas = MARCA_VENDA ? licencas.filter((l) => l.plano && l.plano !== "teste7").map((l) => {
     const u = usuarios.find((x) => (x.email || "").toLowerCase() === (l.email || "").toLowerCase());
@@ -2988,7 +3065,7 @@ function SecaoFinanceiroDono({ usuario, fazendas, naNuvem, onFechar }) {
     const anual = /anual|ano/i.test(l.plano || "");
     let valor = titular ? preco(anual ? PRECO_ANUAL : PRECO_MENSAL) : preco(anual ? PRECO_ADICIONAL_ANUAL : PRECO_ADICIONAL_MENSAL);
     let incluso = false;
-    if (!titular) { const conta = (u && u.conta) || "?"; if (!extrasVistos[conta]) { extrasVistos[conta] = true; valor = 0; incluso = true; } }
+    if (!titular) { const conta = (u && u.conta) || "?"; if ((extrasVistos[conta] || 0) < ACESSOS_INCLUSOS) { extrasVistos[conta] = (extrasVistos[conta] || 0) + 1; valor = 0; incluso = true; } }
     const validaAte = dataDe(l.validaAte);
     return { email: l.email, nome: (u && (u.nome || u.nomeUsuario)) || l.email, titular, anual, valor, incluso, porMes: anual ? valor / 12 : valor, validaAte, ativa: validaAte >= hoje, vencida: validaAte < hoje };
   }) : [];
@@ -3190,6 +3267,20 @@ function SecaoFinanceiroDono({ usuario, fazendas, naNuvem, onFechar }) {
           )}
           <div style={{ ...cartao, marginBottom: 10 }}>
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>Recebido em {mesRot(mes)} · {fmtMoeda(recebidoMes)}</div>
+            {(() => {
+              const com = (l) => l.map((r) => { const c = itens.find((x) => x.id === r.contratoId); return { ...r, quem: c ? nomeContrato(c) : r.nome }; });
+              const comis = MARCA_VENDA ? comissoesIndicacao(usuarios.filter((u) => u.admin === true && u.uid === u.conta), licencas, Object.fromEntries(itens.filter((x) => x.tipo === "comissaoIndicacao").map((x) => [x.conta, x]))) : [];
+              const de7 = somarDias(hoje, -6);
+              const link = (titulo, l) => "https://wa.me/?text=" + encodeURIComponent(textoRecebimentos(titulo, com(l), comis));
+              const bt = { flex: 1, padding: "10px 6px", background: "#25D366", color: "#fff", borderRadius: 10, fontWeight: 800, fontSize: 12.5, textAlign: "center", textDecoration: "none" };
+              return (
+                <div className="nao-imprimir" style={{ display: "flex", gap: 6, margin: "8px 0" }}>
+                  <a href={link("hoje, " + fmtD(hoje), recebimentos.filter((r) => r.data === hoje))} target="_blank" rel="noreferrer" style={bt}>📲 Hoje</a>
+                  <a href={link("7 dias", recebimentos.filter((r) => r.data >= de7 && r.data <= hoje))} target="_blank" rel="noreferrer" style={bt}>📲 7 dias</a>
+                  <a href={link(mesRot(mes), recebMes)} target="_blank" rel="noreferrer" style={bt}>📲 {mesRot(mes)}</a>
+                </div>
+              );
+            })()}
             {recebMes.length === 0 && <div style={{ fontSize: 13, color: C.cinza }}>Nada recebido neste mês ainda.</div>}
             {recebMes.map((r) => { const c = contratos.find((x) => x.id === r.contratoId) || itens.find((x) => x.id === r.contratoId); return linhaItem(r.id, <><b>{c ? nomeContrato(c) : r.nome}</b><span style={{ color: C.cinza }}> · {fmtD(r.data)} · {r.forma}{r.obs ? ` · ${r.obs}` : ""}</span></>, fmtMoeda(r.valor), C.verdeEscuro); })}
           </div>
@@ -5256,7 +5347,7 @@ function SecaoMinhasAssinaturas({ usuario }) {
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 14, marginTop: 8 }}>
       <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>
         O seu acesso (titular) custa {PRECO_MENSAL}/mês no cartão (até 12x) ou {PRECO_ANUAL}/ano à vista no Pix
-        e já inclui <b>1 acesso extra grátis</b>. Do segundo extra em diante, cada acesso custa
+        e já vem com <b>3 acessos</b>: você e mais 2 pessoas. Do terceiro acesso extra em diante, cada um custa
         {" "}{PRECO_ADICIONAL_MENSAL}/mês ou {PRECO_ADICIONAL_ANUAL}/ano.
       </div>
       {pessoas === null && <div style={{ fontSize: 12, color: C.cinza }}>Carregando…</div>}
@@ -5409,11 +5500,22 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
         atualizadoEm: Nuvem.carimboData(new Date()), quem: (usuario && usuario.nomeUsuario) || "admin",
         ...(conta ? { conta } : {}),
       });
-      // renovou o titular: o acesso incluso no plano dele vence junto
-      if (atual && atual.inclusoEmail && atual.inclusoEmail !== em) {
-        try { await Nuvem.gravarLicenca(atual.inclusoEmail, { validaAte: Nuvem.carimboData(nova), plano: "incluso", atualizadoEm: Nuvem.carimboData(new Date()) }); } catch (e) {}
+      // renovou o titular: os acessos inclusos no plano dele vencem junto
+      // (e os criados no teste grátis passam a ser os inclusos, se ainda há vaga)
+      let juntos = 0;
+      if (cad && cad.admin === true && cad.uid === cad.conta) {
+        const daConta = (lista || []).filter((l) => l.conta === cad.conta);
+        const { vagas, renovar } = inclusosDoTitular(em, atual, daConta, (cadastros || []).filter((u) => u.conta === cad.conta));
+        const diminuindo = planoAlvo.startsWith("menos-");
+        if (!diminuindo && Object.keys(vagas).length) await Nuvem.gravarLicenca(em, vagas);
+        for (const inc of renovar) {
+          const li = daConta.find((l) => l.email === inc);
+          if (diminuindo && li.plano !== "incluso") continue;
+          if (li.plano !== "incluso" && li.validaAte && li.validaAte.toDate && li.validaAte.toDate() > nova) continue;   // pagou à parte por mais tempo
+          try { await Nuvem.gravarLicenca(inc, { validaAte: Nuvem.carimboData(nova), plano: "incluso", atualizadoEm: Nuvem.carimboData(new Date()) }); juntos++; } catch (e) {}
+        }
       }
-      setMsg(nova > new Date() ? `✓ ${em} liberado até ${nova.toLocaleDateString("pt-BR")}` : `✓ ${em} agora está vencido (${nova.toLocaleDateString("pt-BR")})`);
+      setMsg(nova > new Date() ? `✓ ${em} liberado até ${nova.toLocaleDateString("pt-BR")}${juntos ? ` · e mais ${juntos} acesso${juntos === 1 ? "" : "s"} incluso${juntos === 1 ? "" : "s"} no plano` : ""}` : `✓ ${em} agora está vencido (${nova.toLocaleDateString("pt-BR")})`);
       setEmail("");
     } catch (e) { setMsg("Não consegui gravar — confira a internet e se você é o dono."); }
   }
@@ -5443,6 +5545,15 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
   const [verAsaas, setVerAsaas] = useState(false);
   const [asaasCfg, setAsaasCfg] = useState({ webhookToken: "", apiKey: "", sandbox: false });
   const [asaasPendentes, setAsaasPendentes] = useState([]);
+  // indicações: correções do dono (quem indicou, valor da venda, comissão paga) — financeiroDono/comissao_{conta}
+  const [ajustesInd, setAjustesInd] = useState({});
+  const [verInd, setVerInd] = useState(false);
+  const [editInd, setEditInd] = useState(null);   // {conta, quem, valor}
+  const [indMsg, setIndMsg] = useState("");
+  const gravarInd = async (conta, dados) => {
+    try { await Nuvem.gravarFinanceiroDono({ id: "comissao_" + conta, tipo: "comissaoIndicacao", conta, ...dados }); setIndMsg("✓ Gravado."); return true; }
+    catch (e) { setIndMsg("Não consegui gravar: " + ((e && e.message) || "confira a internet")); return false; }
+  };
   const [asaasMsg, setAsaasMsg] = useState("");
   useEffect(() => {
     if (!Nuvem.observarFinanceiroDono) return;
@@ -5450,6 +5561,7 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
       const cfg = (l || []).find((x) => x.id === "asaas");
       if (cfg) setAsaasCfg({ webhookToken: cfg.webhookToken || "", apiKey: cfg.apiKey || "", sandbox: !!cfg.sandbox });
       setAsaasPendentes((l || []).filter((x) => x.tipo === "asaasPendente"));
+      setAjustesInd(Object.fromEntries((l || []).filter((x) => x.tipo === "comissaoIndicacao").map((x) => [x.conta, x])));
     });
   }, []);
   const urlWebhook = "https://southamerica-east1-gerenteagro.cloudfunctions.net/asaas";
@@ -5622,10 +5734,70 @@ function SecaoLicencas({ usuario, onAbrirFazenda }) {
         </div>
       )}
 
+      {(() => {
+        const titulares = (cadastros || []).filter((u) => u.admin === true && u.uid === u.conta);
+        const gs = comissoesIndicacao(titulares, lista, ajustesInd);
+        const total = gs.reduce((s, g) => s + g.aPagar, 0);
+        const semInd = titulares.filter((u) => !gs.some((g) => g.clientes.some((c) => c.conta === u.conta)));
+        const caixa = { background: C.fundo, border: "none", borderRadius: 6, padding: "6px 10px", fontWeight: 800, fontSize: 11.5, color: C.navy };
+        const formulario = (
+          editInd && <div style={{ background: C.fundo, borderRadius: 8, padding: "8px 10px", marginTop: 6 }}>
+            <label style={{ marginTop: 0 }}>Quem indicou (nome e sobrenome; vazio = sem indicação)</label>
+            <input value={editInd.quem} onChange={(e) => setEditInd({ ...editInd, quem: e.target.value })} />
+            <label>Valor da venda (R$) — vazio usa o preço do plano</label>
+            <input type="number" inputMode="decimal" value={editInd.valor} onChange={(e) => setEditInd({ ...editInd, valor: e.target.value })} />
+            <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+              <button onClick={async () => { if (await gravarInd(editInd.conta, { quem: editInd.quem.trim(), valor: num(editInd.valor) || 0 })) setEditInd(null); }} style={{ ...caixa, background: C.verde, color: "#fff", flex: 1 }}>Salvar</button>
+              <button onClick={() => setEditInd(null)} style={{ ...caixa, background: "#fff" }}>Cancelar</button>
+            </div>
+          </div>);
+        return (
+          <div style={{ marginTop: 10 }}>
+            <button onClick={() => setVerInd(!verInd)} style={{ width: "100%", padding: 10, background: total > 0 ? C.amareloBg : C.fundo, color: C.navy, border: `1px solid ${total > 0 ? C.amarelo : C.borda}`, borderRadius: 8, fontWeight: 800, fontSize: 12, textAlign: "left" }}>
+              🤝 Indicações e comissão de 5%{total > 0 ? ` · ${fmtMoeda(total)} a pagar` : ""} {verInd ? "▴" : "▾"}
+            </button>
+            {verInd && (
+              <div style={{ background: "#fff", border: `1px solid ${C.borda}`, borderRadius: 8, padding: "8px 10px", marginTop: 6, fontSize: 12.5 }}>
+                <div style={{ fontSize: 11, color: C.cinza }}>5% do valor da venda, uma vez por cliente, só depois que ele assina. Cliente em teste aparece sem valor.</div>
+                {gs.length === 0 && <div style={{ color: C.cinza, marginTop: 6 }}>Nenhuma indicação ainda.</div>}
+                {gs.map((g) => (
+                  <div key={g.quem} style={{ borderTop: `1px solid ${C.fundo}`, padding: "8px 0" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b style={{ color: C.navy, fontSize: 14 }}>{g.quem}</b><b style={{ color: g.aPagar > 0 ? "#7A5C00" : C.cinza }}>{g.aPagar > 0 ? `a pagar ${fmtMoeda(g.aPagar)}` : g.pago > 0 ? `pago ${fmtMoeda(g.pago)}` : "—"}</b></div>
+                    {g.clientes.map((c) => (
+                      <div key={c.conta} style={{ marginTop: 5 }}>
+                        <div>{c.nome}{c.desde ? <span style={{ color: C.cinza }}> · {fmtD(c.desde)}</span> : null}</div>
+                        <div style={{ color: C.cinza, fontSize: 11.5 }}>{c.comprou ? `venda ${fmtMoeda(c.venda)} · comissão ${fmtMoeda(c.comissao)}${c.pagoEm ? ` · ✓ paga em ${fmtD(c.pagoEm)}` : ""}` : "ainda não assinou"}</div>
+                        <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                          {c.comprou && (c.pagoEm
+                            ? <button onClick={() => gravarInd(c.conta, { pagoEm: "" })} style={caixa}>desfazer pagamento</button>
+                            : <button onClick={() => gravarInd(c.conta, { pagoEm: hojeISO() })} style={{ ...caixa, background: C.verdeBg, color: C.verdeEscuro }}>✓ Já paguei a comissão</button>)}
+                          <button onClick={() => setEditInd({ conta: c.conta, quem: g.quem, valor: (ajustesInd[c.conta] || {}).valor || "" })} style={caixa}>✏️ corrigir</button>
+                        </div>
+                        {editInd && editInd.conta === c.conta && formulario}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {semInd.length > 0 && (
+                  <div style={{ borderTop: `1px solid ${C.fundo}`, paddingTop: 8 }}>
+                    <label style={{ marginTop: 0 }}>Colocar indicação em outro cliente</label>
+                    <select value={editInd && semInd.some((u) => u.conta === editInd.conta) ? editInd.conta : ""} onChange={(e) => setEditInd(e.target.value ? { conta: e.target.value, quem: "", valor: "" } : null)}>
+                      <option value="">escolha o cliente…</option>
+                      {semInd.map((u) => <option key={u.conta} value={u.conta}>{u.nome || u.email}</option>)}
+                    </select>
+                    {editInd && semInd.some((u) => u.conta === editInd.conta) && formulario}
+                  </div>
+                )}
+                {indMsg && <div style={{ fontSize: 12, fontWeight: 800, marginTop: 6, color: indMsg.startsWith("✓") ? C.verdeEscuro : C.vermelho }}>{indMsg}</div>}
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {aguardando.length > 0 && (
         <div style={{ background: "#FFF7E0", border: "1.5px solid #E4C860", borderRadius: 12, padding: "10px 12px", marginTop: 14 }}>
           <div style={{ fontWeight: 900, fontSize: 14, color: "#6B4E00" }}>⏳ {aguardando.length} acesso{aguardando.length === 1 ? "" : "s"} aguardando a sua liberação</div>
-          <div style={{ fontSize: 11.5, color: "#6B4E00", marginBottom: 6 }}>Criados por clientes que já pagam. O 1º extra de cada conta entra sozinho (incluso no plano); estes são os seguintes. Libere pelo prazo que quiser — "igual ao titular" faz tudo vencer junto.</div>
+          <div style={{ fontSize: 11.5, color: "#6B4E00", marginBottom: 6 }}>Criados por clientes que já pagam. Os 2 primeiros extras de cada conta entram sozinhos (inclusos no plano); estes são os seguintes. Libere pelo prazo que quiser — "igual ao titular" faz tudo vencer junto.</div>
           {aguardando.map((r) => (
             <div key={r.email} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: "1px solid #F1E2A8", padding: "6px 0", fontSize: 12.5 }}>
               <span style={{ flex: "1 1 180px", minWidth: 0 }}><b>{r.nome || r.email}</b> <span style={{ color: C.cinza }}>· {r.email}</span><div style={{ color: C.cinza, fontSize: 11.5 }}>conta de {conta2titular[r.conta] || "?"}{r.u && r.u.criadoEm ? ` · criado em ${fmtD(String(r.u.criadoEm).slice(0, 10))}` : ""}</div></span>
@@ -6278,8 +6450,8 @@ function EquipeConsultoria({ usuario, fazendas }) {
         <div style={{ background: C.fundo, borderRadius: 10, padding: "10px 12px", marginTop: 8 }}>
           {MARCA_VENDA && (
             <div style={{ fontSize: 12, color: C.navyEscuro, background: "#FFF7E0", border: "1.5px solid #E4C860", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
-              💡 O <b>primeiro acesso extra já está incluso</b> no plano do titular: entra na hora e vence junto
-              com a sua assinatura. Do segundo em diante, cada e-mail novo é <b>um acesso adicional</b>
+              💡 Os <b>2 primeiros acessos extras já estão inclusos</b> no plano do titular: entram na hora e vencem junto
+              com a sua assinatura. Do terceiro em diante, cada e-mail novo é <b>um acesso adicional</b>
               ({PRECO_ADICIONAL_MENSAL}/mês no cartão ou {PRECO_ADICIONAL_ANUAL}/ano no Pix) — ele fica
               "aguardando liberação" até o GerenteAgro liberar.
               Durante o seu teste grátis, os <b>2 primeiros acessos</b> que você criar
@@ -9765,8 +9937,8 @@ function AcessosDaFazenda({ fazenda, fazendas, grupos, registrar }) {
         <div style={{ background: C.fundo, borderRadius: 10, padding: "10px 12px", marginTop: 8 }}>
           {MARCA_VENDA && (
             <div style={{ fontSize: 12, color: C.navyEscuro, background: "#FFF7E0", border: "1.5px solid #E4C860", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
-              💡 O <b>primeiro acesso extra já está incluso</b> no plano do titular: entra na hora e vence junto
-              com a sua assinatura. Do segundo em diante, cada e-mail novo é <b>um acesso adicional</b>
+              💡 Os <b>2 primeiros acessos extras já estão inclusos</b> no plano do titular: entram na hora e vencem junto
+              com a sua assinatura. Do terceiro em diante, cada e-mail novo é <b>um acesso adicional</b>
               ({PRECO_ADICIONAL_MENSAL}/mês no cartão ou {PRECO_ADICIONAL_ANUAL}/ano no Pix) — ele fica
               "aguardando liberação" até o GerenteAgro liberar.
               Durante o seu teste grátis, os <b>2 primeiros acessos</b> que você criar
