@@ -9379,24 +9379,8 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   const fung = resumoFungicidas(fazenda, apls, lavoura, hoje).filter((f) => !f.encerrado);
   const venc = fung.filter((f) => f.status === "vencida"), prox = fung.filter((f) => f.status === "proxima");
   if (venc.length || prox.length) linhas.push({ cor: venc.length ? C.vermelho : C.amarelo, icone: "🛡️", titulo: venc.length ? `Fungicida vencida em ${venc.map((f) => f.t.nome).join(", ")}` : `Fungicida vence em até 3 dias: ${prox.map((f) => f.t.nome).join(", ")}`, sub: venc.length && prox.length ? `e vence em breve em ${prox.map((f) => f.t.nome).join(", ")}` : "programa por cultura em 🛡️ Fungicidas", ir: () => irPara("fungicidas") });
-  // monitoramento semanal
-  const mons = (visitas || []).filter((v) => v.ehMonitoramento);
-  const agendas = (fazenda.talhoes || []).map((t) => {
-    const lv = (lavoura || []).find((l) => l.talhaoId === t.id); if (!lv || !lv.dataEmergencia) return null;
-    const ult = mons.filter((m) => m.talhaoId === t.id).map((m) => String(m.data || "").slice(0, 10)).sort().pop();
-    const ag = agendaMonitoramento(lv.dataEmergencia, ult, lv.cultura || t.cultura, hoje);
-    return ag && ag.dae >= 0 && ag.dae <= 240 && ag.precisa ? { t, ag } : null;
-  }).filter(Boolean);
-  // 1º monitoramento (até 5 DAE, foco no estande) separado dos que já estão na rotina
-  const primeiros = agendas.filter((x) => x.ag.primeiro).map((x) => x.t);
-  const atrasados = agendas.filter((x) => !x.ag.primeiro).map((x) => x.t);
-  const de10 = new Date(hojeMs - 10 * 86400000).toISOString().slice(0, 10);
-  const ultimoPorTalhao = {};
-  for (const m of mons) if (m.talhaoId && (m.data || "") >= de10 && (!ultimoPorTalhao[m.talhaoId] || m.data > ultimoPorTalhao[m.talhaoId].data)) ultimoPorTalhao[m.talhaoId] = m;
-  const acimaNivel = Object.values(ultimoPorTalhao).map((m) => ({ m, acima: pragasAcima(fazenda, m) })).filter((x) => x.acima.length);
-  if (acimaNivel.length) linhas.push({ cor: C.vermelho, icone: "🐛", titulo: `Praga acima do nível: ${acimaNivel.map((x) => x.m.talhaoNome).join(", ")}`, sub: acimaNivel.slice(0, 2).map((x) => `${x.m.talhaoNome}: ${x.acima.map((a) => `${a.nome} ${fmtN(a.valor)}${a.unidade}`).join(", ")}`).join(" · ") + " · recomendar", ir: () => irPara("apl", "pulverizacao") });
-  if (primeiros.length) linhas.push({ cor: agendas.some((x) => x.ag.primeiro && x.ag.status === "atrasado") ? C.vermelho : C.amarelo, icone: "🌱", titulo: `1º monitoramento (estande): ${primeiros.map((t) => t.nome).join(", ")}`, sub: "até 5 dias depois da emergência — priorize a contagem do estande", ir: () => irPara("visitas") });
-  if (atrasados.length) linhas.push({ cor: C.amarelo, icone: "🐛", titulo: `Monitorar pragas: ${atrasados.map((t) => t.nome).join(", ")}`, sub: "soja e demais a cada 10 dias, algodão toda semana, até a colheita", ir: () => irPara("visitas") });
+  // monitoramento (1º monitoramento, monitorar pragas, praga acima do nível) SAIU do Hoje — era
+  // coisa demais (Daniel 27/12/2026); continua em Visitas técnicas → Monitoramento e no resumo da semana
   // contas a pagar: ficam no painel do Financeiro (pedido do Daniel, 16/09/2026)
   // chuva dos últimos 7 dias (média entre pluviômetros)
   const de7 = new Date(hojeMs - 7 * 86400000).toISOString().slice(0, 10);
