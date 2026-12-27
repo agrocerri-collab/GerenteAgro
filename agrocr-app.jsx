@@ -9132,6 +9132,143 @@ function pontoDaFazenda(fazenda, kml) {
   return m ? { lat: m.lat, lng: m.lng } : null;
 }
 const DIRECOES_VENTO = ["N", "NE", "L", "SE", "S", "SO", "O", "NO"];
+// ---- janela de pulverização ----
+// ΔT = temperatura − bulbo úmido (fórmula de Stull, boa entre 5 e 99% de umidade)
+function deltaT(temp, umidade) {
+  const T = Number(temp), U = Math.max(5, Math.min(99, Number(umidade)));
+  if (!isFinite(T) || !isFinite(U)) return null;
+  const tw = T * Math.atan(0.151977 * Math.sqrt(U + 8.313659)) + Math.atan(T + U) - Math.atan(U - 1.676331) + 0.00391838 * Math.pow(U, 1.5) * Math.atan(0.023101 * U) - 4.686035;
+  return Math.round((T - tw) * 10) / 10;
+}
+// avalia cada hora; "chuvaLogo" = maior chuva/chance nas 2 horas seguintes (produto precisa secar)
+function avaliarHorasPulverizacao(horas) {
+  return (horas || []).map((h, i) => {
+    const prox = horas.slice(i, i + 3);
+    const mmLogo = prox.reduce((s2, x) => s2 + num(x.mm), 0), pctLogo = prox.reduce((m, x) => Math.max(m, num(x.pct)), 0);
+    const dt = deltaT(h.temp, h.umidade);
+    const parar = [], atencao = [];
+    if (mmLogo >= 0.5 || pctLogo >= 60) parar.push(num(h.mm) >= 0.3 ? "chovendo" : "chuva nas próximas 2 h");
+    else if (pctLogo >= 30) atencao.push(`${Math.round(pctLogo)}% de chance de chuva`);
+    if (isFinite(h.vento) && h.vento > 15) parar.push(`vento ${Math.round(h.vento)} km/h`);
+    else if (isFinite(h.vento) && h.vento > LIMITE_VENTO_PULV) atencao.push(`vento ${Math.round(h.vento)} km/h (deriva)`);
+    else if (isFinite(h.vento) && h.vento < 2) atencao.push("sem vento (risco de inversão)");
+    if (isFinite(h.rajada) && h.rajada > 25) parar.push(`rajada ${Math.round(h.rajada)} km/h`);
+    if (isFinite(h.umidade) && h.umidade < LIMITE_UMIDADE_PULV) parar.push(`umidade ${Math.round(h.umidade)}%`);
+    if (isFinite(h.temp) && h.temp > LIMITE_TEMP_PULV) parar.push(`${Math.round(h.temp)} °C`);
+    if (dt != null && dt > 10) parar.push(`ΔT ${fmtN(dt)} (evapora)`);
+    else if (dt != null && dt > 8) atencao.push(`ΔT ${fmtN(dt)}`);
+    else if (dt != null && dt < 2) atencao.push(`ΔT ${fmtN(dt)} (escorre/inversão)`);
+    return { ...h, dt, nivel: parar.length ? "parar" : atencao.length ? "atencao" : "ok", motivos: [...parar, ...atencao] };
+  });
+}
+// trechos seguidos de horas boas (2 h ou mais), do mais cedo para o mais tarde
+function melhoresJanelas(avaliadas, agoraISO) {
+  const out = []; let ini = null;
+  const lista = (avaliadas || []).filter((h) => !agoraISO || h.hora >= agoraISO.slice(0, 13));
+  lista.forEach((h, i) => {
+    if (h.nivel === "ok" && ini == null) ini = i;
+    const fim = h.nivel !== "ok" || i === lista.length - 1;
+    if (fim && ini != null) { const ult = h.nivel === "ok" ? i : i - 1; if (ult - ini + 1 >= 2) out.push({ de: lista[ini].hora, ate: lista[ult].hora, horas: ult - ini + 1 }); ini = null; }
+  });
+  return out;
+}
+// ponto da fazenda com o município como reserva (guardado no aparelho)
+function usePontoFazenda(fazenda, kml) {
+  const [ponto, setPonto] = useState(() => pontoDaFazenda(fazenda, kml));
+  useEffect(() => {
+    const p = pontoDaFazenda(fazenda, kml);
+    if (p) { setPonto(p); return; }
+    if (!fazenda || !fazenda.municipio) return;
+    const chave = `agrocr:geo:${fazenda.municipio}`;
+    try { const c = JSON.parse(localStorage.getItem(chave) || "null"); if (c) { setPonto(c); return; } } catch (e) {}
+    fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(String(fazenda.municipio).replace("/", " ") + " Brasil")}`)
+      .then((r) => r.json()).then((j) => { if (j && j[0]) { const c = { lat: Number(j[0].lat), lng: Number(j[0].lon) }; setPonto(c); try { localStorage.setItem(chave, JSON.stringify(c)); } catch (e) {} } }).catch(() => {});
+  }, [fazenda && fazenda.id, kml]);
+  return ponto;
+}
+function JanelaPulverizacao({ fazenda, kml }) {
+  const ponto = usePontoFazenda(fazenda, kml);
+  const [prev, setPrev] = useState(null);   // {em, horas}
+  const [erro, setErro] = useState(false);
+  const [aberto, setAberto] = useState(false);
+  const [sel, setSel] = useState(null);
+  useEffect(() => {
+    if (!ponto) return;
+    let vivo = true;
+    const chave = `agrocr:janelapulv:${ponto.lat.toFixed(2)},${ponto.lng.toFixed(2)}`;
+    const buscar = async () => {
+      try { const c = JSON.parse(localStorage.getItem(chave) || "null"); if (c) { setPrev(c); if (Date.now() - c.em < 45 * 60 * 1000) return; } } catch (e) {}
+      try {
+        const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${ponto.lat.toFixed(4)}&longitude=${ponto.lng.toFixed(4)}&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability,precipitation&forecast_days=3&timezone=America%2FSao_Paulo`)).json();
+        const hy = j.hourly; if (!hy || !hy.time) throw new Error("sem dado");
+        const horas = hy.time.map((t, i) => ({ hora: t, temp: hy.temperature_2m[i], umidade: hy.relative_humidity_2m[i], vento: hy.wind_speed_10m[i], rajada: hy.wind_gusts_10m[i], pct: hy.precipitation_probability[i], mm: hy.precipitation[i] }));
+        const c = { em: Date.now(), horas };
+        if (!vivo) return;
+        setPrev(c); setErro(false);
+        try { localStorage.setItem(chave, JSON.stringify(c)); } catch (e) {}
+      } catch (e) { if (vivo) setErro(true); }
+    };
+    buscar();
+    const id = setInterval(buscar, 30 * 60 * 1000);
+    return () => { vivo = false; clearInterval(id); };
+  }, [ponto && ponto.lat, ponto && ponto.lng]);
+  if (!ponto) return null;
+  const caixa = { background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 12 };
+  if (!prev) return <div className="nao-imprimir" style={{ ...caixa, fontSize: 12.5, color: C.cinza }}>🌬 Janela de pulverização: {erro ? "sem internet para buscar a previsão" : "buscando a previsão…"}</div>;
+  const av = avaliarHorasPulverizacao(prev.horas);
+  const agora = new Date(); const agoraISO = `${diaLocal(agora)}T${String(agora.getHours()).padStart(2, "0")}`;
+  const iAgora = Math.max(0, av.findIndex((h) => h.hora.slice(0, 13) === agoraISO));
+  const h0 = av[iAgora];
+  const proximas = av.slice(iAgora, iAgora + 48);
+  const jan = melhoresJanelas(proximas).slice(0, 4);
+  const corN = (n) => (n === "parar" ? C.vermelho : n === "atencao" ? C.amarelo : C.verde);
+  const rotDia = (iso) => { const d = iso.slice(0, 10); return d === diaLocal(agora) ? "Hoje" : d === diaLocal(new Date(agora.getTime() + 86400000)) ? "Amanhã" : fmtD(d).slice(0, 5); };
+  const hh = (iso) => `${iso.slice(11, 13)}h`;
+  const velha = Date.now() - prev.em > 3 * 3600 * 1000;
+  const dias = []; for (const h of proximas) { const d = h.hora.slice(0, 10); let g = dias.find((x) => x.d === d); if (!g) dias.push(g = { d, horas: [] }); g.horas.push(h); }
+  const det = sel ? proximas.find((h) => h.hora === sel) : null;
+  return (
+    <div className="nao-imprimir" style={caixa}>
+      <button onClick={() => setAberto(!aberto)} style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ width: 14, height: 14, borderRadius: 7, background: corN(h0.nivel), flexShrink: 0 }} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ color: C.navy, fontSize: 14.5 }}>{h0.nivel === "parar" ? "Agora: não aplique" : h0.nivel === "atencao" ? "Agora: aplicar com atenção" : "Agora: bom para aplicar"}</b>
+            <span style={{ display: "block", fontSize: 12, color: C.cinza }}>{h0.motivos.length ? h0.motivos.join(" · ") : `vento ${Math.round(h0.vento)} km/h · ${Math.round(h0.temp)} °C · umidade ${Math.round(h0.umidade)}% · ΔT ${fmtN(h0.dt)}`}</span>
+          </span>
+          <span style={{ color: C.navy, fontSize: 12, fontWeight: 800, whiteSpace: "nowrap" }}>{aberto ? "fechar ▴" : "hora a hora ▾"}</span>
+        </div>
+        <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 6 }}>
+          <b>Melhores horários:</b> {jan.length ? jan.map((j) => { const fimD = new Date(new Date(j.ate + ":00").getTime() + 3600000); const fimISO = `${diaLocal(fimD)}T${String(fimD.getHours()).padStart(2, "0")}`; return `${rotDia(j.de)} ${hh(j.de)} às ${fimISO.slice(11, 13)}h${fimISO.slice(0, 10) !== j.de.slice(0, 10) ? ` (${rotDia(fimISO).toLowerCase()})` : ""}`; }).join(" · ") : "nenhum trecho bom nas próximas 48 h"}
+        </div>
+      </button>
+      {aberto && (
+        <div style={{ marginTop: 8 }}>
+          {dias.map((g) => (
+            <div key={g.d} style={{ marginBottom: 6 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 800, color: C.cinza, marginBottom: 2 }}>{rotDia(g.d + "T00")}</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(24, 1fr)", gap: 2 }}>
+                {g.horas.map((h) => (
+                  <button key={h.hora} onClick={() => setSel(sel === h.hora ? null : h.hora)} title={`${hh(h.hora)}: ${h.motivos.join(", ") || "bom"}`}
+                    style={{ gridColumn: Number(h.hora.slice(11, 13)) + 1, minWidth: 0, height: 30, padding: 0, border: sel === h.hora ? `2px solid ${C.navy}` : "none", borderRadius: 4, background: corN(h.nivel), opacity: h.nivel === "ok" ? 1 : 0.85, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+                    {Number(h.hora.slice(11, 13)) % 3 === 0 && <span style={{ fontSize: 9, color: "#fff", fontWeight: 800, paddingBottom: 1 }}>{h.hora.slice(11, 13)}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {det ? (
+            <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", fontSize: 12.5, color: C.navyEscuro }}>
+              <b>{rotDia(det.hora)} {hh(det.hora)}</b> · vento {Math.round(det.vento)} km/h (rajada {Math.round(det.rajada)}) · {Math.round(det.temp)} °C · umidade {Math.round(det.umidade)}% · ΔT {fmtN(det.dt)} · chuva {fmtN(Math.round(num(det.mm) * 10) / 10)} mm ({Math.round(num(det.pct))}%)
+              <div style={{ color: corN(det.nivel), fontWeight: 800, marginTop: 2 }}>{det.nivel === "ok" ? "✓ Bom para aplicar" : `${det.nivel === "parar" ? "⛔ Não aplique" : "⚠ Atenção"}: ${det.motivos.join(", ")}`}</div>
+            </div>
+          ) : <div style={{ fontSize: 11.5, color: C.cinza }}>Toque numa hora para ver o detalhe. Verde: bom · amarelo: atenção · vermelho: não aplique.</div>}
+          <div style={{ fontSize: 11, color: C.cinza, marginTop: 6 }}>Não aplicar com umidade abaixo de {LIMITE_UMIDADE_PULV}%, acima de {LIMITE_TEMP_PULV} °C, vento acima de 15 km/h (atenção acima de {LIMITE_VENTO_PULV}), rajada acima de 25, ΔT acima de 10 (ideal 2 a 8) ou chuva nas 2 horas seguintes. Previsão do Open-Meteo{velha ? ` de ${new Date(prev.em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} (sem sinal para atualizar)` : ""}.</div>
+        </div>
+      )}
+    </div>
+  );
+}
 function TempoAgora({ fazenda, kml }) {
   const [ponto, setPonto] = useState(() => pontoDaFazenda(fazenda, kml));
   const [agora, setAgora] = useState(null);
@@ -33968,6 +34105,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
           📄 Relatório para o campo
         </button>
       </div>
+      {modulo === "pulverizacao" && <JanelaPulverizacao fazenda={fazenda} kml={kml} />}
       {modulo === "adubacao" && (
         <button className="nao-imprimir" onClick={() => setLogistica(true)} style={{ width: "100%", padding: 13, marginBottom: 14, background: "#FFF6DF", color: "#7A5A00", border: "1.5px solid #B8860B", borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left" }}>
           🚚 Logística de descarga — adubo, calcário e gesso <span style={{ fontWeight: 600, fontSize: 12, display: "block", color: "#9A7400" }}>Quanto descarregar em cada talhão pela recomendação, viagens de caminhão e o confronto com a compra. Com PDF.</span>
