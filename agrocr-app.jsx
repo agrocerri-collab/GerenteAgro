@@ -11347,8 +11347,14 @@ const CATALOGO_INSUMOS = (() => {
 // Banco Agrofit COMPLETO (registros do MAPA para as culturas do portfólio),
 // gerado dos dados abertos e servido como arquivo separado — não pesa o
 // app: baixa uma vez, fica guardado no aparelho por 30 dias.
-let AGROFIT_LISTA = null;
-(function carregarAgrofit() {
+// Lido só quando a lista de produtos é usada pela primeira vez (ou com o celular parado):
+// ler ~600 KB do aparelho na abertura atrasava o app em celular fraco.
+let AGROFIT_LISTA = null, _agrofitTentado = false;
+function listaAgrofit() { if (!_agrofitTentado) carregarAgrofit(); return AGROFIT_LISTA; }
+try { if (typeof requestIdleCallback === "function") requestIdleCallback(() => carregarAgrofit(), { timeout: 20000 }); } catch (e) {}
+function carregarAgrofit() {
+  if (_agrofitTentado) return;
+  _agrofitTentado = true;
   try {
     const c = JSON.parse(localStorage.getItem("agrocr:agrofit") || "null");
     if (c && Array.isArray(c.l) && c.l.length > 0 && Date.now() - c.em < 30 * 24 * 60 * 60 * 1000) { AGROFIT_LISTA = c.l; return; }
@@ -11361,7 +11367,7 @@ let AGROFIT_LISTA = null;
       }
     }).catch(() => {});
   } catch (e) {}
-})();
+}
 
 // banco de insumos + Agrofit + o que já foi lançado (que tem preferência).
 // Com "filtro", devolve só o que combina com o texto digitado (limitado),
@@ -11369,7 +11375,7 @@ let AGROFIT_LISTA = null;
 const catalogoCompleto = (doUsuario, filtro) => {
   const mapa = new Map();
   for (const p of CATALOGO_INSUMOS) mapa.set(chaveProduto(p.nome), p);
-  if (AGROFIT_LISTA) {
+  if (listaAgrofit()) {
     for (const p of AGROFIT_LISTA) {
       const k = chaveProduto(p.n);
       if (!mapa.has(k)) mapa.set(k, { nome: p.n, categoria: p.c, unidade: p.u, ativo: p.a });
@@ -11395,7 +11401,7 @@ const catalogoCompleto = (doUsuario, filtro) => {
 // categoria e unidade sozinho)
 const produtoDoCatalogo = (doUsuario, nome) => {
   const k = chaveProduto(nome);
-  const doAgrofit = () => { if (AGROFIT_LISTA) for (const p of AGROFIT_LISTA) if (chaveProduto(p.n) === k) return { nome: p.n, categoria: p.c, unidade: p.u, ativo: p.a }; return null; };
+  const doAgrofit = () => { if (listaAgrofit()) for (const p of AGROFIT_LISTA) if (chaveProduto(p.n) === k) return { nome: p.n, categoria: p.c, unidade: p.u, ativo: p.a }; return null; };
   // catálogo da conta e banco embutido mandam na categoria/unidade; o ingrediente
   // ativo, quando não foi informado, vem do Agrofit
   const completar = (p) => { if (p.ativo) return p; const a = doAgrofit(); return a && a.ativo ? { ...p, ativo: a.ativo } : p; };
@@ -35340,9 +35346,27 @@ async function svgComoFigura(svg, escala) {
     return { src: cv.toDataURL("image/jpeg", 0.9), w, h };
   } finally { URL.revokeObjectURL(url); }
 }
+// O gerador de PDF/imagem (~560 KB) não carrega na abertura do app: só no primeiro PDF.
+// Vem da cópia guardada no aparelho (service worker), então funciona sem sinal.
+const _scriptsCarregando = {};
+function carregarScript(src) {
+  if (!_scriptsCarregando[src]) {
+    _scriptsCarregando[src] = new Promise((ok, falha) => {
+      const s = document.createElement("script"); s.src = src; s.async = true;
+      s.onload = () => ok(); s.onerror = () => { delete _scriptsCarregando[src]; falha(new Error("o gerador não carregou — confira a internet e tente de novo")); };
+      document.head.appendChild(s);
+    });
+  }
+  return _scriptsCarregando[src];
+}
+async function garantirGeradorPdf(comPdf) {
+  if (!window.html2canvas) await carregarScript("vendor/html2canvas.min.js");
+  if (comPdf && !(window.jspdf && window.jspdf.jsPDF)) await carregarScript("vendor/jspdf.umd.min.js");
+}
 // desenha a parte imprimível da tela num canvas (base do PDF e da imagem)
 async function canvasDaTela(alvo) {
   const el = (typeof alvo === "function" ? alvo() : alvo) || document.querySelector(".imprimivel") || document.querySelector("main") || document.body;
+  await garantirGeradorPdf(false);
   if (!window.html2canvas) throw new Error("o gerador não carregou — atualize o app");
   const figuras = await Promise.all(svgsComImagem(el).map((s) => svgComoFigura(s, 2).catch(() => null)));
   return await window.html2canvas(el, {
@@ -35419,6 +35443,7 @@ async function gerarImagensDaTela(alvo) {
 }
 async function gerarImagemDaTela(alvo) { return (await gerarImagensDaTela(alvo))[0]; }
 async function gerarPdfDaTela(alvo) {
+  await garantirGeradorPdf(true);
   if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("o gerador de PDF não carregou — atualize o app");
   const canvas = await canvasDaTela(alvo);
   const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });

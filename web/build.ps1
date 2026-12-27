@@ -87,8 +87,6 @@ if ($Publicar) {
 <script src="vendor/firebase-auth-compat.js" onerror="__scriptsErro.push('firebase-auth')"></script>
 <script src="vendor/firebase-firestore-compat.js" onerror="__scriptsErro.push('firebase-firestore')"></script>
 <script src="vendor/firebase-app-check-compat.js"></script>
-<script src="vendor/html2canvas.min.js"></script>
-<script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/qrcode.min.js"></script>
 <script src="firebase-config.js" onerror="__scriptsErro.push('config')"></script>
 <script src="nuvem.js" onerror="__scriptsErro.push('nuvem')"></script>
@@ -113,8 +111,6 @@ if ($Publicar) {
 <script src="vendor/react.js"></script>
 <script src="vendor/react-dom.js"></script>
 <script src="vendor/babel.js"></script>
-<script src="vendor/html2canvas.min.js"></script>
-<script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/qrcode.min.js"></script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-auth-compat.js"></script>
@@ -437,12 +433,17 @@ self.addEventListener("fetch", (e) => {
 
   const ehPagina = e.request.mode === "navigate";
   if (ehPagina) {
-    // pagina: rede primeiro SEM cache do navegador (pega versao nova de
-    // verdade); se estiver sem sinal, cai na copia guardada
-    e.respondWith(
+    // pagina: rede primeiro SEM cache do navegador (pega versao nova de verdade). Sinal fraco no
+    // campo: espera a rede no maximo 3,5 s e abre a copia do aparelho (Daniel 27/12/2026); a versao
+    // nova continua baixando por tras e entra na proxima aberta. Sem sinal: copia guardada na hora.
+    e.respondWith(new Promise(function (ok) {
+      var feito = false;
+      var entregar = function (r) { if (!feito && r) { feito = true; ok(r); } };
+      var relogio = setTimeout(function () { caches.match("./index.html").then(entregar); }, 3500);
       fetch(e.request.url, { cache: "no-store", credentials: "same-origin" })
-        .catch(() => caches.match("./index.html"))
-    );
+        .then(function (r) { clearTimeout(relogio); entregar(r); })
+        .catch(function () { clearTimeout(relogio); caches.match("./index.html").then(function (c) { entregar(c || Response.error()); }); });
+    }));
     return;
   }
   // resto: cache primeiro; o nome da versao muda quando o app muda
