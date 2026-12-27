@@ -6459,10 +6459,12 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [relFin, setRelFin] = useState("cotacao"); // qual relatório do financeiro está aberto
   const [prog, setProg] = useState([]);
   const [apls, setApls] = useState([]);
+  const [verResumo, setVerResumo] = useState(false);   // 📋 resumo da semana (botão no Hoje ou aviso de segunda)
   // (depois de todos os estados: o efeito abaixo usa apls, secao, abaFin e modulo)
   useEffect(() => {
     if (!abrirInicial) return;
-    setSecao(abrirInicial.s || "inicio");
+    if (abrirInicial.s === "resumo") { setSecao("inicio"); setVerResumo(true); }
+    else setSecao(abrirInicial.s || "inicio");
     if (abrirInicial.q) setMaquinaQr({ id: abrirInicial.q, em: Date.now() });
     if (abrirInicial.m) setModulo(abrirInicial.m);
     if (abrirInicial.a) setAbaFin(abrirInicial.a);
@@ -6524,7 +6526,6 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
-  const [verResumo, setVerResumo] = useState(false);
   const [pronto, setPronto] = useState(false);
 
   const [historico, setHistorico] = useState([]);
@@ -6985,7 +6986,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
       {verResumo && <ResumoSemana onFechar={() => setVerResumo(false)} opcoes={{ operacoes: !!mostrar("operacoes"), maquinas: !!mostrar("diesel"), financeiro: !!veFinanceiro }}
-        dados={{ fazenda, apls, chuvas, notas, custos, colheitas, combustivel, checklists, manutencoes, maquinas, lavoura, visitas }} />}
+        dados={{ fazenda, apls, chuvas, notas, custos, colheitas, combustivel, checklists, manutencoes, maquinas, lavoura, visitas, kml }} />}
       {secao === "fungicidas" && <SecaoFungicidas fazenda={fazenda} apls={apls} lavoura={lavoura} consultor={consultor || podeCad} onAtualizarFazenda={onAtualizarFazenda} irPara={(sec, mod) => { setSecao(sec); setModulo(mod || null); }} />}
       {(secao === "inicio" || secao === "passos") && (
         <PrimeirosPassos funcao={(usuario && usuario.funcao) || ""} visitas={visitas} combustivel={combustivel} programas={programas} funcionarios={funcionarios} fazenda={fazenda} lavoura={lavoura} apls={apls} prog={prog} custos={custos} maquinas={maquinas} kml={kml} chuvas={chuvas}
@@ -9137,73 +9138,135 @@ function periodoResumo(tipo, hoje) {
 }
 function resumoDaSemana(d, de, ate, o) {
   const op = o || {};
+  const hoje = op.hoje || diaLocal();
   const f = d.fazenda || {};
+  const talhoes = f.talhoes || [];
   const noPer = (dia) => !!dia && dia >= de && dia <= ate;
   const diaDe = (iso) => { const v = String(iso || ""); if (v.length <= 10) return v; const x = new Date(v); return isNaN(x) ? v.slice(0, 10) : diaLocal(x); };
-  const nomeTal = (tid) => { const t = (f.talhoes || []).find((x) => x.id === tid); return t ? t.nome : ""; };
+  const nomeTal = (tid) => { const t = talhoes.find((x) => x.id === tid); return t ? t.nome : ""; };
+  const dd = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
+  const plural = (n, um, varios) => `${fmtN(n)} ${n === 1 ? um : varios}`;
   const blocos = [];
-  // chuva (média entre pluviômetros)
-  const ch = (d.chuvas || []).filter((c) => noPer(c.data));
-  const diasChuva = new Set(ch.filter((c) => num(c.mm) > 0).map((c) => c.data)).size;
+  // ---------- chuva e veranico ----------
+  const chuvas = d.chuvas || [];
+  const ultimaChuva = (lista) => lista.filter((c) => num(c.mm) > 0 && c.data && c.data <= hoje).map((c) => c.data).sort().pop() || null;
+  const diasSem = (ult) => (ult ? diasEntreISO(ult, hoje) : null);
+  const ch = chuvas.filter((c) => noPer(c.data));
   const mm = Math.round(mediaChuva(ch) * 10) / 10;
-  blocos.push({ id: "chuva", ico: "🌧", titulo: "Chuva", resumo: ch.length ? (mm > 0 ? `${fmtN(mm)} mm em ${diasChuva} dia${diasChuva === 1 ? "" : "s"}` : "sem chuva") : "nenhuma chuva lançada", linhas: [] });
+  const diasChuva = new Set(ch.filter((c) => num(c.mm) > 0).map((c) => c.data)).size;
+  const ultGeral = ultimaChuva(chuvas), semGeral = diasSem(ultGeral);
+  const pluvs = (f.pluviometros || []).filter((p) => p && p.id);
+  const linhasChuva = pluvs.length > 1 ? pluvs.map((p) => {
+    const dp = chuvas.filter((c) => c.pluviometroId === p.id); const u = ultimaChuva(dp); const n = diasSem(u);
+    return `${p.nome}: ${fmtN(Math.round(dp.filter((c) => noPer(c.data)).reduce((s2, c) => s2 + num(c.mm), 0) * 10) / 10)} mm${n != null ? ` · ${n === 0 ? "choveu hoje" : plural(n, "dia sem chuva", "dias sem chuva")}` : ""}`;
+  }) : [];
+  const alertaSeca = semGeral != null && semGeral >= 10;
+  blocos.push({ id: "chuva", ico: "🌧", titulo: "Chuva e veranico", alerta: alertaSeca,
+    resumo: [ch.length ? (mm > 0 ? `${fmtN(mm)} mm em ${plural(diasChuva, "dia", "dias")}` : "não choveu") : "nenhuma chuva lançada no período",
+      semGeral != null && semGeral > 0 ? `${alertaSeca ? "⚠ " : ""}${plural(semGeral, "dia", "dias")} sem chuva (última ${dd(ultGeral)})` : ""].filter(Boolean).join(" · "),
+    linhas: linhasChuva });
+  // ---------- execuções ----------
+  const execs = [];   // {a, tid, dia, ha}
+  for (const a of d.apls || []) for (const [tid, ex] of Object.entries(a.execucoes || {})) {
+    if (!ex) continue;
+    if (Array.isArray(ex.etapas) && ex.etapas.length) { for (const e of ex.etapas) if (e && e.inicio) execs.push({ a, tid, dia: e.inicio, ha: num(e.areaHa) }); }
+    else if (ex.data) { const t = talhoes.find((x) => x.id === tid); execs.push({ a, tid, dia: diaDe(ex.data), ha: num(ex.areaExecutada) || (t ? areaAplicada(a, t) : 0) }); }
+  }
+  const pend = (d.apls || []).filter((a) => !a.prevista && (a.talhaoIds || []).some((tid) => !(a.execucoes || {})[tid]));
+  const faltaEm = (a) => (a.talhaoIds || []).filter((tid) => !(a.execucoes || {})[tid]);
+  const atrasoDe = (a) => (a.dataRecomendada ? Math.max(0, diasEntreISO(String(a.dataRecomendada).slice(0, 10), hoje)) : 0);
+  const ehPulv = (a) => moduloDe(a) === "pulverizacao";
+  let fung = [];
+  try { fung = resumoFungicidas(f, d.apls || [], d.lavoura || [], hoje).filter((x) => !x.encerrado); } catch (e) {}
   if (op.operacoes !== false) {
-    // operações feitas no período (plantio em etapas: cada etapa pelo dia em que começou)
+    // ---------- cada talhão ----------
+    const centros = d.kml ? centroidesDosTalhoes(d.kml, talhoes) : [];
+    const pluvCoord = pluvs.filter((p) => coordOk(p.lat) && coordOk(p.lng));
+    const pluvDoTalhao = (tid) => {
+      const c = centros.find((x) => x.id === tid); if (!c || !pluvCoord.length) return null;
+      return pluvCoord.map((p) => ({ p, d2: (p.lat - c.lat) ** 2 + (p.lng - c.lng) ** 2 })).sort((x, y) => x.d2 - y.d2)[0].p;
+    };
+    const comLavoura = talhoes.filter((t) => (d.lavoura || []).some((l) => l.talhaoId === t.id && (l.dataEmergencia || l.dataPlantio)));
+    const tabela = (comLavoura.length ? comLavoura : talhoes).map((t) => {
+      const lv = (d.lavoura || []).find((l) => l.talhaoId === t.id) || {};
+      const dae = lv.dataEmergencia && lv.dataEmergencia <= hoje ? diasEntreISO(lv.dataEmergencia, hoje) : null;
+      const pv = pluvDoTalhao(t.id);
+      const dch = pv ? chuvas.filter((c) => c.pluviometroId === pv.id) : chuvas;
+      const mmT = pv ? Math.round(dch.filter((c) => noPer(c.data)).reduce((s2, c) => s2 + num(c.mm), 0) * 10) / 10 : mm;
+      const sem = diasSem(ultimaChuva(dch));
+      const ultPulv = execs.filter((x) => x.tid === t.id && ehPulv(x.a) && x.dia <= hoje).map((x) => x.dia).sort().pop() || null;
+      const pendT = pend.filter((a) => ehPulv(a) && faltaEm(a).includes(t.id));
+      const atrasoT = pendT.reduce((m, a) => Math.max(m, atrasoDe(a)), 0);
+      const fg = fung.find((x) => x.t && x.t.id === t.id);
+      const fungTxt = fg ? (fg.status === "vencida" ? "vencida" : fg.status === "proxima" ? "vence logo" : "") : "";
+      const ok = !pendT.some((a) => atrasoDe(a) >= 3) && fungTxt !== "vencida";
+      return { t, cultura: lv.cultura || t.cultura || "", dae, pluv: pv ? pv.nome : "", mm: mmT, sem, ultPulv, diasPulv: ultPulv ? diasEntreISO(ultPulv, hoje) : null, pend: pendT.length, atraso: atrasoT, fung: fungTxt, ok };
+    });
+    if (tabela.length) {
+      const atrasados = tabela.filter((r) => !r.ok);
+      blocos.push({ id: "talhoes", ico: "🌱", titulo: "Talhões", alerta: atrasados.length > 0, resumo: atrasados.length ? `${plural(atrasados.length, "talhão pede", "talhões pedem")} atenção (pulverização atrasada ou fungicida vencida)` : "pulverizações em dia em todos",
+        tabela, linhas: tabela.map((r) => `${r.ok ? "✅" : "⚠"} ${r.t.nome}${r.cultura ? ` (${r.cultura}${r.dae != null ? ` ${r.dae} DAE` : ""})` : ""}: ${fmtN(r.mm)} mm${r.sem != null ? ` · ${r.sem} d sem chuva` : ""} · últ. pulv. ${r.ultPulv ? `${dd(r.ultPulv)} (${r.diasPulv} d)` : "—"}${r.pend ? ` · ${r.pend} pendente${r.pend === 1 ? "" : "s"}${r.atraso ? ` há ${r.atraso} d` : ""}` : ""}${r.fung ? ` · fungicida ${r.fung}` : ""}`) });
+    }
+    // ---------- pulverizações ----------
+    const pendP = pend.filter(ehPulv).sort((a, b) => atrasoDe(b) - atrasoDe(a));
+    const atrasadas = pendP.filter((a) => atrasoDe(a) >= 3);
+    const feitasP = execs.filter((x) => ehPulv(x.a) && noPer(x.dia));
+    const haP = Math.round(feitasP.reduce((s2, x) => s2 + x.ha, 0) * 10) / 10;
+    const fv = fung.filter((x) => x.status === "vencida").map((x) => x.t.nome);
+    blocos.push({ id: "pulv", ico: "🚿", titulo: "Pulverizações", alerta: atrasadas.length > 0 || fv.length > 0,
+      resumo: [atrasadas.length ? `⚠ ${plural(atrasadas.length, "atrasada", "atrasadas")}` : pendP.length ? "em dia" : "em dia, nada pendente", haP > 0 ? `${fmtN(haP)} ha feitos no período` : "nenhuma feita no período"].join(" · "),
+      linhas: [...pendP.slice(0, 8).map((a) => `${atrasoDe(a) >= 3 ? "⚠ " : ""}${a.tipo || "Pulverização"}${a.alvo ? ` · ${a.alvo}` : ""} — ${faltaEm(a).map(nomeTal).filter(Boolean).join(", ")}${a.dataRecomendada ? ` · recomendada ${dd(String(a.dataRecomendada).slice(0, 10))} (${atrasoDe(a)} d)` : ""}`),
+        ...(fv.length ? [`⚠ Fungicida vencida: ${fv.join(", ")}`] : [])] });
+    // ---------- outras operações feitas ----------
     const porMod = {};
-    for (const a of d.apls || []) for (const [tid, ex] of Object.entries(a.execucoes || {})) {
-      if (!ex) continue;
-      let ha = 0, ok = false;
-      if (Array.isArray(ex.etapas) && ex.etapas.length) { for (const e of ex.etapas) if (noPer(e.inicio)) { ok = true; ha += num(e.areaHa); } }
-      else if (noPer(diaDe(ex.data))) { ok = true; const t = (f.talhoes || []).find((x) => x.id === tid); ha = num(ex.areaExecutada) || (t ? areaAplicada(a, t) : 0); }
-      if (!ok) continue;
-      const m = moduloDe(a);
-      const g = porMod[m] || (porMod[m] = { ha: 0, talhoes: [], produtos: [] });
-      g.ha += ha; const nt = nomeTal(tid); if (nt && !g.talhoes.includes(nt)) g.talhoes.push(nt);
-      for (const p of a.produtos || []) if (p && p.nome && !g.produtos.includes(p.nome)) g.produtos.push(p.nome);
-    }
-    const linhasOp = Object.entries(porMod).map(([m, g]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${fmtN(Math.round(g.ha * 10) / 10)} ha — ${g.talhoes.join(", ")}${g.produtos.length ? ` (${g.produtos.slice(0, 5).join(", ")}${g.produtos.length > 5 ? "…" : ""})` : ""}`);
-    const haTot = Object.values(porMod).reduce((s2, g) => s2 + g.ha, 0);
-    blocos.push({ id: "feito", ico: "✅", titulo: "Operações feitas", resumo: linhasOp.length ? `${fmtN(Math.round(haTot * 10) / 10)} ha no total` : "nenhuma operação lançada", linhas: linhasOp });
-    // o que ainda falta executar
-    const pend = (d.apls || []).filter((a) => !a.prevista && (a.talhaoIds || []).some((tid) => !(a.execucoes || {})[tid]));
-    if (pend.length) {
-      const pm = {}; for (const a of pend) { const m = moduloDe(a); (pm[m] = pm[m] || []).push(a); }
-      const maisAntiga = pend.map((a) => a.dataRecomendada || "").filter(Boolean).sort()[0];
-      blocos.push({ id: "falta", ico: "⏳", titulo: "Falta executar", resumo: `${pend.length} recomendaç${pend.length === 1 ? "ão" : "ões"}${maisAntiga ? ` · a mais antiga de ${fmtD(maisAntiga)}` : ""}`,
-        linhas: Object.entries(pm).map(([m, l]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${l.length} — ${Array.from(new Set(l.flatMap((a) => (a.talhaoIds || []).filter((tid) => !(a.execucoes || {})[tid]).map(nomeTal)).filter(Boolean))).join(", ")}`) });
-    }
-    // fungicida e pragas
-    try {
-      const fung = resumoFungicidas(f, d.apls || [], d.lavoura || [], ate).filter((x) => !x.encerrado && (x.status === "vencida" || x.status === "proxima"));
-      if (fung.length) blocos.push({ id: "fung", ico: "🛡", titulo: "Fungicida", resumo: fung.some((x) => x.status === "vencida") ? "aplicação vencida" : "vence nos próximos dias", linhas: fung.map((x) => `${x.t.nome}: ${x.status === "vencida" ? "vencida" : "vence em breve"}`) });
-    } catch (e) {}
+    for (const x of execs) { if (ehPulv(x.a) || !noPer(x.dia)) continue; const m = moduloDe(x.a); const g = porMod[m] || (porMod[m] = { ha: 0, talhoes: [] }); g.ha += x.ha; const nt = nomeTal(x.tid); if (nt && !g.talhoes.includes(nt)) g.talhoes.push(nt); }
+    const lo = Object.entries(porMod).map(([m, g]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${fmtN(Math.round(g.ha * 10) / 10)} ha — ${g.talhoes.join(", ")}`);
+    if (lo.length) blocos.push({ id: "outras", ico: "✅", titulo: "Outras operações feitas", resumo: plural(lo.length, "tipo", "tipos"), linhas: lo });
+  }
+  // ---------- diesel ----------
+  if (op.maquinas) {
+    const comb = d.combustivel || [];
+    const tanques = comb.filter((c) => c.tipo === "tanque");
+    const ent = comb.filter((c) => c.tipo === "entrada"), abs = comb.filter((c) => c.tipo === "abastecimento"), tr = comb.filter((c) => c.tipo === "transferencia");
+    const saldoT = (id) => ent.filter((c) => (c.tanqueId || null) === id).reduce((s2, c) => s2 + num(c.litros), 0) - abs.filter((c) => (c.tanqueId || null) === id).reduce((s2, c) => s2 + num(c.litros), 0)
+      + tr.filter((c) => (c.paraTanqueId || null) === id).reduce((s2, c) => s2 + num(c.litros), 0) - tr.filter((c) => (c.deTanqueId || null) === id).reduce((s2, c) => s2 + num(c.litros), 0);
+    const saldo = Math.round(ent.reduce((s2, c) => s2 + num(c.litros), 0) - abs.reduce((s2, c) => s2 + num(c.litros), 0));
+    const gasto = abs.filter((c) => noPer(c.data)).reduce((s2, c) => s2 + num(c.litros), 0);
+    const nDias = Math.max(1, diasEntreISO(de, ate) + 1);
+    const daPara = gasto > 0 && saldo > 0 ? Math.floor(saldo / (gasto / nDias)) : null;
+    if (ent.length || abs.length) blocos.push({ id: "diesel", ico: "⛽", titulo: "Diesel", alerta: saldo <= 0 || (daPara != null && daPara < 7),
+      resumo: [`${fmtN(Math.max(0, saldo))} L nos tanques`, gasto > 0 ? `gastou ${fmtN(Math.round(gasto))} L no período` : "", daPara != null ? `${daPara < 7 ? "⚠ " : ""}dá para uns ${plural(daPara, "dia", "dias")}` : ""].filter(Boolean).join(" · "),
+      linhas: tanques.length > 1 ? tanques.map((t) => `${t.nome}: ${fmtN(Math.round(saldoT(t.id)))} L`) : [] });
+  }
+  // ---------- contas ----------
+  if (op.financeiro) {
+    const r = resumoFinanceiroSemana(d.notas || [], d.custos || [], hoje, 7);
+    blocos.push({ id: "contas", ico: "💸", titulo: "Contas a pagar", alerta: r.vencidas.length > 0,
+      resumo: r.vencidas.length || r.semana.length ? [r.semana.length ? `${fmtMoeda(r.totalSemana)} nos próximos 7 dias (${r.semana.length})` : "nada nos próximos 7 dias", r.vencidas.length ? `⚠ ${fmtMoeda(r.totalVencidas)} vencido (${r.vencidas.length})` : ""].filter(Boolean).join(" · ") : "nada para pagar nos próximos 7 dias",
+      linhas: [...r.vencidas.slice(0, 4).map((x) => `⚠ Venceu ${dd(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`), ...r.semana.slice(0, 8).map((x) => `${dd(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`)] });
+  }
+  // ---------- máquinas ----------
+  if (op.maquinas) {
+    const ab = problemasAbertos(d.checklists || []);
+    const dm = { checklists: d.checklists, combustivel: d.combustivel, manutencoes: d.manutencoes };
+    const venc = (d.maquinas || []).filter((m) => revisaoDaMaquina(m.id, dm, hoje).vencida).map(rotuloMaquina);
+    const lm = [...(venc.length ? [`Troca/revisão vencida: ${venc.join(", ")}`] : []), ...ab.map((p) => `${p.maquinaNome}: ${p.nome}${p.obs.length ? ` (${p.obs[p.obs.length - 1]})` : ""}`)];
+    if (lm.length) blocos.push({ id: "maquinas", ico: "🚜", titulo: "Máquinas", alerta: true, resumo: [venc.length ? `${venc.length} troca vencida` : "", ab.length ? `${plural(ab.length, "problema", "problemas")} em aberto` : ""].filter(Boolean).join(" · "), linhas: lm });
+  }
+  if (op.operacoes !== false) {
     const mons = (d.visitas || []).filter((v) => v.ehMonitoramento && noPer(String(v.data || "").slice(0, 10)));
     const acima = mons.map((m) => ({ m, l: pragasAcima(f, m) })).filter((x) => x.l.length);
-    if (mons.length) blocos.push({ id: "pragas", ico: "🐛", titulo: "Monitoramento", resumo: `${mons.length} monitoramento${mons.length === 1 ? "" : "s"}${acima.length ? ` · ${acima.length} acima do nível` : " · nada acima do nível"}`,
+    if (mons.length) blocos.push({ id: "pragas", ico: "🐛", titulo: "Monitoramento", alerta: acima.length > 0, resumo: `${plural(mons.length, "monitoramento", "monitoramentos")}${acima.length ? ` · ⚠ ${acima.length} acima do nível` : " · nada acima do nível"}`,
       linhas: acima.map((x) => `${x.m.talhaoNome}: ${x.l.map((a) => `${a.nome} ${fmtN(a.valor)}${a.unidade}`).join(", ")}`) });
-    // colheita
     const cargas = (d.colheitas || []).filter((c) => c.tipo === "carga" && noPer(c.data));
     if (cargas.length) {
       const pc = {}; for (const c of cargas) { const k = c.cultura || "grão"; pc[k] = (pc[k] || 0) + num(c.pesoDescarga || c.pesoKg); }
-      blocos.push({ id: "colheita", ico: "🌾", titulo: "Colheita", resumo: `${cargas.length} carga${cargas.length === 1 ? "" : "s"}`, linhas: Object.entries(pc).map(([k, kg]) => `${k}: ${fmtN(Math.round(kg / 60))} sacas (${fmtN(Math.round(kg))} kg)`) });
+      blocos.push({ id: "colheita", ico: "🌾", titulo: "Colheita", resumo: plural(cargas.length, "carga", "cargas"), linhas: Object.entries(pc).map(([k, kg]) => `${k}: ${fmtN(Math.round(kg / 60))} sacas (${fmtN(Math.round(kg))} kg)`) });
     }
   }
-  if (op.maquinas) {
-    const lit = (d.combustivel || []).filter((c) => c.tipo === "abastecimento" && noPer(c.data)).reduce((s2, c) => s2 + num(c.litros), 0);
-    const ab = problemasAbertos(d.checklists || []);
-    const dm = { checklists: d.checklists, combustivel: d.combustivel, manutencoes: d.manutencoes };
-    const venc = (d.maquinas || []).filter((m) => revisaoDaMaquina(m.id, dm, ate).vencida).map(rotuloMaquina);
-    const linhasM = [...(venc.length ? [`Troca/revisão vencida: ${venc.join(", ")}`] : []), ...ab.map((p) => `${p.maquinaNome}: ${p.nome}${p.obs.length ? ` (${p.obs[p.obs.length - 1]})` : ""}`)];
-    if (lit > 0 || linhasM.length) blocos.push({ id: "maquinas", ico: "🚜", titulo: "Máquinas", resumo: [lit > 0 ? `${fmtN(Math.round(lit))} L de diesel` : "", ab.length ? `${ab.length} problema${ab.length === 1 ? "" : "s"} em aberto` : ""].filter(Boolean).join(" · ") || "troca vencida", linhas: linhasM });
-  }
-  if (op.financeiro) {
-    const r = resumoFinanceiroSemana(d.notas || [], d.custos || [], op.hoje || diaLocal(), 7);
-    if (r.vencidas.length || r.semana.length) blocos.push({ id: "contas", ico: "💸", titulo: "Contas", resumo: [r.vencidas.length ? `${fmtMoeda(r.totalVencidas)} vencido` : "", r.semana.length ? `${fmtMoeda(r.totalSemana)} a pagar em 7 dias` : ""].filter(Boolean).join(" · "),
-      linhas: [...r.vencidas.slice(0, 4).map((x) => `Vencida ${fmtD(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`), ...r.semana.slice(0, 5).map((x) => `${fmtD(x.vencimento)}: ${x.nome} ${fmtMoeda(x.valor)}`)] });
-  }
   const periodo = de === ate ? fmtD(de) : `${fmtD(de).slice(0, 5)} a ${fmtD(ate)}`;
-  const texto = [`*Resumo da semana — ${f.nome || "fazenda"}*`, `_${periodo}_`, "",
-    ...blocos.flatMap((b) => [`${b.ico} *${b.titulo}:* ${b.resumo}`, ...b.linhas.map((l) => `   • ${l}`)]), "", `_Gerado pelo ${typeof MARCA_VENDA !== "undefined" && MARCA_VENDA ? "GerenteAgro" : "AgroCR Campo"}_`].join("\n");
+  const texto = [`*Resumo da semana — ${f.nome || "fazenda"}*`, `_${periodo}_`,
+    ...blocos.flatMap((b) => ["", `${b.ico} *${b.titulo}:* ${b.resumo}`, ...b.linhas.map((l) => `   • ${l}`)]), "", `_Gerado pelo ${typeof MARCA_VENDA !== "undefined" && MARCA_VENDA ? "GerenteAgro" : "AgroCR Campo"}_`].join("\n");
   return { blocos, texto, periodo };
 }
 
@@ -9232,9 +9295,25 @@ function ResumoSemana({ dados, opcoes, onFechar }) {
           <div className="titulo" style={{ fontWeight: 900, color: C.navy, fontSize: 18 }}>Resumo da semana — {nomeF}</div>
           <div style={{ fontSize: 13, color: C.cinza, marginBottom: 8 }}>{r.periodo}</div>
           {r.blocos.map((b) => (
-            <div key={b.id} style={{ borderTop: `1px solid ${C.fundo}`, padding: "8px 0" }}>
-              <div style={{ fontSize: 14.5, color: C.navyEscuro }}><span style={{ marginRight: 6 }}>{b.ico}</span><b style={{ color: C.navy }}>{b.titulo}:</b> {b.resumo}</div>
-              {b.linhas.map((l, i) => <div key={i} style={{ fontSize: 13, color: C.navyEscuro, marginLeft: 26, marginTop: 2 }}>• {l}</div>)}
+            <div key={b.id} style={{ borderTop: `1px solid ${C.fundo}`, padding: "9px 0" }}>
+              <div style={{ fontSize: 14.5, color: C.navyEscuro }}><span style={{ marginRight: 6 }}>{b.ico}</span><b style={{ color: b.alerta ? C.vermelho : C.navy }}>{b.titulo}:</b> {b.resumo}</div>
+              {b.tabela ? (
+                <div style={{ overflowX: "auto", marginTop: 6 }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>
+                    <thead><tr style={{ background: C.fundo, color: C.navy }}>{["Talhão", "Chuva", "Sem chuva", "Últ. pulverização", "Pendente", "Fungicida"].map((h) => <th key={h} style={{ textAlign: "left", padding: "5px 6px", fontWeight: 800, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                    <tbody>{b.tabela.map((x) => (
+                      <tr key={x.t.id} style={{ borderTop: `1px solid ${C.fundo}` }}>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap" }}><b style={{ color: x.ok ? C.navy : C.vermelho }}>{x.ok ? "" : "⚠ "}{x.t.nome}</b><div style={{ fontSize: 11, color: C.cinza }}>{x.cultura}{x.dae != null ? ` · ${x.dae} DAE` : ""}</div></td>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap" }}>{fmtN(x.mm)} mm</td>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap", color: x.sem >= 10 ? C.vermelho : C.navyEscuro, fontWeight: x.sem >= 10 ? 800 : 400 }}>{x.sem != null ? `${x.sem} d` : "—"}</td>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap" }}>{x.ultPulv ? `${fmtD(x.ultPulv).slice(0, 5)} (${x.diasPulv} d)` : "—"}</td>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap", color: x.atraso >= 3 ? C.vermelho : C.navyEscuro }}>{x.pend ? `${x.pend}${x.atraso ? ` · ${x.atraso} d` : ""}` : "—"}</td>
+                        <td style={{ padding: "5px 6px", whiteSpace: "nowrap", color: x.fung === "vencida" ? C.vermelho : C.navyEscuro }}>{x.fung || "—"}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              ) : b.linhas.map((l, i) => <div key={i} style={{ fontSize: 13, color: C.navyEscuro, marginLeft: 26, marginTop: 2 }}>• {l}</div>)}
             </div>
           ))}
         </div>

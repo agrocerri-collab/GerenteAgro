@@ -468,6 +468,92 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
   }
 });
 
+// ============================================================
+// Resumo da semana (Daniel 27/12/2026): toda SEGUNDA às 06:00 cada fazenda recebe no celular o
+// essencial — chuva e dias sem chover, pulverizações atrasadas, diesel no tanque e (para quem mexe
+// com dinheiro) as contas dos próximos 7 dias. Tocar abre o resumo completo no app (#s=resumo),
+// que monta por talhão e manda no WhatsApp. A consultoria recebe UM aviso com todas as fazendas.
+// ============================================================
+exports.resumoSemanal = onSchedule({ schedule: "every monday 06:00", timeZone: "America/Araguaina", timeoutSeconds: 540, memory: "512MiB" }, async () => {
+  const hoje = hojeNoTocantins();
+  const somar = (iso, n) => new Date(new Date(iso + "T12:00:00Z").getTime() + n * 86400000).toISOString().slice(0, 10);
+  const de7 = somar(hoje, -7), ate7 = somar(hoje, 6);
+  const fmtL = (v) => Math.round(v).toLocaleString("pt-BR");
+  const dinheiro = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+  const consultoria = await db.collection("usuarios").where("papel", "==", "consultoria").get();
+  const fazendas = await db.collection("fazendas").get();
+  const paraConsultoria = {};   // conta (GerenteAgro) ou "_" → linhas
+  for (const fz of fazendas.docs) {
+    const fazendaId = fz.id;
+    const dados = fz.data() || {};
+    if (!(dados.talhoes || []).length || dados.modelo || dados.arquivada) continue;
+    const nome = dados.nome || "a fazenda";
+    const base = db.collection("fazendas").doc(fazendaId);
+    try {
+      if (await jaAvisou(fazendaId, `resumo-${hoje}`)) continue;
+      const [chuvasQ, combQ, recsQ, execsQ, notasQ, custosQ] = await Promise.all(["chuvas", "combustivel", "recomendacoes", "execucoes", "notas", "custos"].map((c) => base.collection(c).get()));
+      const chuvas = chuvasQ.docs.map((d) => d.data());
+      // chuva da semana: média entre pluviômetros (igual ao app)
+      const porPluv = {};
+      for (const c of chuvas) if (c.data >= de7 && c.data < hoje) { const k = c.pluviometroId || c.local || "_"; porPluv[k] = (porPluv[k] || 0) + (Number(c.mm) || 0); }
+      const vs = Object.values(porPluv); const mm = vs.length ? Math.round((vs.reduce((a, b) => a + b, 0) / vs.length) * 10) / 10 : 0;
+      const ultima = chuvas.filter((c) => (Number(c.mm) || 0) > 0 && c.data && c.data <= hoje).map((c) => c.data).sort().pop();
+      const semChuva = ultima ? diasEntre(ultima, hoje) : null;
+      // pulverizações atrasadas: recomendação não prévia, há 3+ dias, com talhão sem execução
+      const execPorRec = {};
+      execsQ.forEach((d) => { const e = d.data(); if (e.recomendacaoId && e.talhaoId) (execPorRec[e.recomendacaoId] = execPorRec[e.recomendacaoId] || new Set()).add(e.talhaoId); });
+      let atrasadas = 0, pendentes = 0;
+      recsQ.forEach((d) => {
+        const r = d.data();
+        if (r.prevista || (r.modulo && r.modulo !== "pulverizacao")) return;
+        const falta = (r.talhaoIds || []).filter((tid) => !(execPorRec[d.id] || new Set()).has(tid));
+        if (!falta.length) return;
+        const dias = r.dataRecomendada ? diasEntre(String(r.dataRecomendada).slice(0, 10), hoje) : 0;
+        if (dias > 90) return;
+        pendentes++; if (dias >= 3) atrasadas++;
+      });
+      // diesel no tanque e gasto da semana
+      const comb = combQ.docs.map((d) => d.data());
+      const temDiesel = comb.some((c) => c.tipo === "entrada");
+      const saldo = comb.filter((c) => c.tipo === "entrada").reduce((s, c) => s + (Number(c.litros) || 0), 0) - comb.filter((c) => c.tipo === "abastecimento").reduce((s, c) => s + (Number(c.litros) || 0), 0);
+      const gasto = comb.filter((c) => c.tipo === "abastecimento" && c.data >= de7 && c.data < hoje).reduce((s, c) => s + (Number(c.litros) || 0), 0);
+      const daPara = gasto > 0 && saldo > 0 ? Math.floor(saldo / (gasto / 7)) : null;
+      // contas: vencem nos próximos 7 dias + vencidas (até 90 dias) sem baixa
+      const contas = [];
+      notasQ.forEach((d) => { const n = d.data(); if (!n.pago && n.vencimento) contas.push({ v: n.vencimento, valor: Number(n.valorTotal) || 0 }); });
+      custosQ.forEach((d) => { const c = d.data(); if (c.pago === false && c.vencimento && !c.ehBarter && !c.ehVenda) contas.push({ v: c.vencimento, valor: Number(c.valor) || 0 }); });
+      const semana = contas.filter((c) => c.v >= hoje && c.v <= ate7), vencidas = contas.filter((c) => c.v < hoje && diasEntre(c.v, hoje) <= 90);
+      const totS = semana.reduce((s, c) => s + c.valor, 0), totV = vencidas.reduce((s, c) => s + c.valor, 0);
+
+      const partes = [
+        `🌧 ${mm.toLocaleString("pt-BR")} mm na semana${semChuva != null && semChuva > 0 ? ` · ${semChuva >= 10 ? "⚠ " : ""}${semChuva} dias sem chuva` : ""}`,
+        atrasadas ? `🚿 ⚠ ${atrasadas} pulverizaç${atrasadas === 1 ? "ão atrasada" : "ões atrasadas"}` : pendentes ? `🚿 pulverizações em dia (${pendentes} a fazer)` : "🚿 pulverizações em dia",
+        temDiesel ? `⛽ ${fmtL(Math.max(0, saldo))} L no tanque${daPara != null ? ` (uns ${daPara} dias)` : ""}` : "",
+      ].filter(Boolean);
+      const dinheiroTxt = semana.length || vencidas.length ? `💸 ${dinheiro(totS)} a pagar em 7 dias${vencidas.length ? ` · ⚠ ${dinheiro(totV)} vencido` : ""}` : "💸 nada a pagar em 7 dias";
+      const daFazendaDocs = (await db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get()).docs.filter((d) => filtrarDestinatarios([d], dados.conta || null).length);
+      const ehFinanceiro = (d) => !/operador|monitor/i.test(String(d.data().funcao || "")) && !d.data().soPonto;
+      const abrir = destino(fazendaId, "resumo");
+      const titulo = `📋 Resumo da semana — ${nome}`;
+      await mandar(tokensDe(daFazendaDocs.filter(ehFinanceiro)), titulo, [...partes, dinheiroTxt].join("\n"), abrir);
+      await mandar(tokensDe(daFazendaDocs.filter((d) => !ehFinanceiro(d) && !d.data().soPonto)), titulo, partes.join("\n"), abrir);
+      // linha da fazenda no aviso único da consultoria (só o que pede atenção)
+      const alertas = [semChuva != null && semChuva >= 10 ? `${semChuva} d sem chuva` : "", atrasadas ? `${atrasadas} pulv. atrasada${atrasadas === 1 ? "" : "s"}` : "", temDiesel && (saldo <= 0 || (daPara != null && daPara < 7)) ? "diesel baixo" : "", vencidas.length ? "conta vencida" : ""].filter(Boolean);
+      const k = SO_AVISOS ? String(dados.conta || "_") : "_";
+      (paraConsultoria[k] = paraConsultoria[k] || []).push({ nome, alertas });
+    } catch (e) {
+      console.error("resumo semanal em " + nome + ":", e);
+    }
+  }
+  // consultoria: um aviso só, com as fazendas que pedem atenção
+  for (const [conta, lista] of Object.entries(paraConsultoria)) {
+    const docs = consultoria.docs.filter((d) => { const u = d.data() || {}; if (SO_AVISOS && (ehDono(d.id, u) || String(u.conta || "") !== conta)) return false; return true; });
+    const atencao = lista.filter((x) => x.alertas.length);
+    await mandar(tokensDe(docs), `📋 Resumo da semana — ${lista.length} fazenda${lista.length === 1 ? "" : "s"}`,
+      atencao.length ? `Pedem atenção: ${atencao.slice(0, 6).map((x) => `${x.nome} (${x.alertas.join(", ")})`).join(" · ")}${atencao.length > 6 ? ` · +${atencao.length - 6}` : ""}. Abra cada fazenda → Hoje → Resumo da semana.` : "Tudo em dia nas fazendas. Abra cada fazenda → Hoje → Resumo da semana para mandar ao produtor.");
+  }
+});
+
 // Teste de aviso: a pessoa toca em "Testar" no app, o app grava um
 // documento em usuarios/{uid}/testes, e este gatilho manda um aviso so
 // para os aparelhos DELA. Prova na hora se o celular esta recebendo.

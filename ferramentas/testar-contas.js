@@ -1912,27 +1912,29 @@ teste("máquinas num ciclo: problema fica aberto até resolver (repetido conta v
     && ch.length === 1 && l.horas === 20 && l.diesel === 600 && l.pecas === 100 && l.servicos === 500 && l.total === 1200 && l.porHora === 60 && l.litrosHora === 5;
 });
 
-teste("resumo da semana: chuva média, operações por módulo (etapas pelo início), falta executar, colheita em sacas, máquinas e contas só quando pedido", () => {
+teste("resumo da semana: chuva e veranico, talhões (chuva, sem chuva, últ. pulverização, pendente atrasada), pulverizações, diesel nos tanques, contas", () => {
   const fazenda = { id: "f", nome: "Santa Rita", talhoes: [{ id: "t1", nome: "T1", areaHa: 100 }, { id: "t2", nome: "T2", areaHa: 50 }] };
   const d = { fazenda,
-    chuvas: [{ data: "2026-12-15", mm: 20, pluviometroId: "a" }, { data: "2026-12-15", mm: 10, pluviometroId: "b" }, { data: "2026-12-17", mm: 10, pluviometroId: "a" }, { data: "2026-12-10", mm: 99, pluviometroId: "a" }],
+    chuvas: [{ data: "2026-12-15", mm: 20, pluviometroId: "a" }, { data: "2026-12-15", mm: 10, pluviometroId: "b" }, { data: "2026-12-10", mm: 99, pluviometroId: "a" }],
     apls: [
-      { id: "a1", modulo: "pulverizacao", talhaoIds: ["t1", "t2"], produtos: [{ nome: "Fox" }], execucoes: { t1: { data: "2026-12-16T13:00:00.000Z" } } },
-      { id: "a2", modulo: "plantio", talhaoIds: ["t2"], produtos: [{ nome: "Soja X" }], execucoes: { t2: { etapas: [{ inicio: "2026-12-10", areaHa: 20 }, { inicio: "2026-12-18", areaHa: 30 }] } } },
+      { id: "a1", modulo: "pulverizacao", tipo: "Inseticida", talhaoIds: ["t1", "t2"], dataRecomendada: "2026-12-16", produtos: [{ nome: "Fox" }], execucoes: { t1: { data: "2026-12-17T13:00:00.000Z" } } },
+      { id: "a2", modulo: "plantio", talhaoIds: ["t2"], execucoes: { t2: { etapas: [{ inicio: "2026-12-10", areaHa: 20 }, { inicio: "2026-12-18", areaHa: 30 }] } } },
     ],
-    colheitas: [{ tipo: "carga", cultura: "soja", data: "2026-12-19", pesoDescarga: 30000 }],
-    combustivel: [{ tipo: "abastecimento", maquinaId: "m", litros: 200, data: "2026-12-16" }], checklists: [], manutencoes: [], maquinas: [{ id: "m", tipo: "Trator", nome: "JD" }],
-    notas: [{ id: "n", emitente: "Revenda", vencimento: "2026-12-26", valorTotal: 1000 }], custos: [], lavoura: [], visitas: [] };
+    lavoura: [{ talhaoId: "t1", cultura: "Soja", dataEmergencia: "2026-11-27" }, { talhaoId: "t2", cultura: "Soja", dataPlantio: "2026-12-10" }],
+    colheitas: [], combustivel: [{ tipo: "entrada", litros: 3000, data: "2026-12-01" }, { tipo: "abastecimento", maquinaId: "m", litros: 700, data: "2026-12-16" }], checklists: [], manutencoes: [], maquinas: [],
+    notas: [{ id: "n", emitente: "Revenda", vencimento: "2026-12-26", valorTotal: 1000 }], custos: [], visitas: [] };
   const p = C.periodoResumo("passada", "2026-12-22");
   const r = C.resumoDaSemana(d, p.de, p.ate, { maquinas: true, financeiro: true, hoje: "2026-12-22" });
-  const r2 = C.resumoDaSemana(d, p.de, p.ate, {});
   const b = (id) => r.blocos.find((x) => x.id === id);
-  return p.de === "2026-12-14" && p.ate === "2026-12-20"
-    && b("chuva").resumo === "20 mm em 2 dias"
-    && b("feito").linhas.length === 2 && b("feito").resumo.startsWith("130 ha") && b("feito").linhas.some((l) => l.includes("T1") && l.includes("Fox"))
-    && b("falta").resumo.startsWith("1 recomendação") && b("colheita").linhas[0].startsWith("soja: 500 sacas")
-    && b("maquinas").resumo.startsWith("200 L") && b("contas").resumo.includes("a pagar em 7 dias")
-    && !r2.blocos.some((x) => x.id === "maquinas" || x.id === "contas") && r.texto.startsWith("*Resumo da semana — Santa Rita*");
+  const tb = b("talhoes").tabela, t1 = tb.find((x) => x.t.id === "t1"), t2 = tb.find((x) => x.t.id === "t2");
+  return b("chuva").resumo === "15 mm em 1 dia · 7 dias sem chuva (última 15/12)"
+    && t1.dae === 25 && t1.ultPulv === "2026-12-17" && t1.diasPulv === 5 && t1.pend === 0 && t1.ok
+    && t2.pend === 1 && t2.atraso === 6 && !t2.ok && t2.sem === 7
+    && b("pulv").alerta && b("pulv").resumo.startsWith("⚠ 1 atrasada") && b("pulv").linhas[0].includes("T2")
+    && b("outras").linhas[0].includes("30 ha")
+    && b("diesel").resumo.startsWith("2.300 L nos tanques") && b("diesel").resumo.includes("dá para uns 23 dias")
+    && b("contas").resumo.startsWith("R$")
+    && r.texto.includes("🌱 *Talhões:*");
 });
 
 teste("agenda do monitoramento: 1º até 5 DAE (estande); depois soja a cada 10 e algodão a cada 7", () => {
