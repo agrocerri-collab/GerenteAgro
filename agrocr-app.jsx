@@ -1241,13 +1241,30 @@ const saldoDe = (linha) => linha.comprado - linha.usado + linha.ajuste;
 // é a partir daqui que a população vira quantidade de bag no estoque.
 const SEMENTES_POR_BAG = 5000000;
 const OPCOES_SEMENTES_BAG = [5000000, 4000000];   // bags mais comuns: 5 milhões (90% dos materiais) e 4 milhões
+// Semente depende da cultura e de como foi comprada (Daniel 27/12/2026: "mandioca é unidade, é uma maniva, não é bag"):
+// bag (soja: 5 milhões de sementes), saco (milho: 60 mil sementes), unidade (mandioca: 1 maniva) ou kg (pelo PMS).
+// Embalagem contada (bag/saco/unidade): dose = população ÷ sementes da embalagem. kg: população × PMS ÷ 1.000.000.
+const UN_SEMENTE = ["bag", "sc", "un", "kg"];
+const unSementeDe = (u) => (UN_SEMENTE.includes(u) ? u : "bag");
+const SEMENTES_EMBALAGEM = { bag: SEMENTES_POR_BAG, sc: 60000, un: 1 };
+const porEmbalagemPadrao = (un) => SEMENTES_EMBALAGEM[unSementeDe(un)] || SEMENTES_POR_BAG;
+const OPCOES_POR_EMBALAGEM = { bag: OPCOES_SEMENTES_BAG, sc: [60000], un: [1] };
+const NOME_EMBALAGEM = { bag: "bag", sc: "saco", un: "unidade", kg: "kg" };
+const nomeEmbalagem = (un) => NOME_EMBALAGEM[un] || un || "bag";
+// o que se planta, pelo nome da cultura: mandioca planta maniva; o resto, semente
+const nomeSementeCultura = (cultura) => (/mandioca/i.test(String(cultura || "")) ? "manivas" : "sementes");
+// 5 milhões / 60 mil / 1
+const fmtQtdSementes = (q) => (num(q) >= 1e6 ? `${fmtN(num(q) / 1e6)} milhões` : num(q) >= 1000 ? `${fmtN(num(q) / 1000)} mil` : fmtN(num(q)));
 // bag informado no passo de semeadura do programa (sementes por bag); sem informar, o padrão de 5 milhões
 const bagDoPasso = (p) => (p && num(p.sementesPorBag) > 0 ? num(p.sementesPorBag) : SEMENTES_POR_BAG);
-// Informação da semente a partir das compras (prog) ou das linhas do estoque: sementes por bag e PMS (g/1000 sementes)
-function infoSementeDe(nome, fontes) {
+// Informação da semente a partir das compras (prog) ou das linhas do estoque: unidade, sementes por embalagem e PMS.
+// unPadrao: a unidade a supor quando a semente ainda não está em nenhuma lista (ex.: a da receita).
+function infoSementeDe(nome, fontes, unPadrao) {
   const k = chaveProduto(nome);
-  const l = (fontes || []).find((x) => x && chaveProduto(x.produto || x.nome) === k && (num(x.sementesPorBag) > 0 || num(x.pms) > 0));
-  return { porBag: l && num(l.sementesPorBag) > 0 ? num(l.sementesPorBag) : SEMENTES_POR_BAG, pms: l && num(l.pms) > 0 ? num(l.pms) : 0 };
+  const doNome = (fontes || []).filter((x) => x && chaveProduto(x.produto || x.nome) === k);
+  const l = doNome.find((x) => num(x.sementesPorBag) > 0 || num(x.pms) > 0) || doNome[0];
+  const un = unSementeDe(l ? (l.base || l.unidade) : unPadrao);
+  return { un, porBag: l && num(l.sementesPorBag) > 0 ? num(l.sementesPorBag) : porEmbalagemPadrao(un), pms: l && num(l.pms) > 0 ? num(l.pms) : 0 };
 }
 // Dose de semente por hectare: em bag (população ÷ sementes do bag) ou em kg (população × PMS g ÷ 1.000.000)
 // Várias variedades no mesmo talhão: cada uma cobre os hectares que o saldo dela dá na população pedida; a última
@@ -1257,7 +1274,7 @@ function planoDeVariedades(lista, populacao, areaHa) {
   if (!(A > 0) || !(pop > 0) || !(lista || []).length) return [];
   let resta = A; const out = [];
   lista.forEach((v, i) => {
-    const un = v.unidade === "kg" ? "kg" : "bag";
+    const un = unSementeDe(v.unidade);
     const popV = num(v.populacao) > 0 ? num(v.populacao) : pop;   // cada variedade pode ter a própria população
     const dose = doseSementePorHa(popV, un, { porBag: v.porBag, pms: v.pms });
     const ultima = i === lista.length - 1;
@@ -1277,7 +1294,7 @@ function variedadesPorTalhao(lista, populacao, talhoes, escolha) {
   const valida = (n) => !!n && lista.some((v) => v.nome && chaveProduto(v.nome) === chaveProduto(n));
   const nomeDe = (t) => { const e = (escolha || {})[t.id]; return valida(e) ? e : lista[0].nome; };
   return lista.map((v) => {
-    const un = v.unidade === "kg" ? "kg" : "bag";
+    const un = unSementeDe(v.unidade);
     const popV = num(v.populacao) > 0 ? num(v.populacao) : pop;
     const dose = doseSementePorHa(popV, un, { porBag: v.porBag, pms: v.pms });
     const meus = v.nome ? (talhoes || []).filter((t) => chaveProduto(nomeDe(t)) === chaveProduto(v.nome)) : [];
@@ -1307,7 +1324,7 @@ function fatiaDasVariedades(variedades, inicioHa, areaHa, tid) {
   }
   return out;
 }
-const doseSementePorHa = (pop, unidade, info) => { const i = info || {}; return unidade === "kg" ? (num(i.pms) > 0 ? num(pop) * num(i.pms) / 1e6 : 0) : num(pop) / (num(i.porBag) > 0 ? num(i.porBag) : SEMENTES_POR_BAG); };
+const doseSementePorHa = (pop, unidade, info) => { const i = info || {}; return unidade === "kg" ? (num(i.pms) > 0 ? num(pop) * num(i.pms) / 1e6 : 0) : num(pop) / (num(i.porBag) > 0 ? num(i.porBag) : porEmbalagemPadrao(unidade)); };
 const ehNomeDeSemente = (nome, categoria) => /^sementes?$/i.test(String(categoria || "")) || /semente/i.test(String(nome || ""));
 
 // ==================== MAPA: leitura de KML ====================
@@ -19025,12 +19042,12 @@ function consumoPorTalhao(fazenda, programas) {
           if (!x.nome) continue;
           if (p.modulo === "semeadura" && x.uso === "ts" && p.ts === "tsi") continue;
           let dose, un;
-          if (x.uso === "semente") { const pop = num(p.populacao) > 0 && num(p.populacao) < 1000 ? num(p.populacao) * 1000 : num(p.populacao); dose = pop / bagDoPasso(p); un = "bag"; }
+          if (x.uso === "semente") { const pop = num(p.populacao) > 0 && num(p.populacao) < 1000 ? num(p.populacao) * 1000 : num(p.populacao); un = unSementeDe(x.unidade); dose = un === "kg" ? num(x.dose) : pop / (un === "bag" ? bagDoPasso(p) : porEmbalagemPadrao(un)); }
           else { dose = num(x.dose); un = x.unidade; }
           if (!(dose > 0)) continue;
           const { v, base } = normalizar(dose * area, un);
           const k = chaveProduto(x.nome);
-          if (!m[k]) m[k] = { nome: x.nome, base, qtd: 0, passos: 0, catPasso: x.categoria || categoriaDoUso(x.uso) || categoriaDoTipo(p.tipo), sementesPorBag: x.uso === "semente" ? bagDoPasso(p) : null };
+          if (!m[k]) m[k] = { nome: x.nome, base, qtd: 0, passos: 0, catPasso: x.categoria || categoriaDoUso(x.uso) || categoriaDoTipo(p.tipo), sementesPorBag: x.uso === "semente" && unSementeDe(x.unidade) !== "kg" ? (unSementeDe(x.unidade) === "bag" ? bagDoPasso(p) : porEmbalagemPadrao(x.unidade)) : null };
           m[k].qtd += v; m[k].passos++;
         }
         unidade.produtos = Object.values(m).sort((a, b) => a.nome.localeCompare(b.nome));
@@ -19089,7 +19106,7 @@ function SecaoPlanoCompras({ fazenda, estoque, custos, fornecedores, lavoura, sa
     // substitui tudo o que veio do programa antes (de qualquer talhão/cultura) — a soma nova é a completa
     const antigos = ((plano && plano.itens) || []).filter((it) => it.origem !== "programa");
     const novos = faltando.map((n) => ({ id: idNovo(), ciclo: n.ciclo, cultura: n.cultura, origem: "programa", produto: n.nome, ativo: n.ativo || null, categoria: n.categoria || "Outro", unidade: n.base || "un", dose: null, area: null, qtd: Math.round(n.total * 100) / 100, preco: null, talhaoIds: null,
-      sementesPorBag: n.base === "bag" && n.sementesPorBag ? n.sementesPorBag : null,
+      sementesPorBag: ["bag", "sc", "un"].includes(n.base) && n.sementesPorBag ? n.sementesPorBag : null,
       obs: `Programa de ${n.cultura} (${n.ciclo.toLowerCase()}) · ${n.talhoes.join(", ")}` }));
     const doc = plano ? { ...plano, itens: [...antigos, ...novos], quem: (usuario && usuario.nomeUsuario) || "" }
       : { id: idNovo(), ehPlanoCompras: true, ciclo: "Ambas", itens: novos, data: hojeISO(), quem: (usuario && usuario.nomeUsuario) || "" };
@@ -19491,10 +19508,14 @@ function ModalItemPlanoCompra({ areaTotal, talhoes, categoriaInicial, aplicacoes
   // deles no campo de área (que continua editável para casos diferentes)
   const [selTalhoes, setSelTalhoes] = useState([]);
   // semente em bag: população ÷ sementes do bag = bag/ha (a dose vem daí, não se digita)
-  const [sementesPorBag, setSementesPorBag] = useState(num(i.sementesPorBag) > 0 ? num(i.sementesPorBag) : SEMENTES_POR_BAG);
+  const [sementesPorBag, setSementesPorBag] = useState(num(i.sementesPorBag) > 0 ? num(i.sementesPorBag) : porEmbalagemPadrao(i.unidade));
   const [populacao, setPopulacao] = useState(num(i.populacao) > 0 ? String(i.populacao) : "");
   const [espacamento, setEspacamento] = useState(num(i.espacamento) > 0 ? String(i.espacamento) : "");
-  const ehSementeBag = unidade === "bag" && (/^sementes?$/i.test(String(categoria || "")) || ehNomeDeSemente(produto));
+  // semente contada (bag, saco ou unidade/maniva): a dose vem da população; em kg segue digitada (pastagem, feijão…)
+  const ehSementeBag = ["bag", "sc", "un"].includes(unidade) && (/^sementes?$/i.test(String(categoria || "")) || ehNomeDeSemente(produto));
+  const nomeSemItem = nomeSementeCultura(i.cultura || ((talhoes || [])[0] || {}).cultura);
+  // trocou a embalagem (bag → saco → unidade): o tamanho padrão acompanha, se ainda era o padrão de outra
+  useEffect(() => { if (ehSementeBag && Object.values(SEMENTES_EMBALAGEM).includes(sementesPorBag) && sementesPorBag !== porEmbalagemPadrao(unidade)) setSementesPorBag(porEmbalagemPadrao(unidade)); }, [unidade]);
   const popN = num(populacao) > 0 && num(populacao) < 1000 ? num(populacao) * 1000 : num(populacao);
   const doseSem = ehSementeBag && popN > 0 && sementesPorBag > 0 ? popN / sementesPorBag : 0;
   function alternarTalhao(tid) {
@@ -19565,26 +19586,26 @@ function ModalItemPlanoCompra({ areaTotal, talhoes, categoriaInicial, aplicacoes
       {ehSementeBag && (
         <div style={{ background: C.verdeBg, borderRadius: 10, padding: "8px 10px", marginTop: 8 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5 }}>
-            <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📦 Bag de</span>
-            {OPCOES_SEMENTES_BAG.map((n) => <button key={n} onClick={() => { setSementesPorBag(n); limparSeCalculado(); }} style={{ padding: "5px 9px", borderRadius: 14, fontSize: 11.5, fontWeight: 800, background: sementesPorBag === n ? C.navy : "#fff", color: sementesPorBag === n ? "#fff" : C.navyEscuro, border: `1.5px solid ${sementesPorBag === n ? C.navy : C.borda}` }}>{fmtN(n / 1000000)} milhões</button>)}
-            <input type="number" inputMode="decimal" step="0.1" value={OPCOES_SEMENTES_BAG.includes(sementesPorBag) ? "" : String(sementesPorBag / 1000000)} onChange={(e) => { if (num(e.target.value) > 0) { setSementesPorBag(Math.round(num(e.target.value) * 1000000)); limparSeCalculado(); } }} placeholder="outro" style={{ width: 64, marginTop: 0, textAlign: "center" }} />
-            <span>milhões de sementes</span>
+            <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📦 {nomeEmbalagem(unidade)[0].toUpperCase() + nomeEmbalagem(unidade).slice(1)} com</span>
+            {(OPCOES_POR_EMBALAGEM[unidade] || []).map((n) => <button key={n} onClick={() => { setSementesPorBag(n); limparSeCalculado(); }} style={{ padding: "5px 9px", borderRadius: 14, fontSize: 11.5, fontWeight: 800, background: sementesPorBag === n ? C.navy : "#fff", color: sementesPorBag === n ? "#fff" : C.navyEscuro, border: `1.5px solid ${sementesPorBag === n ? C.navy : C.borda}` }}>{fmtQtdSementes(n)}</button>)}
+            <input type="number" inputMode="numeric" value={(OPCOES_POR_EMBALAGEM[unidade] || []).includes(sementesPorBag) ? "" : String(sementesPorBag)} onChange={(e) => { if (num(e.target.value) > 0) { setSementesPorBag(Math.round(num(e.target.value))); limparSeCalculado(); } }} placeholder="outro" style={{ width: 90, marginTop: 0, textAlign: "center" }} />
+            <span>{nomeSemItem}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 6 }}>
             <span style={{ fontWeight: 800, color: C.verdeEscuro }}>🌱 População</span>
-            <input type="number" inputMode="numeric" value={populacao} onChange={(e) => { setPopulacao(e.target.value); limparSeCalculado(); }} placeholder="ex.: 300000" style={{ width: 100, marginTop: 0, textAlign: "center" }} />
-            <span>sementes/ha</span>
+            <CampoPorArea value={populacao} onValor={(v) => { setPopulacao(v); limparSeCalculado(); }} placeholder={nomeSemItem === "manivas" ? "ex.: 12000" : "ex.: 300000"} style={{ width: 100, marginTop: 0, textAlign: "center" }} />
+            <span>{nomeSemItem}{porArea()}</span>
             <span style={{ fontWeight: 800, color: C.verdeEscuro, marginLeft: 6 }}>📏 Espaçamento</span>
             <input type="number" inputMode="decimal" value={espacamento} onChange={(e) => setEspacamento(e.target.value)} placeholder="ex.: 45" style={{ width: 64, marginTop: 0, textAlign: "center" }} />
-            <span>cm{popN > 0 && num(espacamento) > 0 ? <> → <b>{fmtN(Math.round(sementesPorMetro(popN, num(espacamento)) * 10) / 10)} sementes por metro</b></> : null}</span>
+            <span>cm{popN > 0 && num(espacamento) > 0 ? <> → <b>{fmtN(Math.round(sementesPorMetro(popN, num(espacamento)) * 10) / 10)} {nomeSemItem} por metro</b></> : null}</span>
           </div>
           <div style={{ fontSize: 12, color: C.navyEscuro, marginTop: 6, fontWeight: 700 }}>
-            {popN > 0 ? `${fmtN(popN / 1000)} mil ÷ ${fmtN(sementesPorBag / 1000000)} milhões = ${nPorArea(Math.round(doseSem * 10000) / 10000)} bag${porArea()}${num(area) > 0 ? ` → ${fmtN(Math.ceil(doseSem * num(area) * 10) / 10)} bags para ${fmtArea(num(area))}` : ""}` : "Informe a população e o app calcula os bags pela área."}
+            {popN > 0 ? `${fmtQtdSementes(popN)} ÷ ${fmtQtdSementes(sementesPorBag)} = ${nPorArea(Math.round(doseSem * 10000) / 10000)} ${unidade}${porArea()}${num(area) > 0 ? ` → ${fmtN(Math.ceil(doseSem * num(area) * 10) / 10)} ${unidade} para ${fmtArea(num(area))}` : ""}` : `Informe a população e o app calcula a quantidade (${nomeEmbalagem(unidade)}) pela área.`}
           </div>
         </div>
       )}
       <div style={{ display: "flex", gap: 8 }}>
-        <div style={{ flex: 1 }}><label>{ehSementeBag ? `Bag${porArea()} (pela população)` : `Dose${porArea()} (opcional)`}</label>{ehSementeBag
+        <div style={{ flex: 1 }}><label>{ehSementeBag ? `${unidade}${porArea()} (pela população)` : `Dose${porArea()} (opcional)`}</label>{ehSementeBag
           ? <input value={doseSem > 0 ? fmtN(Math.round(porHaParaUnid(doseSem) * 10000) / 10000) : ""} disabled placeholder="informe a população" />
           : <CampoPorArea value={dose} onValor={(v) => { setDose(v); if (num(v) > 0) limparSeCalculado(); }} placeholder={`${unidade}${porArea()}`} />}</div>
         <div style={{ flex: 1 }}><label>Área ({siglaArea()})</label><CampoPorArea area value={area} onValor={(v) => { setArea(v); limparSeCalculado(); }} /></div>
@@ -19593,7 +19614,7 @@ function ModalItemPlanoCompra({ areaTotal, talhoes, categoriaInicial, aplicacoes
       {!ehSementeBag && <div style={{ fontSize: 11, color: C.cinza, marginTop: 2 }}>Quantas vezes o produto entra na safra (ex.: fungicida 3 aplicações). Quantidade = dose × área × aplicações.</div>}
       <label>Quantidade necessária ({unidade})</label>
       <input type="number" inputMode="decimal" value={qtd !== "" ? qtd : (calculada > 0 ? String(Math.round(calculada * 100) / 100) : "")} onChange={(e) => setQtd(e.target.value)}
-        placeholder={calculada > 0 ? `${fmtN(calculada)} (${ehSementeBag ? "bag/ha × área" : nVezes > 1 ? `dose × área × ${nVezes} aplicações` : "dose × área"})` : "digite direto, ou use dose × área"} />
+        placeholder={calculada > 0 ? `${fmtN(calculada)} (${ehSementeBag ? `${unidade}/ha × área` : nVezes > 1 ? `dose × área × ${nVezes} aplicações` : "dose × área"})` : "digite direto, ou use dose × área"} />
       <label>Preço estimado por {unidade} (R$ — opcional)</label>
       <input type="number" inputMode="decimal" value={preco} onChange={(e) => setPreco(e.target.value)} placeholder="o preço de verdade vem na cotação" />
       <BotaoSalvar disabled={!produto.trim() || !(qtdFinal > 0)} texto={editando ? "Salvar alteração" : "Adicionar ao planejamento"}
@@ -22938,7 +22959,7 @@ function MapaVariedades({ fazenda, safra, kml, lavoura, apls, prog, custos, onVo
         <div style={{ overflowX: "auto" }}>
           <table style={{ borderCollapse: "collapse", minWidth: "100%" }}>
             <thead><tr>
-              <th style={{ ...th, textAlign: "left" }}>TALHÃO</th><th style={th}>ÁREA</th><th style={{ ...th, textAlign: "left" }}>VARIEDADE</th><th style={th}>POPULAÇÃO</th><th style={th}>ESPAÇ.</th><th style={th}>SEM./METRO</th><th style={th}>BAGS/HA</th><th style={th}>{fonte === "real" ? "PLANTIO" : "DATA"}</th>
+              <th style={{ ...th, textAlign: "left" }}>TALHÃO</th><th style={th}>ÁREA</th><th style={{ ...th, textAlign: "left" }}>VARIEDADE</th><th style={th}>POPULAÇÃO</th><th style={th}>ESPAÇ.</th><th style={th}>SEM./METRO</th><th style={th}>{`BAGS${porArea().toUpperCase()}`}</th><th style={th}>{fonte === "real" ? "PLANTIO" : "DATA"}</th>
             </tr></thead>
             <tbody>{linhas.map((l, i) => (
               <tr key={i} style={{ background: l.variedade ? "transparent" : "#FAFAFA" }}>
@@ -22948,7 +22969,7 @@ function MapaVariedades({ fazenda, safra, kml, lavoura, apls, prog, custos, onVo
                 <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? `${nPorArea(Math.round(l.populacao / 100) / 10)} mil${porArea()}` : "—"}</td>
                 <td style={{ ...td, textAlign: "right" }}>{l.espacamento > 0 ? `${fmtN(l.espacamento)} cm` : "—"}</td>
                 <td style={{ ...td, textAlign: "right", fontWeight: 900, color: C.verdeEscuro }}>{l.semPorMetro > 0 ? fmtN(Math.round(l.semPorMetro * 10) / 10) : "—"}</td>
-                <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? fmtN(Math.round((l.populacao / SEMENTES_POR_BAG) * 100) / 100) : "—"}</td>
+                <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? fmtN(Math.round((porHaParaUnid(l.populacao) / (num(l.sementesPorBag) > 0 ? num(l.sementesPorBag) : SEMENTES_POR_BAG)) * 100) / 100) : "—"}</td>
                 <td style={{ ...td, textAlign: "right", color: C.cinza }}>{l.data ? fmtD(l.data) : "—"}{fonte === "programado" && l.feito ? <div style={{ fontSize: 10.5, color: C.verdeEscuro, fontWeight: 800 }}>✓ plantado</div> : null}</td>
               </tr>
             ))}</tbody>
@@ -23150,7 +23171,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
     }
     if (!feitas.length) return null;
     feitas.sort((x, y) => String(x.ex.data).localeCompare(String(y.ex.data)));
-    const sementeDe = (a) => (a.produtos || []).find((p) => p.unidade === "bag") || (a.produtos || [])[0];
+    const sementeDe = (a) => (a.produtos || []).find((p) => p.uso === "semente" || p.unidade === "bag") || (a.produtos || [])[0];
     const melhor = feitas[feitas.length - 1];
     const semente = sementeDe(melhor.a);
     // duas (ou mais) semeaduras executadas no mesmo talhão: cada uma vira uma parte, com a área que o operador fez
@@ -26495,7 +26516,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
       if (!ps.length) return <span style={{ color: C.cinza }}>produtos a definir</span>;
       return ps.map((x, k) => (
         <div key={k}>
-          {x.uso === "semente" ? <><b>{x.nome}</b> <span style={{ color: C.cinza }}>· semente{popDe(p) > 0 ? ` · ${nPorArea(popDe(p) / 1000)} mil sementes${porArea()} (${nPorArea(popDe(p) / SEMENTES_POR_BAG)} bag${porArea()})` : ""}{p.ts === "tsi" ? " · TSI" : ""}</span></>
+          {x.uso === "semente" ? <><b>{x.nome}</b> <span style={{ color: C.cinza }}>· semente{popDe(p) > 0 ? ` · ${nPorArea(popDe(p) / 1000)} mil ${nomeSementeCultura(p.cultura || escolhida)}${porArea()}${unSementeDe(x.unidade) === "kg" ? "" : ` (${nPorArea(popDe(p) / porEmbalagemPadrao(x.unidade))} ${unSementeDe(x.unidade)}${porArea()})`}` : ""}{p.ts === "tsi" ? " · TSI" : ""}</span></>
             : <>{x.nome} <b>{num(x.dose) > 0 ? `${doseTxt(num(x.dose), x.unidade)}` : ""}</b>{x.uso === "ts" ? <span style={{ color: C.cinza }}> · tratamento de semente</span> : x.uso === "sulco" ? <span style={{ color: C.cinza }}> · no sulco</span> : null}</>}
           <Ativo nome={x.nome} ativo={x.ativo} inline />
         </div>
@@ -32558,7 +32579,7 @@ function QuadroSulco({ apl, talhoes, capacidade }) {
 }
 const sementesPorMetro = (populacao, espacamentoCm) => { const pop = num(populacao), esp = num(espacamentoCm) / 100; return pop > 0 && esp > 0 ? (pop * esp) / 10000 : 0; };
 // espaçamento de partida por cultura, quando ninguém informou ainda
-const espacamentoPadraoDe = (cultura) => (cultura === "Algodão" ? 76 : cultura === "Milho" || cultura === "Sorgo" ? 50 : 45);
+const espacamentoPadraoDe = (cultura) => (cultura === "Mandioca" ? 100 : cultura === "Algodão" ? 76 : cultura === "Milho" || cultura === "Sorgo" ? 50 : 45);
 function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
   const espM = num(espacamento) / 100;
   const pop = num(populacao);
@@ -32568,9 +32589,10 @@ function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
   const semPorMetro = pop / metrosLineares;
   // semente da receita: bag do tamanho informado na compra, ou kg pelo PMS
   const emKg = !!(semente && semente.unidade === "kg" && num(semente.pms) > 0);
-  const porBag = semente && num(semente.sementesPorBag) > 0 ? num(semente.sementesPorBag) : SEMENTES_POR_BAG;
+  const unSem = emKg ? "kg" : unSementeDe(semente && semente.unidade) === "kg" ? "bag" : unSementeDe(semente && semente.unidade);
+  const porBag = semente && num(semente.sementesPorBag) > 0 ? num(semente.sementesPorBag) : porEmbalagemPadrao(unSem);
   const bagsPorHa = emKg ? pop * num(semente.pms) / 1e6 : pop / porBag;
-  const unSem = emKg ? "kg" : "bag";
+  const nomeSem = nomeSementeCultura(semente && semente.cultura || ((talhoes || [])[0] || {}).cultura);
   const areaTotal = talhoes.reduce((s, t) => s + num(t.areaHa), 0);
   const blocos = talhoes.length > 1
     ? [...talhoes, { id: "__t", nome: "TOTAL DA SEMEADURA", areaHa: areaTotal, total: true }]
@@ -32612,14 +32634,14 @@ function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
             <span>{t.nome}</span><span>{fmtArea(t.areaHa)}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px dashed ${t.total ? "rgba(255,255,255,.3)" : C.borda}`, paddingTop: 3, marginTop: 3 }}>
-            <span>Sementes</span><b>{fmtN(pop * t.areaHa)}</b>
+            <span>{nomeSem[0].toUpperCase() + nomeSem.slice(1)}</span><b>{fmtN(pop * t.areaHa)}</b>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px dashed ${t.total ? "rgba(255,255,255,.3)" : C.borda}`, paddingTop: 3, marginTop: 3 }}>
-            <span>{emKg ? "Quilos" : "Bags"}</span><b>{fmtN(bagsPorHa * t.areaHa)} {unSem}</b>
+            <span>{emKg ? "Quilos" : unSem === "un" ? "Unidades" : unSem === "sc" ? "Sacos" : "Bags"}</span><b>{fmtN(bagsPorHa * t.areaHa)} {unSem}</b>
           </div>
         </div>
       ))}
-      <div style={{ fontSize: 11, color: C.cinza }}>{emKg ? `PMS ${fmtN(num(semente.pms))} g por mil sementes: kg/ha = população × PMS ÷ 1.000.000` : `1 bag = ${fmtN(porBag)} sementes`}</div>
+      <div style={{ fontSize: 11, color: C.cinza }}>{emKg ? `PMS ${fmtN(num(semente.pms))} g por mil sementes: kg/ha = população × PMS ÷ 1.000.000` : `1 ${nomeEmbalagem(unSem)} = ${fmtN(porBag)} ${porBag === 1 ? nomeSem.replace(/s$/, "") : nomeSem}`}</div>
     </div>
   );
 }
@@ -33324,6 +33346,18 @@ const PROGRAMAS_PADRAO = {
     { modulo: "pulverizacao", ref: "dae", dias: 65, tipo: "Fungicida", alvo: "Manchas foliares — 3ª" },
   ],
 };
+// Cultura sem programa próprio (mandioca, algodão, feijão…): só o básico, sem as pragas e doenças da soja
+// (Daniel 27/12/2026: o app tem que servir para várias culturas). O consultor completa os passos.
+PROGRAMAS_PADRAO.Geral = [
+  { modulo: "pulverizacao", ref: "plantio", dias: -15, tipo: "Dessecação", alvo: "Dessecação pré-plantio" },
+  { modulo: "adubacao", ref: "plantio", dias: -5, tipo: "Adubação de base", alvo: "Adubo de base" },
+  { modulo: "semeadura", ref: "plantio", dias: 0, tipo: "Semeadura", alvo: "Plantio" },
+  { modulo: "pulverizacao", ref: "plantio", dias: 1, tipo: "Herbicida", alvo: "Pré-emergente" },
+  { modulo: "pulverizacao", ref: "dae", dias: 20, tipo: "Herbicida", alvo: "Daninhas — pós-emergente" },
+  { modulo: "adubacao", ref: "dae", dias: 30, tipo: "Adubação de cobertura", alvo: "Cobertura" },
+];
+// população inicial do passo de semeadura conforme a cultura (o consultor ajusta)
+const populacaoPadraoDe = (cultura) => (cultura === "Milho" ? 60000 : cultura === "Mandioca" ? 12000 : 300000);
 const MAX_INTERVALO_FUNG = 15;
 const DIAS_PLANTIO_EMERGENCIA = 6;   // quando só uma das datas foi lançada, a outra é estimada por aqui
 // dentro da semeadura, o que não é semente cai na SUA categoria: tratamento → "Tratamento de sementes";
@@ -33381,26 +33415,27 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
   // unidades da dose: no programa de COMPRA qualquer unidade vale (a do catálogo vem primeiro);
   // no operacional fica a família do que está no estoque (L/mL ou kg/g), para a conta fechar —
   // produto comprado em "un"/"sc" libera todas, senão não dá para pôr dose em kg
-  const TODAS_UN = ["L", "mL", "kg", "g", "bag", "un"];
+  const TODAS_UN = ["L", "mL", "kg", "g", "bag", "sc", "un"];
   const unidadesDe = (nome) => {
     const i = infoProduto(nome);
-    const familia = i.base && ["L", "kg"].includes(i.base) ? unidadesDaBase(i.base) : (i.base === "bag" ? ["bag"] : []);
+    const familia = i.base && ["L", "kg"].includes(i.base) ? unidadesDaBase(i.base) : (["bag", "sc"].includes(i.base) ? [i.base] : []);
     if (planejando || !familia.length || !noEstoque(nome)) return [...familia, ...TODAS_UN.filter((u) => !familia.includes(u))];
     return familia;
   };
   // ingrediente ativo e concentração: SEMPRE do sistema (catálogo da conta, banco embutido, Agrofit)
   const ativoDe = (nome) => { const c = produtoDoCatalogo(produtosCatalogo, nome); return (c && c.ativo) || ""; };
-  const linhaVazia = (uso) => ({ nome: "", dose: "", unidade: uso === "semente" ? "bag" : "L", uso: uso || null });
+  const unSementePadrao = cultura === "Mandioca" ? "un" : cultura === "Milho" ? "sc" : "bag";
+  const linhaVazia = (uso) => ({ nome: "", dose: "", unidade: uso === "semente" ? unSementePadrao : "L", uso: uso || null });
   const sugerirProdutos = (modulo, tipo) => {
     if (modulo === "semeadura") {
       const sem = produtosEstoque.find((x) => (x.categoria || "") === "Sementes");
-      return [sem && !planejando ? { nome: sem.produto, dose: "", unidade: "bag", uso: "semente" } : linhaVazia("semente")];
+      return [sem && !planejando ? { nome: sem.produto, dose: "", unidade: UN_SEMENTE.includes(sem.base) ? sem.base : unSementePadrao, uso: "semente" } : linhaVazia("semente")];
     }
     const cat = categoriaDoTipo(tipo);
     const l = !planejando ? produtosEstoque.find((x) => (x.categoria || "") === cat) : null;
     return l ? [{ nome: l.produto, dose: "", unidade: unidadesDaBase(l.base)[0] }] : [linhaVazia()];
   };
-  const padrao = () => (PROGRAMAS_PADRAO[cultura] || PROGRAMAS_PADRAO.Soja).map((p) => ({ ...p, populacao: p.modulo === "semeadura" ? (cultura === "Milho" ? 60000 : 300000) : "", produtos: sugerirProdutos(p.modulo, p.tipo) }));
+  const padrao = () => (PROGRAMAS_PADRAO[cultura] || PROGRAMAS_PADRAO.Geral).map((p) => ({ ...p, populacao: p.modulo === "semeadura" ? populacaoPadraoDe(cultura) : "", produtos: sugerirProdutos(p.modulo, p.tipo) }));
   // lista gravada vazia = programa limpo de propósito (fica vazio, não volta o padrão); chave ausente = null
   const lerChave = (k) => { const l = (programas || {})[k]; return Array.isArray(l) ? l.map(normalizarPasso) : null; };
   const programasRef = useRef(programas); programasRef.current = programas;
@@ -33523,22 +33558,29 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
   const mudarProd = (i, k, mud) => setPassos(passos.map((p, j) => (j === i ? { ...p, produtos: p.produtos.map((x, m) => (m === k ? { ...x, ...mud } : x)) } : p)));
   const escolher = (i, k, nome) => {
     const atual = passos[i].produtos[k] || {};
-    const uns = atual.uso === "semente" ? ["bag"] : unidadesDe(nome);
+    // semente: a unidade da compra (bag, saco, unidade/maniva ou kg); sem compra, todas as de semente
+    const lSem = atual.uso === "semente" ? (estoque || []).find((l) => chaveProduto(l.produto) === chaveProduto(nome)) : null;
+    const uns = atual.uso === "semente" ? (lSem && UN_SEMENTE.includes(lSem.base) ? [lSem.base] : (cultura === "Mandioca" ? ["un", ...UN_SEMENTE.filter((u) => u !== "un")] : cultura === "Milho" ? ["sc", ...UN_SEMENTE.filter((u) => u !== "sc")] : UN_SEMENTE)) : unidadesDe(nome);
     mudarProd(i, k, { nome, unidade: uns.includes(atual.unidade) ? atual.unidade : uns[0], ativo: ativoDe(nome) });
   };
-  const trocarModulo = (i, modulo) => mudar(i, { modulo, tipo: MODULOS[modulo].tipos[0], populacao: modulo === "semeadura" ? (cultura === "Milho" ? 60000 : 300000) : "", produtos: sugerirProdutos(modulo, MODULOS[modulo].tipos[0]) });
+  const trocarModulo = (i, modulo) => mudar(i, { modulo, tipo: MODULOS[modulo].tipos[0], populacao: modulo === "semeadura" ? populacaoPadraoDe(cultura) : "", produtos: sugerirProdutos(modulo, MODULOS[modulo].tipos[0]) });
   // semente: a dose em bag/ha vem da população (bag padrão de 5 milhões de sementes)
   const popDe = (p) => { const v = num(p.populacao); return v > 0 && v < 1000 ? v * 1000 : v; };
   const espDe = (p) => (num(p.espacamento) > 0 ? num(p.espacamento) : espacamentoPadraoDe(cultura));
   // semente: bag do tamanho comprado, ou kg pelo PMS quando a compra foi em quilo (informação vem do estoque)
   const linhaSemX = (x) => (estoque || []).find((l) => chaveProduto(l.produto) === chaveProduto(x.nome)) || null;
-  const unidadeSemX = (x) => { const l = linhaSemX(x); return l && l.base === "kg" ? "kg" : "bag"; };
-  const doseBagDe = (p, x) => {
+  const unidadeSemX = (x) => { const l = linhaSemX(x); return l && UN_SEMENTE.includes(l.base) ? l.base : unSementeDe(x && x.unidade); };
+  // a semente do passo (para os textos que não recebem o produto)
+  const semDoPasso = (p) => (p.produtos || []).find((x) => x && x.uso === "semente" && x.nome) || (p.produtos || []).find((x) => x && x.uso === "semente") || null;
+  const unSemPasso = (p) => { const x = semDoPasso(p); return x ? unidadeSemX(x) : unSementePadrao; };
+  const doseBagDe = (p, x0) => {
     if (!(popDe(p) > 0)) return 0;
-    const un = x ? unidadeSemX(x) : "bag";
-    const info = x ? infoSementeDe(x.nome, estoque) : { porBag: SEMENTES_POR_BAG, pms: 0 };
-    const lin = x ? linhaSemX(x) : null;
-    const porBag = lin && num(lin.sementesPorBag) > 0 ? info.porBag : bagDoPasso(p);   // comprado manda; senão o bag do passo
+    const x = x0 || semDoPasso(p);
+    const un = x ? unidadeSemX(x) : unSementePadrao;
+    const info = x && x.nome ? infoSementeDe(x.nome, estoque, un) : { un, porBag: porEmbalagemPadrao(un), pms: 0 };
+    const lin = x && x.nome ? linhaSemX(x) : null;
+    // comprado manda; senão, no bag, o tamanho do passo; saco e unidade usam o padrão (60 mil / 1)
+    const porBag = lin && num(lin.sementesPorBag) > 0 ? info.porBag : un === "bag" ? bagDoPasso(p) : porEmbalagemPadrao(un);
     return doseSementePorHa(popDe(p), un, { ...info, porBag });
   };
   const doseReal = (p, x) => (x.uso === "semente" ? doseBagDe(p, x) : num(x.dose));
@@ -33560,7 +33602,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
       if (!x.nome || !(dose > 0)) continue;
       const { v, base } = normalizar(dose * areaCultura, unidadeReal(x));
       const k = chaveProduto(x.nome);
-      if (!m[k]) m[k] = { nome: x.nome, base, total: 0, passos: 0, dia: Infinity, categoria: x.categoria || infoProduto(x.nome).categoria || categoriaDoUso(x.uso) || categoriaDoTipo(p.tipo) || "Outro", ativo: ativoDe(x.nome), sementesPorBag: x.uso === "semente" ? bagDoPasso(p) : null };
+      if (!m[k]) m[k] = { nome: x.nome, base, total: 0, passos: 0, dia: Infinity, categoria: x.categoria || infoProduto(x.nome).categoria || categoriaDoUso(x.uso) || categoriaDoTipo(p.tipo) || "Outro", ativo: ativoDe(x.nome), sementesPorBag: x.uso === "semente" && unSementeDe(x.unidade) !== "kg" ? (unSementeDe(x.unidade) === "bag" ? bagDoPasso(p) : porEmbalagemPadrao(x.unidade)) : null };
       m[k].total += v; m[k].passos++;
       m[k].dia = Math.min(m[k].dia, diasDAEDe(p));   // primeiro dia (DAE) em que o produto entra
     }
@@ -33673,7 +33715,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
       const out = [];
       if (p.modulo === "semeadura") {
         const sem = (p.produtos || []).find((x) => x.uso === "semente" && x.nome);
-        out.push(<div key="s"><b>Semente:</b> {sem ? sem.nome : (p.variedade || "a definir")}{p.variedade && sem && sem.nome !== p.variedade ? ` (recomendada: ${p.variedade})` : ""}{popDe(p) > 0 ? ` · ${fmtN(popDe(p) / 1000)} mil sementes/ha · ${nPorArea(doseBagDe(p))} bag${porArea()}` : ""}</div>);
+        out.push(<div key="s"><b>Semente:</b> {sem ? sem.nome : (p.variedade || "a definir")}{p.variedade && sem && sem.nome !== p.variedade ? ` (recomendada: ${p.variedade})` : ""}{popDe(p) > 0 ? ` · ${nPorArea(popDe(p) / 1000)} mil ${nomeSementeCultura(cultura)}${porArea()}${unSemPasso(p) === "kg" && !(doseBagDe(p) > 0) ? "" : ` · ${nPorArea(doseBagDe(p))} ${unSemPasso(p)}${porArea()}`}` : ""}</div>);
         const ts = (p.produtos || []).filter((x) => x.uso === "ts" && x.nome);
         out.push(<div key="t"><b>Tratamento:</b> {(p.ts || "fazenda") === "tsi" ? "TSI (semente tratada na indústria)" : (ts.length ? ts.map((x) => `${x.nome} ${doseTxt(num(x.dose), x.unidade)}`).join(" + ") : "na fazenda — produtos a definir")}</div>);
         const su = (p.produtos || []).filter((x) => (x.uso || "sulco") === "sulco" && x.nome);
@@ -34015,7 +34057,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                     <span style={{ fontSize: 12, color: C.cinza }}> · {rotuloRef(p)}{exemplo ? ` → ${fmtD(exemplo)}${passou ? " (já passou)" : ""}` : ""}{p.alvo ? ` · ${p.alvo}` : ""}</span>
                     {!aberto && (
                       <span style={{ display: "block", fontSize: 11.5, color: semProduto ? "#B08800" : C.cinza, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {semeadura && popDe(p) > 0 ? `${nPorArea(popDe(p) / 1000)} mil sem${porArea()}${p.variedade ? ` · ${p.variedade}` : ""}${resumoProdutos ? " · " : ""}` : ""}{resumoProdutos || (semProduto ? "produtos a definir — toque para preencher" : "")}
+                        {semeadura && popDe(p) > 0 ? `${nPorArea(popDe(p) / 1000)} mil ${nomeSementeCultura(cultura) === "manivas" ? "manivas" : "sem"}${porArea()}${p.variedade ? ` · ${p.variedade}` : ""}${resumoProdutos ? " · " : ""}` : ""}{resumoProdutos || (semProduto ? "produtos a definir — toque para preencher" : "")}
                       </span>
                     )}
                     {semEstoque.length > 0 && <span style={{ display: "block", fontSize: 11.5, color: C.vermelho, fontWeight: 800 }}>⚠ não comprado: {semEstoque.join(", ")}</span>}
@@ -34028,7 +34070,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
             {abertoPasso === i && (ro ? (
               <div style={{ fontSize: 12.5, marginTop: 4 }}>
                 {p.alvo ? <div>{p.alvo}</div> : null}
-                {semeadura && popDe(p) > 0 ? <div style={{ color: C.cinza }}>População {nPorArea(popDe(p))} sementes{porArea()} ({fmtN(popDe(p) / 1000)} mil) · {nPorArea(doseBagDe(p))} bag{porArea()} · {fmtN(espDe(p))} cm → {fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} sementes/m{p.variedade ? ` · variedade ${p.variedade}` : ""}{p.ts === "tsi" ? " · semente com TSI (tratada na indústria)" : ""}</div> : null}
+                {semeadura && popDe(p) > 0 ? <div style={{ color: C.cinza }}>População {nPorArea(popDe(p))} {nomeSementeCultura(cultura)}{porArea()} · {nPorArea(doseBagDe(p))} {unSemPasso(p)}{porArea()} · {fmtN(espDe(p))} cm → {fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} {nomeSementeCultura(cultura)}/m{p.variedade ? ` · variedade ${p.variedade}` : ""}{p.ts === "tsi" ? " · semente com TSI (tratada na indústria)" : ""}</div> : null}
                 <div style={{ color: C.cinza }}>{resumoProdutos || "produtos a definir"}</div>
                 {(p.produtos || []).filter((x) => x.nome && ativoDe(x.nome)).map((x) => <div key={x.nome} style={{ fontSize: 11, color: C.cinza }}>{x.nome}: {ativoDe(x.nome)}</div>)}
               </div>
@@ -34057,7 +34099,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                         <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
                           {seletorProduto(p, i, x, k)}
                           {ehSemente ? (
-                            <span style={{ flex: "none", fontSize: 12, color: C.navy, fontWeight: 800, padding: "0 4px" }}>{popDe(p) > 0 ? `${nPorArea(doseBagDe(p))} bag${porArea()}` : "informe a população"}</span>
+                            <span style={{ flex: "none", fontSize: 12, color: C.navy, fontWeight: 800, padding: "0 4px" }}>{popDe(p) > 0 ? `${nPorArea(doseBagDe(p, x))} ${unidadeSemX(x)}${porArea()}` : "informe a população"}</span>
                           ) : (
                             <>
                               <CampoPorArea value={x.dose} onValor={(v) => mudarProd(i, k, { dose: v })} placeholder="dose" style={{ width: 64, flex: "none", marginTop: 0, fontSize: 12.5 }} />
@@ -34105,27 +34147,28 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>🌱 Semente · população</span>
                           <CampoPorArea value={p.populacao} onValor={(v) => mudar(i, { populacao: v })} placeholder="ex.: 220000" style={{ width: 96, marginTop: 0, textAlign: "center" }} />
-                          <span>sementes{porArea()}</span>
-                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${nPorArea(popDe(p) / 1000)} mil${porArea()} → ${nPorArea(doseBagDe(p))} bag${porArea()}` : "—"}</span>
+                          <span>{nomeSementeCultura(cultura)}{porArea()}</span>
+                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${fmtQtdSementes(porHaParaUnid(popDe(p)))}${porArea()} → ${nPorArea(doseBagDe(p))} ${unSemPasso(p)}${porArea()}` : "—"}</span>
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 4 }}>
+                        {unSemPasso(p) === "bag" && <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 4 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📦 Bag de</span>
                           {OPCOES_SEMENTES_BAG.map((n) => <button key={n} disabled={ro} onClick={() => mudar(i, { sementesPorBag: n })} style={{ padding: "5px 9px", borderRadius: 14, fontSize: 11.5, fontWeight: 800, background: bagDoPasso(p) === n ? C.navy : "#fff", color: bagDoPasso(p) === n ? "#fff" : C.navyEscuro, border: `1.5px solid ${bagDoPasso(p) === n ? C.navy : C.borda}` }}>{fmtN(n / 1000000)} milhões</button>)}
                           <input type="number" inputMode="decimal" step="0.1" value={OPCOES_SEMENTES_BAG.includes(bagDoPasso(p)) ? "" : String(bagDoPasso(p) / 1000000)} disabled={ro} onChange={(e) => mudar(i, { sementesPorBag: num(e.target.value) > 0 ? Math.round(num(e.target.value) * 1000000) : null })} placeholder="outro" style={{ width: 64, marginTop: 0, textAlign: "center" }} />
                           <span>milhões de sementes</span>
                           <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${fmtN(Math.ceil(doseBagDe(p) * areaCultura * 10) / 10)} bags para ${fmtArea(areaCultura)}` : ""}</span>
-                        </div>
+                        </div>}
+                        {unSemPasso(p) !== "bag" && popDe(p) > 0 && doseBagDe(p) > 0 && <div style={{ fontSize: 12.5, marginTop: 4, fontWeight: 800, color: C.navy, textAlign: "right" }}>{fmtN(Math.ceil(doseBagDe(p) * areaCultura * 10) / 10)} {unSemPasso(p)} para {fmtArea(areaCultura)}</div>}
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 4 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📏 Espaçamento</span>
                           <input type="number" inputMode="decimal" value={p.espacamento == null ? "" : p.espacamento} onChange={(e) => mudar(i, { espacamento: e.target.value })} placeholder={String(espacamentoPadraoDe(cultura))} style={{ width: 64, marginTop: 0, textAlign: "center" }} />
                           <span>cm entre linhas{num(p.espacamento) > 0 ? "" : ` (padrão ${espacamentoPadraoDe(cultura)} cm)`}</span>
-                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `≈ ${fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} sementes por metro` : "—"}</span>
+                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `≈ ${fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} ${nomeSementeCultura(cultura)} por metro` : "—"}</span>
                         </div>
                         {!planejando && p.variedade && <div style={{ fontSize: 11.5, color: C.navyEscuro, marginTop: 4 }}>Variedade recomendada no programa de compra: <b>{p.variedade}</b></div>}
                         {planejando && <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 4 }}>Variedade recomendada (é o que vai ser comprado):</div>}
                         {doUso("semente").map(([x, k]) => linha(x, k, true))}
                         {!doUso("semente").length && botaoMais("semente", planejando ? "+ variedade recomendada" : "+ escolher a semente comprada")}
-                        <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 2 }}>Bag/ha = população ÷ {fmtN(bagDoPasso(p) / 1000000)} milhões de sementes do bag{popDe(p) > 0 ? ` (${fmtN(popDe(p) / 1000)} mil ÷ ${fmtN(bagDoPasso(p) / 1000000)} milhões = ${nPorArea(doseBagDe(p))} bag${porArea()})` : ""}. Semente já comprada em bag de outro tamanho: vale o tamanho comprado.</div>
+                        {unSemPasso(p) !== "bag" ? <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 2 }}>{unSemPasso(p) === "kg" ? "Semente em kg: dose = população × PMS da compra ÷ 1.000.000 (sem PMS, digite a dose em kg)." : unSemPasso(p) === "un" ? `Comprada por unidade: cada unidade é 1 ${nomeSementeCultura(cultura) === "manivas" ? "maniva" : "semente/muda"}, então a quantidade é a própria população (ou o que foi informado na compra).` : `${nomeEmbalagem(unSemPasso(p))} = ${fmtQtdSementes(porEmbalagemPadrao(unSemPasso(p)))} ${nomeSementeCultura(cultura)} (ou o que foi informado na compra): quantidade = população ÷ ${fmtQtdSementes(porEmbalagemPadrao(unSemPasso(p)))}.`}</div> : <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 2 }}>Bag/ha = população ÷ {fmtN(bagDoPasso(p) / 1000000)} milhões de sementes do bag{popDe(p) > 0 ? ` (${fmtN(popDe(p) / 1000)} mil ÷ ${fmtN(bagDoPasso(p) / 1000000)} milhões = ${nPorArea(doseBagDe(p))} bag${porArea()})` : ""}. Semente já comprada em bag de outro tamanho: vale o tamanho comprado.</div>}
                       </div>
                       <div style={bloco}>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -34216,7 +34259,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
               <div className="nao-imprimir" style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Um toque só, de qualquer talhão ou cultura: o app soma a fazenda inteira (cada talhão com o seu programa, safra e safrinha separadas), desconta o estoque e substitui o que já tinha vindo do programa. Não duplica.</div>
             </>
           )}
-          <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Quantidade = dose por hectare × {fmtArea(areaCultura)} de {cultura}, somando todos os passos. Semente: população ÷ sementes do bag informado no passo de semeadura ({fmtN(SEMENTES_POR_BAG / 1000000)} milhões se não informar).</div>
+          <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Quantidade = dose por hectare × {fmtArea(areaCultura)} de {cultura}, somando todos os passos. Semente: população ÷ sementes da embalagem (bag de {fmtN(SEMENTES_POR_BAG / 1000000)} milhões, saco de milho de 60 mil, maniva por unidade) ou × PMS se for em kg.</div>
         </div>
       )}
 
@@ -35810,9 +35853,12 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
   const [validade, setValidade] = useState(i.validade || "");   // validade do PRODUTO (opcional) — não é o vencimento do pagamento
   // semente: em bag, quantas sementes tem o bag; em kg, o PMS (g por mil sementes) — é o que faz a conta por hectare
   const [mlPorDose, setMlPorDose] = useState(num(i.mlPorDose) > 0 ? String(num(i.mlPorDose)) : "");   // produto em dose: quantos mL tem 1 dose
-  const [sementesPorBag, setSementesPorBag] = useState(num(i.sementesPorBag) > 0 ? String(num(i.sementesPorBag)) : String(SEMENTES_POR_BAG));
+  const [sementesPorBag, setSementesPorBag] = useState(num(i.sementesPorBag) > 0 ? String(num(i.sementesPorBag)) : String(porEmbalagemPadrao(i.unidade)));
   const [pms, setPms] = useState(num(i.pms) > 0 ? String(num(i.pms)) : "");
   const ehSemente = ehNomeDeSemente(produto, categoria);
+  const semContada = ehSemente && ["bag", "sc", "un"].includes(unidade);
+  // trocou bag ⇄ saco ⇄ unidade: o tamanho padrão acompanha, se ainda era o padrão de outra embalagem
+  useEffect(() => { if (Object.values(SEMENTES_EMBALAGEM).includes(num(sementesPorBag)) && num(sementesPorBag) !== porEmbalagemPadrao(unidade)) setSementesPorBag(String(porEmbalagemPadrao(unidade))); }, [unidade]);
   const [lote, setLote] = useState(i.lote || "");
   const [formForn, setFormForn] = useState(null);   // {modo:'novo'|'editar', nome, whats}
   return (
@@ -35877,14 +35923,14 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
           <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>Com isso a ordem de campo sai em litros para abastecer o pulverizador (ex.: 10 doses/ha × 300 mL = 3 L/ha), e o estoque continua em doses.</div>
         </div>
       )}
-      {ehSemente && unidade === "bag" && (
+      {semContada && (
         <div style={{ background: C.verdeBg, borderRadius: 10, padding: "8px 10px", marginTop: 6 }}>
-          <label style={{ marginTop: 0 }}>Sementes por bag</label>
+          <label style={{ marginTop: 0 }}>{unidade === "un" ? "Quantas manivas/mudas em cada unidade" : `Sementes por ${nomeEmbalagem(unidade)}`}</label>
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-            {OPCOES_SEMENTES_BAG.map((n) => <button key={n} onClick={() => setSementesPorBag(String(n))} style={{ padding: "7px 10px", borderRadius: 8, fontWeight: 800, fontSize: 12.5, border: `1.5px solid ${num(sementesPorBag) === n ? C.navy : C.borda}`, background: num(sementesPorBag) === n ? C.navy : "#fff", color: num(sementesPorBag) === n ? "#fff" : C.navyEscuro }}>{fmtN(n / 1000000)} milhões</button>)}
+            {(OPCOES_POR_EMBALAGEM[unidade] || []).map((n) => <button key={n} onClick={() => setSementesPorBag(String(n))} style={{ padding: "7px 10px", borderRadius: 8, fontWeight: 800, fontSize: 12.5, border: `1.5px solid ${num(sementesPorBag) === n ? C.navy : C.borda}`, background: num(sementesPorBag) === n ? C.navy : "#fff", color: num(sementesPorBag) === n ? "#fff" : C.navyEscuro }}>{fmtQtdSementes(n)}</button>)}
             <input type="number" inputMode="numeric" value={sementesPorBag} onChange={(e) => setSementesPorBag(e.target.value)} style={{ width: 130, marginTop: 0 }} placeholder="outro" />
           </div>
-          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>A maioria dos materiais vem com 5 milhões; alguns (ex.: Lenda) com 4 milhões. A recomendação divide a população por este número.</div>
+          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 4 }}>{unidade === "bag" ? "A maioria dos materiais vem com 5 milhões; alguns (ex.: Lenda) com 4 milhões." : unidade === "sc" ? "Saco de milho: normalmente 60 mil sementes." : "Mandioca: 1 unidade = 1 maniva."} A recomendação divide a população por este número.</div>
         </div>
       )}
       {ehSemente && unidade === "kg" && (
@@ -36024,7 +36070,7 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
         pagamento: barter ? "Barter (soja)" : pagamento,
         vencimento: barter || !pagamento || pagamento === "À vista" ? "" : vencimento,
         validade: validade || "", lote: lote.trim(),
-        sementesPorBag: ehSemente && unidade === "bag" && num(sementesPorBag) > 0 ? num(sementesPorBag) : null,
+        sementesPorBag: semContada && num(sementesPorBag) > 0 ? num(sementesPorBag) : null,
         mlPorDose: unidade === "dose" && num(mlPorDose) > 0 ? num(mlPorDose) : null,
         pms: ehSemente && unidade === "kg" && num(pms) > 0 ? num(pms) : null,
         __ratear: ratear && origem === "compra" && !chegou,
@@ -36223,7 +36269,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
   const dicaLote = (nome) => (nome ? dicaLoteDe(estoque, nome) : null);
   // semente: a linha do estoque diz se foi comprada em bag ou em kg, quantas sementes tem o bag e o PMS
   const linhaSemente = (nome) => (estoque || []).find((l) => chaveProduto(l.produto) === chaveProduto(nome)) || null;
-  const unidadeSemente = (nome) => { const l = linhaSemente(nome); return l && l.base === "kg" ? "kg" : "bag"; };
+  const unidadeSemente = (nome) => { const l = linhaSemente(nome); return l && UN_SEMENTE.includes(l.base) ? l.base : "bag"; };
   const ehSementeReceita = (p) => !!p && !!p.nome && (p.uso === "semente" || p.unidade === "bag" || (() => { const l = linhaSemente(p.nome); return !!l && ehNomeDeSemente(l.produto, l.categoria); })());
   const ini = inicial || {};
   // recomendação nova sem pulverizador: usa o único da fazenda, ou o da última recomendação com calda — o tanque vem junto
@@ -36330,8 +36376,10 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
   // semente: em bag (população ÷ sementes do bag) ou em kg (população × PMS) — nunca digitada
   const doseSemente = (p) => {
     if (!mod.usaSemeadura || !(num(populacao) > 0) || !ehSementeReceita(p)) return null;
-    const un = p.unidade === "kg" ? "kg" : "bag";
-    return String(Number(doseSementePorHa(num(populacao), un, infoSementeDe(p.nome, estoque)).toFixed(6)));
+    const un = unSementeDe(p.unidade);
+    const info = infoSementeDe(p.nome, estoque, un);
+    if (un === "kg" && !(info.pms > 0)) return null;   // kg sem PMS (pastagem, feijão…): a dose em kg/ha é digitada
+    return String(Number(doseSementePorHa(num(populacao), un, info).toFixed(6)));
   };
   const doseDe = (p) => { const d = doseSemente(p); return d != null ? d : p.dose; };
   // produto em dose: o mL/dose vem da compra (estoque) quando não foi digitado na receita
@@ -36421,6 +36469,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
     const v = areasParciais[t.id];
     return v === undefined || v === "" ? (t.areaHa || 0) : num(v);
   };
+  const culturaRec = (() => { const t = talhoes.find((x) => sel[x.id]); return t ? ((lavouraDe(t.id) || {}).cultura || t.cultura || "") : ""; })();
   const talhoesObj = talhoes.filter((t) => sel[t.id])
     .map((t) => ({ ...t, areaHa: areaDigitada(t), areaCheia: t.areaHa }));
   const areaSel = talhoesObj.reduce((s, t) => s + num(t.areaHa), 0);
@@ -36454,7 +36503,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
       if (a.id === ini.id || moduloDe(a) !== "semeadura") continue;
       const ex = (a.execucoes || {})[tid]; if (!ex) continue;
       ha += areaAplicada(a, t);
-      const sem = (a.produtos || []).find((p) => p.unidade === "bag") || (a.produtos || [])[0];
+      const sem = (a.produtos || []).find((p) => p.uso === "semente" || p.unidade === "bag") || (a.produtos || [])[0];
       if (sem && sem.nome && !variedades.includes(sem.nome)) variedades.push(sem.nome);
     }
     return { ha, variedades };
@@ -36678,7 +36727,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             <input type="number" inputMode="decimal" value={espacamento} onChange={(e) => setEspacamento(e.target.value)} placeholder="Ex.: 50" />
           </div>
           <div style={{ flex: 1 }}>
-            <label>População (sementes{porArea()})</label>
+            <label>População ({nomeSementeCultura(culturaRec)}{porArea()})</label>
             <CampoPorArea value={populacao} onValor={(v) => setPopulacao(v)} placeholder="Ex.: 220000" />
           </div>
         </div>
@@ -36715,8 +36764,8 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   grupos={porCategoria(disponiveis, (d) => d.categoria).map(([cat, itens]) => [cat, itens.map((d) => ({ valor: d.produto, rotulo: `${d.produto} · ${d.ciclo} · saldo ${fmtN(saldoDe(d))} ${d.base}` }))])} />
                 <CampoPorArea style={{ flex: 1, minWidth: 0, background: doseSemente(p) != null ? "#EEF2EC" : "#fff" }}
                   value={doseDe(p)} readOnly={travado || doseSemente(p) != null}
-                  title={p.unidade === "bag" ? "calculado pela população" : ""}
-                  onValor={(v) => setProd(i, "dose", v)} placeholder={p.unidade === "bag" ? "vem da população" : "Dose"} />
+                  title={doseSemente(p) != null ? "calculado pela população" : ""}
+                  onValor={(v) => setProd(i, "dose", v)} placeholder={doseSemente(p) != null ? "vem da população" : "Dose"} />
                 <select style={{ flex: 1, minWidth: 0 }} value={p.unidade} disabled={travado} onChange={(e) => setProd(i, "unidade", e.target.value)}>
                   {uns.map((u) => <option key={u}>{u}</option>)}
                 </select>
@@ -36730,9 +36779,9 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
               {p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700, paddingLeft: mod.usaCalda ? 24 : 2, display: "flex", gap: 8, alignItems: "center" }}><span>➡ quando acabar, continua com <b>{p.continuacao.nome}</b> {doseTxt(num(p.continuacao.dose), p.continuacao.unidade)}</span>{!travado && <button onClick={() => setProd(i, "continuacao", null)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11, fontWeight: 700, padding: 0, textDecoration: "underline" }}>tirar</button>}</div> : null}
               {p.nome && ativoDoProduto(p.nome) ? <div style={{ fontSize: 10.5, color: C.cinza, paddingLeft: mod.usaCalda ? 24 : 2 }}>{ativoDoProduto(p.nome)}</div> : null}
               {(() => { const d = dicaLote(p.nome); return d ? <div style={{ fontSize: 11.5, color: d.vencido ? C.vermelho : "#7A5C00", fontWeight: 700, marginTop: 3 }}>{d.texto}</div> : null; })()}
-              {mod.usaSemeadura && ehSementeReceita(p) && (() => { const info = infoSementeDe(p.nome, estoque); const un = p.unidade === "kg" ? "kg" : "bag";
-                if (un === "kg" && !(info.pms > 0)) return <div style={{ fontSize: 11.5, color: C.vermelho, fontWeight: 700, marginTop: 3 }}>⚠ Semente em quilo sem PMS: informe o PMS (g por mil sementes) na compra desta semente, em Financeiro → Compras, para sair a dose em kg/ha.</div>;
-                return <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>{un === "kg" ? `PMS ${fmtN(info.pms)} g → ${nPorArea(num(doseDe(p)))} kg${porArea()}` : `bag de ${fmtN(info.porBag / 1000000)} milhões → ${nPorArea(num(doseDe(p)))} bag${porArea()}`}</div>; })()}
+              {mod.usaSemeadura && ehSementeReceita(p) && (() => { const un = unSementeDe(p.unidade); const info = infoSementeDe(p.nome, estoque, un);
+                if (un === "kg" && !(info.pms > 0)) return <div style={{ fontSize: 11.5, color: "#7A5C00", fontWeight: 700, marginTop: 3 }}>Semente em quilo sem PMS: digite a dose em kg{porArea()} (pastagem, feijão…) — ou informe o PMS na compra para sair pela população.</div>;
+                return <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>{un === "kg" ? `PMS ${fmtN(info.pms)} g → ${nPorArea(num(doseDe(p)))} kg${porArea()}` : `${un === "un" ? `${fmtQtdSementes(info.porBag)} ${info.porBag === 1 ? nomeSementeCultura(culturaRec).replace(/s$/, "") : nomeSementeCultura(culturaRec)} por unidade` : `${nomeEmbalagem(un)} de ${fmtQtdSementes(info.porBag)}`} → ${nPorArea(num(doseDe(p)))} ${un}${porArea()}`}</div>; })()}
               </div>
             );
           })}
@@ -37033,7 +37082,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
         const nomesOk = nomes.filter(Boolean);
         const variedadeDoTalhao = (tid) => { const e = talhaoVariedade[tid]; return e && nomesOk.some((n) => chaveProduto(n) === chaveProduto(e)) ? e : nomes[0]; };
         const botaoModo = (m, txt) => <button onClick={() => setModoVariedade(m)} style={{ flex: 1, minWidth: 150, background: modoVariedade === m ? C.verdeEscuro : C.verdeBg, color: modoVariedade === m ? "#fff" : C.verdeEscuro, border: "none", borderRadius: 8, padding: "8px 10px", fontWeight: 800, fontSize: 12.5 }}>{txt}</button>;
-        const cobreDe = (d, pop) => { const info = infoSementeDe(d.produto, estoque); const dose = doseSementePorHa(pop, d.base === "kg" ? "kg" : "bag", info); return dose > 0 ? Math.floor((Math.max(0, saldoDe(d)) / dose) * 100) / 100 : 0; };
+        const cobreDe = (d, pop) => { const info = infoSementeDe(d.produto, estoque); const dose = doseSementePorHa(pop, unSementeDe(d.base), info); return dose > 0 ? Math.floor((Math.max(0, saldoDe(d)) / dose) * 100) / 100 : 0; };
         return (
           <div style={{ background: "#fff", border: `1.5px solid ${C.verdeEscuro}`, borderRadius: 10, padding: "10px 12px", marginTop: 8, color: C.navyEscuro }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>{talhoesObj.length > 1 && botaoModo("talhao", "📍 Escolher o talhão de cada uma")}{botaoModo("cadeia", "➡ Uma depois da outra (até acabar)")}</div>
