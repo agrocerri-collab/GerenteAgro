@@ -105,10 +105,13 @@ async function dentroDoLimite(uid, tipo, limite, res) {
 }
 
 // junta os tokens de uma lista de documentos de usuarios
-function tokensDe(docs) {
+// tipo: quem desligou esse aviso em ⚙️ Configurações (preferencias.avisos[tipo].celular === false) fica de fora
+function tokensDe(docs, tipo) {
   const lista = [];
   for (const d of docs) {
-    for (const t of (d.data().fcmTokens || [])) lista.push({ uid: d.id, token: t });
+    const u = d.data() || {};
+    if (tipo && ((((u.preferencias || {}).avisos || {})[tipo] || {}).celular === false)) continue;
+    for (const t of (u.fcmTokens || [])) lista.push({ uid: d.id, token: t });
   }
   return lista;
 }
@@ -206,7 +209,7 @@ exports.avisoRecomendacao = onDocumentCreated("fazendas/{fazendaId}/recomendacoe
   ]);
   const ciclo = rec.ciclo === "Safrinha" ? " (safrinha)" : "";
   await mandar(
-    tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], await contaDaFazenda(fazendaId))),
+    tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], await contaDaFazenda(fazendaId)), "recomendacoes"),
     `Nova recomendação — ${fazenda}`,
     `${rec.tipo || "Operação"}${rec.alvo ? ` · ${rec.alvo}` : ""}${ciclo}${rec.recomendadoPor ? ` · por ${rec.recomendadoPor}` : ""}`,
     destino(fazendaId, "apl", rec.modulo || "pulverizacao", null, evento.params.recId)
@@ -226,7 +229,7 @@ exports.avisoChuva = onDocumentCreated("fazendas/{fazendaId}/chuvas/{chuvaId}", 
   const mm = Number(ch.mm) || 0;
   const dia = ch.data ? `${String(ch.data).slice(8, 10)}/${String(ch.data).slice(5, 7)}` : "";
   await mandar(
-    tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], await contaDaFazenda(fazendaId))),
+    tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], await contaDaFazenda(fazendaId)), "chuva"),
     `Chuva — ${fazenda}`,
     `${mm.toLocaleString("pt-BR")} mm${ch.local ? ` no ${ch.local}` : ""}${dia ? ` em ${dia}` : ""}${ch.quem ? ` · por ${ch.quem}` : ""}`,
     destino(fazendaId, "chuva")
@@ -250,7 +253,7 @@ exports.avisoExecucao = onDocumentCreated("fazendas/{fazendaId}/execucoes/{execI
   const onde = talhao.nome ? ` em ${talhao.nome}${ex.areaExecutada ? ` (${ex.areaExecutada} ha)` : ""}` : "";
   const quando = ex.data ? ` em ${String(ex.data).slice(8, 10)}/${String(ex.data).slice(5, 7)}` : "";
   await mandar(
-    tokensDe(filtrarDestinatarios(consultoria.docs, await contaDaFazenda(fazendaId))),
+    tokensDe(filtrarDestinatarios(consultoria.docs, await contaDaFazenda(fazendaId)), "execucoes"),
     `Execução registrada — ${fazenda}`,
     `${oque}${onde}${ex.operador ? ` · por ${ex.operador}` : ""}${quando}`,
     destino(fazendaId, "apl", rec.modulo || "pulverizacao", null, ex.recomendacaoId || null)
@@ -322,7 +325,7 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
           });
           if (ultimaM && diasEntre(ultimaM, hoje) === 10 && !(await jaAvisou(fazendaId, `seca-${m.id}-${ultimaM}`))) {
             const daFazenda = await db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get();
-            await mandar(tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], contaFz)),
+            await mandar(tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], contaFz), "seca"),
               `⚠ 10 dias sem chuva no ${m.nome} — ${nome}`,
               `A área do pluviômetro ${m.nome} não vê chuva desde ${ultimaM.slice(8, 10)}/${ultimaM.slice(5, 7)}. Ponto de atenção na lavoura.`);
           }
@@ -332,7 +335,7 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
         chuvas.forEach((d) => { const c = d.data(); if ((Number(c.mm) || 0) > 0 && c.data && (!ultima || c.data > ultima)) ultima = c.data; });
         if (ultima && diasEntre(ultima, hoje) === 10 && !(await jaAvisou(fazendaId, "seca-" + ultima))) {
           const daFazenda = await db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get();
-          await mandar(tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], contaFz)),
+          await mandar(tokensDe(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], contaFz), "seca"),
             `10 dias sem chuva — ${nome}`,
             `Última chuva registrada em ${ultima.slice(8, 10)}/${ultima.slice(5, 7)}. Vale conferir a lavoura.`);
         }
@@ -351,7 +354,7 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
       for (const e of emergHoje) if (!(await jaAvisou(fazendaId, e.chave))) emergNovas.push(e.texto);
       if (emergNovas.length) {
         const daFaz = await db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get();
-        await mandar(tokensDe(filtrarDestinatarios([...daFaz.docs, ...consultoria.docs], contaFz)),
+        await mandar(tokensDe(filtrarDestinatarios([...daFaz.docs, ...consultoria.docs], contaFz), "emergencia"),
           `🌱 Provável emergência hoje — ${nome}`,
           `${emergNovas.join(", ")}: meio do plantio + 4 dias. Confira no campo; se for outro dia, corrija em Dados da lavoura.`,
           destino(fazendaId, "lavoura"));
@@ -372,9 +375,10 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
       });
 
       const daFazendaDocs = (await db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get()).docs;
-      const todos = tokensDe(filtrarDestinatarios([...daFazendaDocs, ...consultoria.docs], contaFz));
+      const todosDocs = filtrarDestinatarios([...daFazendaDocs, ...consultoria.docs], contaFz);
+      const todos = (tipo) => tokensDe(todosDocs, tipo);   // cada um recebe só o que deixou ligado em ⚙️ Configurações
       // quem mexe com dinheiro na fazenda (produtor/gerente) + consultoria
-      const financeiro = tokensDe(filtrarDestinatarios([...daFazendaDocs.filter((d) => !/operador|monitor/i.test(String(d.data().funcao || ""))), ...consultoria.docs], contaFz));
+      const financeiro = tokensDe(filtrarDestinatarios([...daFazendaDocs.filter((d) => !/operador|monitor/i.test(String(d.data().funcao || ""))), ...consultoria.docs], contaFz), "contas");
       const irFung = destino(fazendaId, "fungicidas");
       const vencidasFung = [];
       for (const d of lavoura.docs) {
@@ -389,11 +393,11 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
         const proximaDae = ultimaFung ? diasEntre(l.dataEmergencia, ultimaFung) + regra.intervalo : regra.primeira;
         if (ciclo > 0 && Math.max(proximaDae, dae) > ciclo - regra.antesColheita) continue;
         if (!ultimaFung && dae === regra.primeira - 2 && !(await jaAvisou(fazendaId, `fung1-${l.talhaoId}-${l.dataEmergencia}`))) {
-          await mandar(todos, `1ª fungicida se aproxima — ${nome}`,
+          await mandar(todos("fungicida"), `1ª fungicida se aproxima — ${nome}`,
             `${nomeTalhao(l.talhaoId)} (${l.cultura || "lavoura"}) está com ${dae} DAE: entra na janela de ${regra.primeira} dias em 2 dias.`, irFung);
         }
         if (ultimaFung && diasEntre(ultimaFung, hoje) === regra.intervalo - 2 && dae <= regra.fim && !(await jaAvisou(fazendaId, `fungN-${l.talhaoId}-${ultimaFung}`))) {
-          await mandar(todos, `Próxima fungicida em 2 dias — ${nome}`,
+          await mandar(todos("fungicida"), `Próxima fungicida em 2 dias — ${nome}`,
             `${nomeTalhao(l.talhaoId)}: última fungicida em ${ultimaFung.slice(8, 10)}/${ultimaFung.slice(5, 7)}, o intervalo de ${regra.intervalo} dias vence em 2 dias.`, irFung);
         }
         if (dae > regra.fim) continue;   // ciclo de fungicida encerrado: sem aviso de vencida
@@ -401,7 +405,7 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
         const prevista = ultimaFung ? diasEntre(ultimaFung, hoje) - regra.intervalo : dae - regra.primeira;
         if (prevista >= 0 && prevista % 3 === 0 && !(await jaAvisou(fazendaId, `fungV-${l.talhaoId}-${ultimaFung || l.dataEmergencia}-${prevista}`))) vencidasFung.push(`${nomeTalhao(l.talhaoId)}${prevista ? ` (${prevista} d)` : ""}`);
       }
-      if (vencidasFung.length) await mandar(todos, `Fungicida vencida — ${nome}`, `Sem fungicida executada no prazo: ${vencidasFung.join(", ")}. Toque para ver por talhão.`, irFung);
+      if (vencidasFung.length) await mandar(todos("fungicida"), `Fungicida vencida — ${nome}`, `Sem fungicida executada no prazo: ${vencidasFung.join(", ")}. Toque para ver por talhão.`, irFung);
 
       // ---- monitoramento de pragas: toda semana, da emergência à colheita ----
       const visitas = await base.collection("visitas").get();
@@ -422,12 +426,12 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
       // um aviso por talhão para o 1º monitoramento (a partir do 2º dia depois da emergência)
       for (const p of primeiros) {
         if (await jaAvisou(fazendaId, `mon1-${p.id}-${p.em}`)) continue;
-        await mandar(todos, `🌱 1º monitoramento — ${nome}`, `${p.nome}: fazer o 1º monitoramento até 5 dias depois da emergência, priorizando o ESTANDE.`, destino(fazendaId, "visitas"));
+        await mandar(todos("monitoramento"), `🌱 1º monitoramento — ${nome}`, `${p.nome}: fazer o 1º monitoramento até 5 dias depois da emergência, priorizando o ESTANDE.`, destino(fazendaId, "visitas"));
       }
       // uma vez por semana por fazenda (segunda) ou quando entra em atraso
       const semana = `${hoje.slice(0, 4)}-${Math.floor((new Date(hoje + "T12:00:00Z") - new Date(hoje.slice(0, 4) + "-01-01T12:00:00Z")) / (7 * 86400000))}`;
       if (atrasados.length && !(await jaAvisou(fazendaId, `mon-${semana}`))) {
-        await mandar(todos, `Monitoramento de pragas — ${nome}`, `Talhões para monitorar: ${atrasados.join(", ")}. 1º até 5 dias depois da emergência (estande); depois soja e demais a cada 10 dias, algodão toda semana.`, destino(fazendaId, "visitas"));
+        await mandar(todos("monitoramento"), `Monitoramento de pragas — ${nome}`, `Talhões para monitorar: ${atrasados.join(", ")}. 1º até 5 dias depois da emergência (estande); depois soja e demais a cada 10 dias, algodão toda semana.`, destino(fazendaId, "visitas"));
       }
 
       // ---- recomendação parada há 3 dias (não prévia, sem execução em algum talhão) ----
@@ -443,7 +447,7 @@ exports.lembretesDiarios = onSchedule({ schedule: "every day 06:30", timeZone: "
       });
       for (const p of paradas.slice(0, 5)) {
         if (await jaAvisou(fazendaId, `rec-${p.id}-${Math.floor(p.dias / 3)}`)) continue;
-        await mandar(todos, `Recomendação parada há ${p.dias} dias — ${nome}`,
+        await mandar(todos("recomendacoes"), `Recomendação parada há ${p.dias} dias — ${nome}`,
           `${p.r.tipo || "Operação"}${p.r.alvo ? ` · ${p.r.alvo}` : ""} em ${p.falta.map(nomeTalhao).join(", ")} ainda sem execução.`, destino(fazendaId, "apl", p.r.modulo || "pulverizacao", null, p.id));
       }
 
@@ -535,8 +539,8 @@ exports.resumoSemanal = onSchedule({ schedule: "every monday 06:00", timeZone: "
       const ehFinanceiro = (d) => !/operador|monitor/i.test(String(d.data().funcao || "")) && !d.data().soPonto;
       const abrir = destino(fazendaId, "resumo");
       const titulo = `📋 Resumo da semana — ${nome}`;
-      await mandar(tokensDe(daFazendaDocs.filter(ehFinanceiro)), titulo, [...partes, dinheiroTxt].join("\n"), abrir);
-      await mandar(tokensDe(daFazendaDocs.filter((d) => !ehFinanceiro(d) && !d.data().soPonto)), titulo, partes.join("\n"), abrir);
+      await mandar(tokensDe(daFazendaDocs.filter(ehFinanceiro), "resumo"), titulo, [...partes, dinheiroTxt].join("\n"), abrir);
+      await mandar(tokensDe(daFazendaDocs.filter((d) => !ehFinanceiro(d) && !d.data().soPonto), "resumo"), titulo, partes.join("\n"), abrir);
       // linha da fazenda no aviso único da consultoria (só o que pede atenção)
       const alertas = [semChuva != null && semChuva >= 10 ? `${semChuva} d sem chuva` : "", atrasadas ? `${atrasadas} pulv. atrasada${atrasadas === 1 ? "" : "s"}` : "", temDiesel && (saldo <= 0 || (daPara != null && daPara < 7)) ? "diesel baixo" : "", vencidas.length ? "conta vencida" : ""].filter(Boolean);
       const k = SO_AVISOS ? String(dados.conta || "_") : "_";
@@ -549,7 +553,7 @@ exports.resumoSemanal = onSchedule({ schedule: "every monday 06:00", timeZone: "
   for (const [conta, lista] of Object.entries(paraConsultoria)) {
     const docs = consultoria.docs.filter((d) => { const u = d.data() || {}; if (SO_AVISOS && (ehDono(d.id, u) || String(u.conta || "") !== conta)) return false; return true; });
     const atencao = lista.filter((x) => x.alertas.length);
-    await mandar(tokensDe(docs), `📋 Resumo da semana — ${lista.length} fazenda${lista.length === 1 ? "" : "s"}`,
+    await mandar(tokensDe(docs, "resumo"), `📋 Resumo da semana — ${lista.length} fazenda${lista.length === 1 ? "" : "s"}`,
       atencao.length ? `Pedem atenção: ${atencao.slice(0, 6).map((x) => `${x.nome} (${x.alertas.join(", ")})`).join(" · ")}${atencao.length > 6 ? ` · +${atencao.length - 6}` : ""}. Abra cada fazenda → Hoje → Resumo da semana.` : "Tudo em dia nas fazendas. Abra cada fazenda → Hoje → Resumo da semana para mandar ao produtor.");
   }
 });

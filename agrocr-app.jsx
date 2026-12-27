@@ -1134,6 +1134,88 @@ const fmtN = (n) => {
   return n.toLocaleString("pt-BR", { maximumFractionDigits: casas });
 };
 
+// =========================== CONFIGURAÇÕES DA PESSOA ===========================
+// Cada pessoa escolhe (Daniel 27/12/2026): os avisos que quer ver (no Hoje e no celular) e a unidade de área
+// principal. No banco TUDO continua em hectare — estoque e contas não mudam; muda só o que aparece e o que se digita.
+const UNIDADES_AREA = {
+  ha: { nome: "Hectare", sigla: "ha", ha: 1, detalhe: "10.000 m²" },
+  alqp: { nome: "Alqueire paulista", sigla: "alq", ha: 2.42, detalhe: "2,42 ha · Paraná, São Paulo" },
+  alqm: { nome: "Alqueire mineiro/goiano", sigla: "alq", ha: 4.84, detalhe: "4,84 ha · Minas, Goiás" },
+  alqn: { nome: "Alqueire do norte", sigla: "alq", ha: 2.72, detalhe: "2,72 ha · Norte e Nordeste" },
+};
+// avisos que a pessoa liga/desliga: hoje = linha no painel Hoje; celular = aviso que chega no celular
+const TIPOS_AVISO = [
+  { id: "recomendacoes", nome: "Recomendações para executar", desc: "nova recomendação e recomendação parada", hoje: true, celular: true },
+  { id: "fungicida", nome: "Fungicida", desc: "1ª fungicida chegando, próxima e vencida", hoje: true, celular: true },
+  { id: "monitoramento", nome: "Monitoramento de pragas", desc: "1º monitoramento, talhões para monitorar, praga acima do nível", hoje: true, celular: true, padraoHoje: false },
+  { id: "maquinas", nome: "Máquinas", desc: "troca de óleo/revisão vencida e problemas do checklist", hoje: true },
+  { id: "validade", nome: "Validade de produto", desc: "produto vencido ou vencendo no estoque", hoje: true },
+  { id: "chuva", nome: "Chuva lançada", desc: "quando alguém lança chuva", celular: true },
+  { id: "seca", nome: "Dias sem chuva", desc: "10 dias sem chuva no pluviômetro", celular: true },
+  { id: "emergencia", nome: "Provável emergência", desc: "plantio + 4 dias", celular: true },
+  { id: "execucoes", nome: "Execução registrada", desc: "quando a fazenda lança uma execução (consultoria)", celular: true, so: "consultoria" },
+  { id: "contas", nome: "Contas a pagar", desc: "conta que vence amanhã ou venceu", celular: true, financeiro: true },
+  { id: "resumo", nome: "Resumo da semana", desc: "botão no Hoje e aviso de segunda às 6h", hoje: true, celular: true },
+];
+function prefsLocais() { try { return JSON.parse(localStorage.getItem("agrocr:prefs") || "null") || {}; } catch (e) { return {}; } }
+let _prefs = prefsLocais();
+let _areaAgora = null;            // troca rápida no topo: vale só até fechar o app
+const _ouvintesPrefs = new Set();
+function prefsAtuais() { return _prefs; }
+function definirPrefs(p) {
+  _prefs = p && typeof p === "object" ? p : {};
+  try { localStorage.setItem("agrocr:prefs", JSON.stringify(_prefs)); } catch (e) {}
+  _ouvintesPrefs.forEach((f) => { try { f(); } catch (e) {} });
+}
+function trocarAreaAgora(k) { _areaAgora = k || null; _ouvintesPrefs.forEach((f) => { try { f(); } catch (e) {} }); }
+function ouvirPrefs(f) { _ouvintesPrefs.add(f); return () => _ouvintesPrefs.delete(f); }
+const areaPrincipal = () => (UNIDADES_AREA[_prefs.area] ? _prefs.area : "ha");
+const unidAreaAtual = () => (_areaAgora && UNIDADES_AREA[_areaAgora] ? _areaAgora : areaPrincipal());
+const UA = () => UNIDADES_AREA[unidAreaAtual()];
+const siglaArea = () => UA().sigla;
+const emAlqueire = () => UA().ha !== 1;
+// área: hectare → unidade da pessoa (e de volta, para o que ela digita)
+const haParaUnid = (ha) => num(ha) / UA().ha;
+const unidParaHa = (v) => num(v) * UA().ha;
+// "por área" (dose, R$, sacas, sementes): por hectare → por unidade da pessoa (1 alq = 2,42 ha → 2,42× a dose)
+const porHaParaUnid = (v) => num(v) * UA().ha;
+const porUnidParaHa = (v) => num(v) / UA().ha;
+// o que se mostra num campo de dose/área já preenchido (sem casas demais)
+const campoArea = (ha) => (ha === "" || ha == null || !isFinite(num(ha)) || (num(ha) === 0 && String(ha).trim() === "") ? "" : String(Math.round(haParaUnid(ha) * 10000) / 10000));
+const campoPorArea = (v) => (v === "" || v == null ? "" : String(Math.round(porHaParaUnid(v) * 10000) / 10000));
+// textos prontos
+function fmtArea(ha, casas) {
+  const v = haParaUnid(ha);
+  const t = casas != null ? v.toLocaleString("pt-BR", { maximumFractionDigits: casas, minimumFractionDigits: 0 }) : fmtN(v);
+  return `${t} ${siglaArea()}`;
+}
+const porArea = () => "/" + siglaArea();                       // "/ha" ou "/alq"
+const doseTxt = (dose, unidade) => `${fmtN(Math.round(porHaParaUnid(dose) * 10000) / 10000)} ${unidade || ""}/${siglaArea()}`;
+const moedaPorArea = (rsPorHa) => `${fmtMoeda(porHaParaUnid(rsPorHa))}/${siglaArea()}`;
+const nPorArea = (porHa, casas) => { const v = porHaParaUnid(porHa); return casas != null ? (Math.round(v * 10 ** casas) / 10 ** casas).toLocaleString("pt-BR", { maximumFractionDigits: casas }) : fmtN(v); };
+// Campo para digitar um valor POR ÁREA (dose, R$, sementes, plantas) ou uma ÁREA, na unidade da pessoa.
+// Por dentro o valor continua em hectare: em "ha" passa direto; em alqueire converte na ida e na volta.
+function CampoPorArea({ value, onValor, area, ...resto }) {
+  const conv = area ? haParaUnid : porHaParaUnid;
+  const volta = area ? unidParaHa : porUnidParaHa;
+  const mostrar = (v) => (v === "" || v == null ? "" : !emAlqueire() ? String(v) : String(Math.round(conv(v) * 10000) / 10000));
+  const [txt, setTxt] = useState(() => mostrar(value));
+  const ultimo = useRef(value);
+  const unid = unidAreaAtual();
+  useEffect(() => { if (value !== ultimo.current) { ultimo.current = value; setTxt(mostrar(value)); } }, [value]);
+  useEffect(() => { setTxt(mostrar(value)); }, [unid]);
+  return <input type="number" inputMode="decimal" {...resto} value={txt}
+    onChange={(e) => { const t = e.target.value; setTxt(t); const v = t === "" || !emAlqueire() ? t : String(volta(num(t))); ultimo.current = v; if (onValor) onValor(v, e); }} />;
+}
+// aviso ligado? (padrão: ligado, menos o que o tipo marca como padrão desligado)
+function avisoLigado(id, canal) {
+  const t = TIPOS_AVISO.find((x) => x.id === id);
+  const v = ((_prefs.avisos || {})[id] || {})[canal];
+  if (typeof v === "boolean") return v;
+  if (t && canal === "hoje" && t.padraoHoje === false) return false;
+  return true;
+}
+
 // Quanto do produto vai na área, já na unidade mais prática de medir no campo
 // (500 mL/ha em 100 ha vira "50 L", e não "50000 mL")
 function totalProduto(dose, unidade, ha, mlPorDose) {
@@ -1853,6 +1935,11 @@ export default function App() {
 
   const [verFila, setVerFila] = useState(false);     // toque em "↑ N guardados": o que está no aparelho, o erro e a cópia
   const [verSenha, setVerSenha] = useState(false);   // janela "Minha conta" (toque no nome, no topo)
+  const [verConfig, setVerConfig] = useState(false); // ⚙️ Configurações da pessoa (avisos e unidade de área)
+  const [, setVersaoPrefs] = useState(0);            // trocou a unidade/avisos: redesenha o app todo
+  useEffect(() => ouvirPrefs(() => setVersaoPrefs((v) => v + 1)), []);
+  // as configurações vêm do cadastro da pessoa (valem em qualquer aparelho); sem nuvem, ficam no aparelho
+  useEffect(() => { if (perfil && perfil.preferencias && JSON.stringify(perfil.preferencias) !== JSON.stringify(prefsAtuais())) definirPrefs(perfil.preferencias); }, [perfil && JSON.stringify(perfil.preferencias || null)]);
   // versão nova publicada enquanto a aba está aberta (computador fica dias sem recarregar): acende o 🔄
   const [versaoNova, setVersaoNova] = useState("");
   const [atualizando, setAtualizando] = useState("");
@@ -1953,6 +2040,7 @@ export default function App() {
           ...perfil,
           nomeUsuario: d.nome || perfil.nomeUsuario,
           modoTela: d.modoTela || perfil.modoTela || null,
+          preferencias: d.preferencias || perfil.preferencias || null,
           admin: !!d.admin,
           permissoes: d.permissoes || null,
           fazendasLimitadas: Array.isArray(d.fazendasLimitadas)
@@ -1961,7 +2049,7 @@ export default function App() {
         };
       } else if (perfil.tipo === "fazenda" && Array.isArray(d.fazendas)) {
         // a função (operador / gerente / produtor…) também vem ao vivo: é ela que decide a tela curta
-        novo = { ...perfil, nomeUsuario: d.nome || perfil.nomeUsuario, modoTela: d.modoTela || perfil.modoTela || null, fazendasNuvem: d.fazendas, soPonto: !!d.soPonto, pontoPessoaId: d.pontoPessoaId || null, permissoes: d.permissoes || null, funcao: d.funcao || perfil.funcao || "Operador" };
+        novo = { ...perfil, nomeUsuario: d.nome || perfil.nomeUsuario, modoTela: d.modoTela || perfil.modoTela || null, preferencias: d.preferencias || perfil.preferencias || null, fazendasNuvem: d.fazendas, soPonto: !!d.soPonto, pontoPessoaId: d.pontoPessoaId || null, permissoes: d.permissoes || null, funcao: d.funcao || perfil.funcao || "Operador" };
       }
       if (novo && JSON.stringify(novo) !== JSON.stringify(perfil)) {
         setPerfil(novo);
@@ -2217,6 +2305,18 @@ export default function App() {
               {perfil.modoTela === "agronomo" ? "🧑‍🌾 Modo agrônomo" : "🚜 Modo produtor"}
             </button>
           )}
+          {perfil && (prefsAtuais().trocaRapida != null ? prefsAtuais().trocaRapida : areaPrincipal() !== "ha") && (
+            <button onClick={() => trocarAreaAgora(emAlqueire() ? "ha" : (areaPrincipal() !== "ha" ? areaPrincipal() : "alqp"))}
+              title="Trocar na hora entre hectare e alqueire (a principal fica a mesma — muda em ⚙️ Configurações)"
+              style={{ background: unidAreaAtual() !== areaPrincipal() ? C.amarelo : "rgba(255,255,255,.12)", color: "#fff", border: "1px solid rgba(255,255,255,.3)", borderRadius: 8, padding: "6px 10px", fontSize: 12, fontWeight: 900, flex: "none", whiteSpace: "nowrap" }}>
+              📐 {siglaArea()} ⇄ {emAlqueire() ? "ha" : "alq"}
+            </button>
+          )}
+          {perfil && !perfil.soPonto && (
+            <button onClick={() => setVerConfig(true)} title="Configurações: avisos e unidade de área" style={{ background: "rgba(255,255,255,.12)", color: "#fff", border: "1px solid rgba(255,255,255,.3)", borderRadius: 8, padding: "6px 10px", fontSize: 12, fontWeight: 800, flex: "none", whiteSpace: "nowrap" }}>
+              ⚙️ Configurações
+            </button>
+          )}
           {window.AGROCR_VERSAO && (
             <button onClick={() => atualizarAgora(setAtualizando)} disabled={!!atualizando} title={versaoNova ? `Versão nova publicada (${versaoNova}) — toque para atualizar` : "Buscar a versão mais nova do aplicativo"}
               style={{ background: versaoNova ? C.verde : "rgba(255,255,255,.12)", color: "#fff", border: `1px solid ${versaoNova ? C.verde : "rgba(255,255,255,.3)"}`, borderRadius: 8, padding: "6px 10px", fontSize: 12, fontWeight: versaoNova ? 900 : 700, flex: "none", whiteSpace: "nowrap" }}>
@@ -2231,6 +2331,15 @@ export default function App() {
         </div>
       </header>
 
+      {verConfig && perfil && <ModalConfiguracoes perfil={perfil} naNuvem={naNuvem} onFechar={() => setVerConfig(false)}
+        onSalvar={(p) => {
+          trocarAreaAgora(null);
+          definirPrefs(p);
+          const novo = { ...perfil, preferencias: p }; setPerfil(novo);
+          try { window.storage.set("agrocr:perfil", JSON.stringify(novo), false); } catch (e) {}
+          if (naNuvem && perfil.uid && window.Nuvem && Nuvem.gravarUsuario) Nuvem.gravarUsuario(perfil.uid, { preferencias: p }).catch(() => {});
+          setVerConfig(false);
+        }} />}
       {verFila && <ModalFila itens={filaMinha} descrever={descreverItemFila} quem={(perfil && perfil.nomeUsuario) || ""} onFechar={() => setVerFila(false)} />}
       {verSenha && perfil && <ModalTrocarSenha perfil={perfil} onFechar={() => setVerSenha(false)} naNuvem={naNuvem}
         onNome={(n) => { const novo = { ...perfil, nomeUsuario: n }; setPerfil(novo); try { window.storage.set("agrocr:perfil", JSON.stringify(novo), false); } catch (e) {} }} />}
@@ -2458,7 +2567,7 @@ export default function App() {
                 <div style={{ fontWeight: 900, fontSize: 17, color: C.navy }}>{f.nome}</div>
                 <div style={{ fontSize: 13, color: C.cinza }}>
                   {f.produtor}{f.municipio ? ` · ${f.municipio}` : ""} · {(f.talhoes || []).length} talhões ·{" "}
-                  {fmtN((f.talhoes || []).reduce((s, t) => s + num(t.areaHa), 0))} ha
+                  {fmtArea((f.talhoes || []).reduce((s, t) => s + num(t.areaHa), 0))}
                 </div>
               </button>
             ))}
@@ -3478,15 +3587,15 @@ function TelaGrupoGeral({ grupo, fazendas, onFechar, usuario, podeMover = true, 
         </div>
         <div style={cartao}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>📐 ÁREA</div>
-          <div style={{ fontSize: 19, fontWeight: 900, color: C.navy }}>{fmtN(tot.areaHa)} ha</div>
-          <div style={{ fontSize: 11, color: C.cinza }}>{tot.areaHa > 0 ? `custo médio ${fmtMoeda((tot.comprasRS + tot.custosRS) / tot.areaHa)}/ha` : "cadastre os talhões"}</div>
+          <div style={{ fontSize: 19, fontWeight: 900, color: C.navy }}>{fmtArea(tot.areaHa)}</div>
+          <div style={{ fontSize: 11, color: C.cinza }}>{tot.areaHa > 0 ? `custo médio ${moedaPorArea((tot.comprasRS + tot.custosRS) / tot.areaHa)}` : "cadastre os talhões"}</div>
         </div>
       </div>
 
       <div style={{ ...cartao, marginBottom: 10, overflowX: "auto" }}>
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 4 }}>Por fazenda</div>
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 480 }}>
-          <thead><tr><th style={th}>Fazenda</th><th style={th}>Safra</th><th style={{ ...th, textAlign: "right" }}>Área (ha)</th><th style={{ ...th, textAlign: "right" }}>Compras (R$)</th><th style={{ ...th, textAlign: "right" }}>Outros custos (R$)</th><th style={{ ...th, textAlign: "right" }}>Colhido (sc · algodão em @)</th></tr></thead>
+          <thead><tr><th style={th}>Fazenda</th><th style={th}>Safra</th><th style={{ ...th, textAlign: "right" }}>Área ({siglaArea()})</th><th style={{ ...th, textAlign: "right" }}>Compras (R$)</th><th style={{ ...th, textAlign: "right" }}>Outros custos (R$)</th><th style={{ ...th, textAlign: "right" }}>Colhido (sc · algodão em @)</th></tr></thead>
           <tbody>
             {porFazenda.map((x) => (
               <tr key={x.f.id}>
@@ -3513,7 +3622,7 @@ function TelaGrupoGeral({ grupo, fazendas, onFechar, usuario, podeMover = true, 
         <div style={{ ...cartao, marginBottom: 10, overflowX: "auto" }}>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 4 }}>🌾 Colheita por cultura (todas as fazendas)</div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr><th style={th}>Cultura</th><th style={{ ...th, textAlign: "right" }}>Colhido (sc · algodão em @)</th><th style={{ ...th, textAlign: "right" }}>Área colhida (ha)</th><th style={{ ...th, textAlign: "right" }}>Média (por ha)</th></tr></thead>
+            <thead><tr><th style={th}>Cultura</th><th style={{ ...th, textAlign: "right" }}>Colhido (sc · algodão em @)</th><th style={{ ...th, textAlign: "right" }}>Área colhida ({siglaArea()})</th><th style={{ ...th, textAlign: "right" }}>Média (por ha)</th></tr></thead>
             <tbody>
               {colheitaGeral.map((c) => (
                 <tr key={c.cultura}>
@@ -3588,10 +3697,10 @@ function TelaGrupoGeral({ grupo, fazendas, onFechar, usuario, podeMover = true, 
                 <div style={{ fontSize: 11, fontWeight: 800, color: C.verdeEscuro }}>🌱 ÁREA PROGRAMADA DO GRUPO</div>
                 {areas.map((a) => (
                   <div key={a.cultura + a.ciclo} style={{ marginTop: 4 }}>
-                    <span style={{ fontWeight: 900, fontSize: 16, color: C.navy }}>{a.cultura}{a.ciclo === "safrinha" ? " (safrinha)" : ""}: {fmtN(a.ha)} ha</span>
+                    <span style={{ fontWeight: 900, fontSize: 16, color: C.navy }}>{a.cultura}{a.ciclo === "safrinha" ? " (safrinha)" : ""}: {fmtArea(a.ha)}</span>
                     <span style={{ fontSize: 11.5, color: C.cinza, marginLeft: 8 }}>{a.talhoes} talh{a.talhoes === 1 ? "ão" : "ões"} · {Object.keys(a.porId).length} fazenda{Object.keys(a.porId).length === 1 ? "" : "s"}</span>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
-                      {porFazenda.filter((x) => num(a.porId[x.f.id]) > 0).map((x) => <span key={x.f.id} style={{ fontSize: 11, background: "#fff", borderRadius: 10, padding: "2px 8px", color: C.navyEscuro }}>{x.f.nome}: <b>{fmtN(a.porId[x.f.id])} ha</b></span>)}
+                      {porFazenda.filter((x) => num(a.porId[x.f.id]) > 0).map((x) => <span key={x.f.id} style={{ fontSize: 11, background: "#fff", borderRadius: 10, padding: "2px 8px", color: C.navyEscuro }}>{x.f.nome}: <b>{fmtArea(a.porId[x.f.id])}</b></span>)}
                     </div>
                   </div>
                 ))}
@@ -3986,16 +4095,16 @@ function SimulacaoSafrinha({ linhas, chave, onAplicar }) {
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "10px 0 6px" }}>
         {Object.entries(sim.porCultura).sort((a, b) => b[1].ha - a[1].ha).map(([c, v]) => (
-          <span key={c} style={{ background: "#FFF1C2", color: "#5C4500", borderRadius: 10, padding: "6px 10px", fontWeight: 900, fontSize: 14 }}>{c} <span style={{ fontWeight: 700, fontSize: 12 }}>{fmtN(v.ha)} ha · {v.n} talhão(ões)</span></span>
+          <span key={c} style={{ background: "#FFF1C2", color: "#5C4500", borderRadius: 10, padding: "6px 10px", fontWeight: 900, fontSize: 14 }}>{c} <span style={{ fontWeight: 700, fontSize: 12 }}>{fmtArea(v.ha)} · {v.n} talhão(ões)</span></span>
         ))}
         {!Object.keys(sim.porCultura).length && <span style={{ fontSize: 12.5, color: C.cinza }}>Coloque uma cultura com a janela de plantio para ver a divisão.</span>}
       </div>
-      {sim.fora.length > 0 && culturasJanela.length > 0 && <div style={{ fontSize: 12, color: "#7A5C00", marginBottom: 6 }}>Fora das janelas ({fmtN(Math.round(sim.fora.reduce((s2, t) => s2 + t.areaHa, 0) * 100) / 100)} ha): {sim.fora.map((t) => t.talhao).join(", ")} — mantêm o que já está programado; troque abaixo se quiser.</div>}
+      {sim.fora.length > 0 && culturasJanela.length > 0 && <div style={{ fontSize: 12, color: "#7A5C00", marginBottom: 6 }}>Fora das janelas ({fmtArea(Math.round(sim.fora.reduce((s2, t) => s2 + t.areaHa, 0) * 100) / 100)}): {sim.fora.map((t) => t.talhao).join(", ")} — mantêm o que já está programado; troque abaixo se quiser.</div>}
       <div>
         {sim.talhoes.map((t) => (
           <div key={t.chave} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "5px 2px", borderBottom: `1px solid ${C.fundo}`, fontSize: 12.5 }}>
             <div style={{ minWidth: 0 }}>
-              <b style={{ color: C.navy }}>{t.talhao}</b>{t.fazenda && new Set(sim.talhoes.map((x) => x.fazendaId)).size > 1 ? <span style={{ color: C.cinza }}> · {t.fazenda}</span> : null} <span style={{ color: C.cinza }}>· {fmtN(t.areaHa)} ha</span>
+              <b style={{ color: C.navy }}>{t.talhao}</b>{t.fazenda && new Set(sim.talhoes.map((x) => x.fazendaId)).size > 1 ? <span style={{ color: C.cinza }}> · {t.fazenda}</span> : null} <span style={{ color: C.cinza }}>· {fmtArea(t.areaHa)}</span>
               <div style={{ fontSize: 11.5, color: C.cinza }}>{t.colheita ? <>colhe {fmtD(t.colheita).slice(0, 5)} · planta {fmtD(t.plantio).slice(0, 5)}</> : "sem previsão de colheita"}{t.muda ? <span style={{ color: "#B06000", fontWeight: 800 }}> · hoje: {t.atual || "sem safrinha"}</span> : null}</div>
             </div>
             <select className="nao-imprimir" value={t.manual !== undefined ? t.manual : ""} onChange={(e) => { const v = e.target.value; const n = { ...escolhas }; if (v === "") delete n[t.chave]; else n[t.chave] = v; setEscolhas(n); }}
@@ -4075,7 +4184,7 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
         <div style={{ fontSize: 12.5, color: C.cinza }}>{filtroTexto}</div>
         {simular && <SimulacaoSafrinha chave={chave || titulo} onAplicar={onAplicarSafrinha || null}
           linhas={(linhas || []).filter((l) => !l.semLavoura && (!fazendaId || l.fazendaId === fazendaId) && (!cultura || l.cultura === cultura))} />}
-        <div style={{ fontSize: 20, fontWeight: 900, color: C.navy, margin: "4px 0 10px" }}>{fmtN(r.totalHa)} ha para colher <span style={{ fontSize: 13, fontWeight: 700, color: C.cinza }}>· {r.talhoes} talhão(ões) com previsão</span></div>
+        <div style={{ fontSize: 20, fontWeight: 900, color: C.navy, margin: "4px 0 10px" }}>{fmtArea(r.totalHa)} para colher <span style={{ fontSize: 13, fontWeight: 700, color: C.cinza }}>· {r.talhoes} talhão(ões) com previsão</span></div>
         {Object.keys(r.porCultura).length > 0 && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12, breakInside: "avoid" }}>
             {[["🌱 Safra — o que vai colher", r.porCultura, C.verdeEscuro, C.verdeBg], ["🌽 Safrinha prevista nessas áreas", r.porSafrinha, "#7A5C00", "#FFF7E0"]].map(([tit, mapa, cor, fundo]) => (
@@ -4083,7 +4192,7 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
                 <div style={{ fontSize: 12, fontWeight: 900, color: cor, marginBottom: 4 }}>{tit}</div>
                 {Object.entries(mapa).sort((a, b) => (a[0] === "Sem safrinha definida") - (b[0] === "Sem safrinha definida") || b[1] - a[1]).map(([c, ha]) => (
                   <div key={c} style={{ display: "flex", justifyContent: "space-between", gap: 6, fontSize: 13, padding: "2px 0", color: c === "Sem safrinha definida" ? C.cinza : C.navy }}>
-                    <span style={{ fontWeight: 800 }}>{tit.startsWith("🌱") && <span style={{ color: corDe(c) }}>■ </span>}{c}</span><b style={{ whiteSpace: "nowrap" }}>{fmtN(ha)} ha</b>
+                    <span style={{ fontWeight: 800 }}>{tit.startsWith("🌱") && <span style={{ color: corDe(c) }}>■ </span>}{c}</span><b style={{ whiteSpace: "nowrap" }}>{fmtArea(ha)}</b>
                   </div>
                 ))}
               </div>
@@ -4095,12 +4204,12 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
           <div key={g.chave} style={{ marginBottom: 14, breakInside: "avoid" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
               <b style={{ color: C.navy, fontSize: 15, textTransform: agrupar === "mes" ? "capitalize" : "none" }}>{g.rotulo}</b>
-              <span style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 15 }}>{fmtN(g.ha)} ha <span style={{ fontWeight: 600, color: C.cinza, fontSize: 12 }}>· {g.itens.length} talhão(ões)</span></span>
+              <span style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 15 }}>{fmtArea(g.ha)} <span style={{ fontWeight: 600, color: C.cinza, fontSize: 12 }}>· {g.itens.length} talhão(ões)</span></span>
             </div>
             <div style={{ display: "flex", height: 14, borderRadius: 7, overflow: "hidden", background: C.fundo, margin: "4px 0", width: `${Math.max(6, (g.ha / maxHa) * 100)}%` }}>
-              {Object.entries(g.porCultura).map(([c, ha]) => <div key={c} title={`${c} ${fmtN(ha)} ha`} style={{ width: `${(ha / g.ha) * 100}%`, background: corDe(c) }} />)}
+              {Object.entries(g.porCultura).map(([c, ha]) => <div key={c} title={`${c} ${fmtArea(ha)}`} style={{ width: `${(ha / g.ha) * 100}%`, background: corDe(c) }} />)}
             </div>
-            {Object.keys(g.porCultura).length > 1 && <div style={{ fontSize: 11.5, color: C.cinza }}>{Object.entries(g.porCultura).map(([c, ha]) => <span key={c} style={{ marginRight: 10 }}><span style={{ color: corDe(c), fontWeight: 900 }}>■</span> {c} {fmtN(Math.round(ha * 100) / 100)} ha</span>)}</div>}
+            {Object.keys(g.porCultura).length > 1 && <div style={{ fontSize: 11.5, color: C.cinza }}>{Object.entries(g.porCultura).map(([c, ha]) => <span key={c} style={{ marginRight: 10 }}><span style={{ color: corDe(c), fontWeight: 900 }}>■</span> {c} {fmtArea(Math.round(ha * 100) / 100)}</span>)}</div>}
             <div style={{ marginTop: 4 }}>
               {g.itens.map((l, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 2px", borderBottom: `1px solid ${C.fundo}`, fontSize: 12.5 }}>
@@ -4110,7 +4219,7 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
                   </div>
                   <div style={{ textAlign: "right", flex: "none" }}>
                     <b style={{ color: l.colhido ? C.cinza : C.navy }}>{fmtD(l.previsao.data).slice(0, 5)}{l.previsao.peloPlantio ? "*" : ""}</b>{l.colhido ? <span style={{ color: C.verdeEscuro, fontSize: 11 }}> ✓ colhido</span> : null}
-                    <div style={{ fontSize: 12, color: C.navyEscuro }}>{fmtN(l.areaHa)} ha</div>
+                    <div style={{ fontSize: 12, color: C.navyEscuro }}>{fmtArea(l.areaHa)}</div>
                   </div>
                 </div>
               ))}
@@ -4119,7 +4228,7 @@ function EscalonamentoColheita({ titulo, linhas, fazendas, fazendaInicial, onFec
         ))}
         {r.semPrevisao.length > 0 && (
           <div style={{ marginTop: 10, background: "#FFF7E0", borderRadius: 10, padding: "8px 10px", fontSize: 12.5, breakInside: "avoid" }}>
-            <b style={{ color: "#7A5C00" }}>Sem previsão ({fmtN(Math.round(r.semPrevisao.reduce((s2, l) => s2 + num(l.areaHa), 0) * 100) / 100)} ha):</b> {r.semPrevisao.map((l) => `${variasFazendas && !fazendaId ? l.fazenda + " · " : ""}${l.talhao} (${fmtN(l.areaHa)} ha)`).join(", ")} — falta a emergência ou o ciclo da variedade em Dados da lavoura.
+            <b style={{ color: "#7A5C00" }}>Sem previsão ({fmtArea(Math.round(r.semPrevisao.reduce((s2, l) => s2 + num(l.areaHa), 0) * 100) / 100)}):</b> {r.semPrevisao.map((l) => `${variasFazendas && !fazendaId ? l.fazenda + " · " : ""}${l.talhao} (${fmtArea(l.areaHa)})`).join(", ")} — falta a emergência ou o ciclo da variedade em Dados da lavoura.
           </div>
         )}
         <div style={{ fontSize: 11, color: C.cinza, borderTop: `1px solid ${C.borda}`, paddingTop: 6, marginTop: 12 }}>Previsão de colheita = emergência + ciclo da variedade (Dados da lavoura). * contado do plantio, sem emergência lançada.</div>
@@ -4275,9 +4384,9 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
             const total = cs.reduce((t, c) => t + num(mapa[c]), 0);
             return (
               <div key={rot} style={{ marginTop: 6 }}>
-                <div style={{ fontSize: 12, fontWeight: 900, color: cor }}>{rot}{cs.length ? <span style={{ fontWeight: 700, color: C.cinza }}> · {fmtN(Math.round(total * 100) / 100)} ha</span> : null}</div>
+                <div style={{ fontSize: 12, fontWeight: 900, color: cor }}>{rot}{cs.length ? <span style={{ fontWeight: 700, color: C.cinza }}> · {fmtArea(Math.round(total * 100) / 100)}</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
-                  {cs.length ? cs.map((c) => <span key={c} style={{ background: fundo, color: C.navy, borderRadius: 8, padding: "4px 9px", fontSize: 13, fontWeight: 800, whiteSpace: "nowrap" }}>{c + " "}<span style={{ color: cor }}>{`${fmtN(mapa[c])} ha`}</span></span>) : <span style={{ fontSize: 12.5, color: C.cinza }}>cadastre as lavouras</span>}
+                  {cs.length ? cs.map((c) => <span key={c} style={{ background: fundo, color: C.navy, borderRadius: 8, padding: "4px 9px", fontSize: 13, fontWeight: 800, whiteSpace: "nowrap" }}>{c + " "}<span style={{ color: cor }}>{`${fmtArea(mapa[c])}`}</span></span>) : <span style={{ fontSize: 12.5, color: C.cinza }}>cadastre as lavouras</span>}
                 </div>
               </div>
             );
@@ -4306,7 +4415,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
         return (
         <div key={x.f.id} style={{ ...cartao, marginBottom: 8, borderLeft: `5px solid ${x.statusFung === "atrasada" ? C.vermelho : x.statusFung === "alerta" ? "#E4C860" : C.verde}` }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center", paddingBottom: 6 }}>
-            <span style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{x.f.nome} <span style={{ color: C.cinza, fontWeight: 600, fontSize: 12 }}>· {fmtN(x.areaHa)} ha · {x.safra}</span></span>
+            <span style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>{x.f.nome} <span style={{ color: C.cinza, fontWeight: 600, fontSize: 12 }}>· {fmtArea(x.areaHa)} · {x.safra}</span></span>
             {x.pendencias > 0 && chip(`⏳ ${x.pendencias} pendência${x.pendencias > 1 ? "s" : ""}`, "#7A5C00", "#FFF7E0")}
           </div>
 
@@ -4328,9 +4437,9 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                 {cults.map((c) => {
                   const k = x.colheita[c] || {}, i = x.idade[c];
                   const resto = k.colhida ? " · colhida ✓" : k.pct > 0 ? ` · ${k.pct.toFixed(0)}% colhida` : i ? ` · ${i.novo.dae === i.velho.dae ? i.novo.dae : `${i.novo.dae}–${i.velho.dae}`} DAE` : "";
-                  return etiqueta("c" + c, "lavoura", `🌱 Safra: ${c} ${fmtN(x.culturas[c])} ha${resto}`, C.verdeEscuro, C.verdeBg);
+                  return etiqueta("c" + c, "lavoura", `🌱 Safra: ${c} ${fmtArea(x.culturas[c])}${resto}`, C.verdeEscuro, C.verdeBg);
                 })}
-                {Object.keys(x.safrinha).map((c) => etiqueta("s" + c, "lavoura", `🌽 Safrinha: ${c} ${fmtN(x.safrinha[c])} ha`, "#7A5C00", "#FFF7E0"))}
+                {Object.keys(x.safrinha).map((c) => etiqueta("s" + c, "lavoura", `🌽 Safrinha: ${c} ${fmtArea(x.safrinha[c])}`, "#7A5C00", "#FFF7E0"))}
                 {comPrev.length > 0 && !tudoColhido && <button key="col" className="nao-imprimir" onClick={() => setEscalona({ fazendaId: x.f.id })} style={{ background: "#FFF7E0", color: "#7A5C00", border: "none", borderRadius: 8, padding: "6px 9px", fontSize: 12, fontWeight: 800 }}>🌾 colheita a partir de {fmtD(comPrev[0].previsao.data)} · 📅 escalonamento</button>}
                 {etiqueta("chuva", "chuva", `🌧️ ${fmtN(x.mmTotal)} mm`, "#1F6FA8", "#E3F0FA")}
                 {etiqueta("fung", "fung", `🚿 ${txFung}`, tudoColhido ? C.cinza : corFung(x.statusFung), !tudoColhido && x.statusFung === "atrasada" ? "#FFF0F0" : C.fundo)}
@@ -4343,10 +4452,10 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                   const i = x.idade[c];
                   return (
                     <div key={c} style={linha}>
-                      <span style={{ flex: "none", minWidth: 150 }}>🌱 <span style={{ color: C.verdeEscuro, fontSize: 11.5, fontWeight: 800 }}>SAFRA</span> <b>{c}</b> <span style={{ color: C.cinza }}>· {fmtN(x.culturas[c])} ha</span></span>
+                      <span style={{ flex: "none", minWidth: 150 }}>🌱 <span style={{ color: C.verdeEscuro, fontSize: 11.5, fontWeight: 800 }}>SAFRA</span> <b>{c}</b> <span style={{ color: C.cinza }}>· {fmtArea(x.culturas[c])}</span></span>
                       <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                         {k.pct > 0 && chip(`${k.pct.toFixed(0)}% colhida${k.colhida ? " ✓" : ""}`, k.colhida ? C.verdeEscuro : "#7A5C00", k.colhida ? C.verdeBg : "#FFF7E0")}
-                        {k.media != null && chip(`média ${k.media.toFixed(1)} ${k.unid || "sc"}/ha`, C.navy, "#EEF2F7")}
+                        {k.media != null && chip(`média ${nPorArea(k.media, 1)} ${k.unid || "sc"}${porArea()}`, C.navy, "#EEF2F7")}
                         {!k.colhida && i && chip(i.novo.dae === i.velho.dae ? `${i.novo.dae} DAE` : `${i.novo.dae} a ${i.velho.dae} DAE`, C.navyEscuro, C.fundo)}
                         {!k.colhida && i && i.novo.dae !== i.velho.dae && <span style={{ fontSize: 11.5, color: C.cinza }}>mais nova {i.novo.nome} · mais velha {i.velho.nome}</span>}
                       </span>
@@ -4355,7 +4464,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                 })}
                 {Object.keys(x.safrinha).map((c) => (
                   <div key={"s" + c} style={linha}>
-                    <span style={{ flex: "none", minWidth: 150 }}>🌽 <span style={{ color: "#7A5C00", fontSize: 11.5, fontWeight: 800 }}>SAFRINHA</span> <b>{c}</b> <span style={{ color: C.cinza }}>· {fmtN(x.safrinha[c])} ha</span></span>
+                    <span style={{ flex: "none", minWidth: 150 }}>🌽 <span style={{ color: "#7A5C00", fontSize: 11.5, fontWeight: 800 }}>SAFRINHA</span> <b>{c}</b> <span style={{ color: C.cinza }}>· {fmtArea(x.safrinha[c])}</span></span>
                   </div>
                 ))}
                 {x.linhasLavoura.length > 0 && (
@@ -4367,7 +4476,7 @@ function TelaGrupoPanorama({ grupo, fazendas, onFechar, onAplicarSafrinha }) {
                       <tbody>{x.linhasLavoura.map((l, i) => (
                         <tr key={i}>
                           <td style={{ ...td, textAlign: "left", fontWeight: 800 }}>{l.talhao}</td>
-                          <td style={td}>{fmtN(l.areaHa)} ha</td>
+                          <td style={td}>{fmtArea(l.areaHa)}</td>
                           <td style={{ ...td, textAlign: "left", whiteSpace: "normal" }}>{l.semLavoura ? <span style={{ color: C.cinza }}>{l.cultura || "—"} · sem lavoura lançada</span> : <>{l.cultura}{l.variedade ? <span style={{ color: C.cinza }}> · {l.variedade}</span> : null}</>}</td>
                           <td style={{ ...td, fontWeight: 800, color: C.verdeEscuro }}>{l.dae != null ? l.dae : "—"}</td>
                           <td style={td}>{l.cicloDias ? `${l.cicloDias} d` : <span style={{ color: C.amarelo, fontWeight: 700 }}>sem ciclo</span>}</td>
@@ -5192,7 +5301,7 @@ function HomeConsultoria({ fazendas, grupos, naNuvem, usuario, onAbrir, onAbrirS
                   {f.nome}
                   {f.modelo && <span style={{ marginLeft: 8, background: "#FFF7E0", color: "#7A5C00", fontSize: 11, fontWeight: 800, borderRadius: 20, padding: "2px 9px", verticalAlign: "middle" }}>🎓 exemplo</span>}
                 </div>
-                <div style={{ fontSize: 13, color: C.cinza }}>{f.produtor}{f.municipio ? ` · ${f.municipio}` : ""} · {(f.talhoes || []).length} talhões · {area.toFixed(1)} ha</div>
+                <div style={{ fontSize: 13, color: C.cinza }}>{f.produtor}{f.municipio ? ` · ${f.municipio}` : ""} · {(f.talhoes || []).length} talhões · {fmtArea(area, 1)}</div>
                 {f.modelo && <div style={{ fontSize: 12, color: "#7A5C00", marginTop: 2 }}>Fazenda de exemplo com dados completos — mexa à vontade; quando quiser, exclua em Dados da fazenda.</div>}
               </div>
               <span style={{ color: C.verde, fontSize: 22, fontWeight: 800 }}>›</span>
@@ -5221,7 +5330,7 @@ function HomeConsultoria({ fazendas, grupos, naNuvem, usuario, onAbrir, onAbrirS
                     <div>
                       <div style={{ fontWeight: 900, fontSize: 17, color: aberto ? "#fff" : C.navy }}>👥 {g.nome}</div>
                       <div style={{ fontSize: 13, color: aberto ? "rgba(255,255,255,.75)" : C.cinza }}>
-                        {fazendasDoGrupo.length} fazendas · {areaG.toFixed(0)} ha
+                        {fazendasDoGrupo.length} fazendas · {fmtArea(areaG, 0)}
                       </div>
                     </div>
                     <span style={{ color: aberto ? "#fff" : C.navy, fontSize: 18, fontWeight: 800 }}>{aberto ? "▾" : "▸"}</span>
@@ -7013,7 +7122,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     // Panorama primeiro, ocupando a largura inteira (pedido do Daniel)
     ...(naNuvem && mostrar("panorama") ? [["panorama", "🌱", "Panorama geral da fazenda", "Lavoura, colheita, chuva, fungicida e pendências num olhar"]] : []),
     ...(naNuvem && veResumoGeral ? [["geral", "💰", "Resumo geral da fazenda", "Custo por hectare, estoque, colheita e diesel num olhar"]] : []),
-    ...(mostrar("dadosfazenda") ? [["dados", "📋", "Dados da fazenda", `${(fazenda.talhoes || []).length} talhões · ${areaTotal.toFixed(0)} ha`]] : []),
+    ...(mostrar("dadosfazenda") ? [["dados", "📋", "Dados da fazenda", `${(fazenda.talhoes || []).length} talhões · ${fmtArea(areaTotal, 0)}`]] : []),
     ...(mostrar("lavoura") ? [["lavoura", "🌿", "Dados da lavoura", (() => {
       const comDae = (lavoura || []).filter((l) => l.dataEmergencia).length;
       return comDae > 0 ? `${comDae} talhões com DAE` : "Cultura, plantio e emergência";
@@ -7844,7 +7953,7 @@ function AssistenteFazenda({ fazenda, safra, usuario, chuvas, colheitas, combust
   // resumo compacto dos dados — é o que o assistente "sabe" da fazenda
   function resumoDados() {
     const L = [];
-    L.push(`Fazenda ${fazenda.nome}, safra ${safra}. Talhões: ` + (talhoes.map((t) => `${t.nome} ${fmtN(num(t.areaHa))} ha`).join("; ") || "nenhum cadastrado") + ".");
+    L.push(`Fazenda ${fazenda.nome}, safra ${safra}. Talhões: ` + (talhoes.map((t) => `${t.nome} ${fmtArea(num(t.areaHa))}`).join("; ") || "nenhum cadastrado") + ".");
     const plu = fazenda.pluviometros || [];
     if (plu.length) {
       const mes = hojeISO().slice(0, 7);
@@ -7866,7 +7975,7 @@ function AssistenteFazenda({ fazenda, safra, usuario, chuvas, colheitas, combust
       const porCult = {}; const areas = {};
       cargas.forEach((c) => { const k = c.cultura || "?"; porCult[k] = porCult[k] || { kg: 0, n: 0 }; porCult[k].kg += num(c.pesoDescarga || c.pesoKg); porCult[k].n++; });
       (colheitas || []).filter((c) => c.tipo === "area").forEach((c) => { const k = c.cultura || "?"; areas[k] = (areas[k] || 0) + num(c.areaHa); });
-      L.push("Colheita: " + Object.keys(porCult).map((k) => `${k}: ${fmtN(porCult[k].kg / unidColheita(k).kg)} ${unidColheita(k).sigla}, ${fmtN(areas[k] || 0)} ha colhidos${areas[k] > 0 ? `, média ${(porCult[k].kg / 60 / areas[k]).toFixed(1)} sc/ha` : ""} (${porCult[k].n} cargas)`).join("; "));
+      L.push("Colheita: " + Object.keys(porCult).map((k) => `${k}: ${fmtN(porCult[k].kg / unidColheita(k).kg)} ${unidColheita(k).sigla}, ${fmtArea(areas[k] || 0)} colhidos${areas[k] > 0 ? `, média ${(porCult[k].kg / 60 / areas[k]).toFixed(1)} sc/ha` : ""} (${porCult[k].n} cargas)`).join("; "));
       const porTal = {};
       cargas.forEach((c) => { const t = talhoes.find((x) => x.id === c.talhaoId); const k = `${t ? t.nome : "?"} (${c.cultura || "?"})`; porTal[k] = (porTal[k] || 0) + num(c.pesoDescarga || c.pesoKg); });
       L.push("Colhido por talhão: " + Object.keys(porTal).map((k) => `${k}: ${fmtN(porTal[k] / 60)} sc`).join("; "));
@@ -8005,7 +8114,7 @@ function AssistenteFazenda({ fazenda, safra, usuario, chuvas, colheitas, combust
       if (r.acao === "area") {
         if (!(num(r.areaHa) > 0)) { poe("app", "Quantos hectares foram colhidos?"); return; }
         setPendente({ acao: "area", talhao: t, cultura, areaHa: num(r.areaHa), data: r.data || hojeISO(), quem: (r.quem && String(r.quem).trim()) || quem,
-          rotulo: `🌾 Área colhida: ${fmtN(num(r.areaHa))} ha de ${cultura} no ${t.nome}` });
+          rotulo: `🌾 Área colhida: ${fmtArea(num(r.areaHa))} de ${cultura} no ${t.nome}` });
       } else {
         setPendente({ acao: "carga", talhao: t, cultura, caminhao: r.caminhao ? String(r.caminhao).toUpperCase() : "", pesoKg: num(r.pesoKg), data: r.data || hojeISO(), quem: (r.quem && String(r.quem).trim()) || quem,
           rotulo: `🚚 Carga de ${cultura} no ${t.nome}${r.caminhao ? ` · ${String(r.caminhao).toUpperCase()}` : ""}${num(r.pesoKg) > 0 ? ` · ${fmtN(num(r.pesoKg) / unidColheita(cultura).kg)} ${unidColheita(cultura).sigla}` : " · sem peso (baixa depois)"}` });
@@ -8048,7 +8157,7 @@ function AssistenteFazenda({ fazenda, safra, usuario, chuvas, colheitas, combust
       registrar && registrar("Chuva (assistente)", v.lista.map((c) => `${c.pluviometro ? c.pluviometro.nome + " " : ""}${fmtN(c.mm)} mm`).join(" · ") + (v.quem ? ` · por ${v.quem}` : ""));
     } else if (v.acao === "area") {
       salvarColheitas([...(colheitas || []), { id: idNovo(), tipo: "area", cultura: v.cultura, talhaoId: v.talhao.id, data: v.data, areaHa: v.areaHa, quem: v.quem || quem }]);
-      registrar && registrar("Colheita — área (assistente)", `${v.cultura} · ${v.talhao.nome} · ${fmtN(v.areaHa)} ha`);
+      registrar && registrar("Colheita — área (assistente)", `${v.cultura} · ${v.talhao.nome} · ${fmtArea(v.areaHa)}`);
     } else if (v.acao === "carga") {
       salvarColheitas([...(colheitas || []), { id: idNovo(), tipo: "carga", cultura: v.cultura, talhaoId: v.talhao.id, data: v.data, caminhao: v.caminhao || "(sem placa)", pesoKg: v.pesoKg || null, status: "transito", quem: v.quem || quem }]);
       registrar && registrar("Colheita — carga (assistente)", `${v.cultura} · ${v.talhao.nome}${v.caminhao ? ` · ${v.caminhao}` : ""}`);
@@ -8489,7 +8598,7 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
       <Cartao>
         <Linha rotulo="Produtor" valor={fazenda.produtor} />
         <Linha rotulo="Município" valor={fazenda.municipio || "—"} />
-        <Linha rotulo="Área total (talhões)" valor={`${area.toFixed(1)} ha`} />
+        <Linha rotulo="Área total (talhões)" valor={fmtArea(area, 1)} />
         <Linha rotulo="Talhões" valor={String(talhoes.length)} />
       </Cartao>
 
@@ -8569,18 +8678,18 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
               ? <span>
                   {t.partes.map((p, k) => (
                     <span key={k} style={{ color: k === 0 ? "inherit" : C.navy }}>
-                      {k === 1 ? " + " : ""}{p.cultura} {fmtN(p.areaHa)} ha{p.culturaSafrinha ? <span style={{ color: C.verdeEscuro }}> (safrinha: {p.culturaSafrinha})</span> : null}
+                      {k === 1 ? " + " : ""}{p.cultura} {fmtArea(p.areaHa)}{p.culturaSafrinha ? <span style={{ color: C.verdeEscuro }}> (safrinha: {p.culturaSafrinha})</span> : null}
                     </span>
                   ))}
                 </span>
               : <span>{t.cultura}{t.culturaSafrinha ? <span style={{ color: C.verdeEscuro }}> + {t.culturaSafrinha} (safrinha)</span> : null}</span>}
-            <div style={{ fontSize: 13, color: C.cinza }}>{t.areaHa} ha{t.variedade ? ` · ${t.variedade}` : ""}</div>
+            <div style={{ fontSize: 13, color: C.cinza }}>{fmtArea(t.areaHa)}{t.variedade ? ` · ${t.variedade}` : ""}</div>
           </div>
           {(consultor || podeEditar) && (
             <div style={{ display: "flex", gap: 6, flex: "none" }}>
               <button onClick={() => setModalTalhao(t)}
                 style={{ background: "#fff", border: `1px solid ${C.navy}`, borderRadius: 8, color: C.navy, padding: "6px 10px", fontSize: 13, fontWeight: 700 }}>Editar</button>
-              <button onClick={async () => { if (await perguntaSimNao(`Excluir o talhão ${t.nome}?`)) { onAtualizar({ ...fazenda, talhoes: talhoes.filter((x) => x.id !== t.id) }); registrar && registrar("Talhão excluído", `${t.nome} · ${fmtN(t.areaHa)} ha`); } }}
+              <button onClick={async () => { if (await perguntaSimNao(`Excluir o talhão ${t.nome}?`)) { onAtualizar({ ...fazenda, talhoes: talhoes.filter((x) => x.id !== t.id) }); registrar && registrar("Talhão excluído", `${t.nome} · ${fmtArea(t.areaHa)}`); } }}
                 style={{ background: "#fff", border: `1px solid ${C.borda}`, borderRadius: 8, color: C.vermelho, padding: "6px 10px", fontSize: 13 }}>Excluir</button>
             </div>
           )}
@@ -8598,7 +8707,7 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
         <ModalLerTalhoes onFechar={() => setModalTalhoesIA(false)}
           onLancar={(novos) => {
             onAtualizar({ ...fazenda, talhoes: [...talhoes, ...novos.map((t) => ({ id: idNovo(), ...t }))] });
-            registrar && registrar("Talhões lidos por IA", `${novos.length} talhões · ${fmtN(novos.reduce((s, t) => s + num(t.areaHa), 0))} ha`);
+            registrar && registrar("Talhões lidos por IA", `${novos.length} talhões · ${fmtArea(novos.reduce((s, t) => s + num(t.areaHa), 0))}`);
             setModalTalhoesIA(false);
           }} />
       )}
@@ -8615,8 +8724,8 @@ function SecaoDados({ fazenda, fazendas, grupos, consultor, podeEditar, podeAces
             if (registrar) {
               registrar(editando ? "Talhão editado" : "Talhão criado",
                 editando && Math.abs((modalTalhao.areaHa || 0) - t.areaHa) > 1e-9
-                  ? `${t.nome} · área de ${fmtN(modalTalhao.areaHa)} para ${fmtN(t.areaHa)} ha`
-                  : `${t.nome} · ${fmtN(t.areaHa)} ha · ${t.cultura}`);
+                  ? `${t.nome} · área de ${fmtN(modalTalhao.areaHa)} para ${fmtArea(t.areaHa)}`
+                  : `${t.nome} · ${fmtArea(t.areaHa)} · ${t.cultura}`);
             }
             setModalTalhao(false);
           }} />
@@ -8958,7 +9067,7 @@ function SecaoFungicidas({ fazenda, apls, lavoura, irPara, onAtualizarFazenda, c
       {lista.map((f) => (
         <div key={f.t.id} style={{ background: fundo(f.status), border: `1.5px solid ${C.borda}`, borderLeft: `6px solid ${cor(f.status)}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
-            <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{f.t.nome}{f.parte ? ` · parte ${f.parte}` : ""} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {f.cultura} · {f.dae} DAE · {fmtN(f.areaHa || f.t.areaHa)} ha</span></div>
+            <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{f.t.nome}{f.parte ? ` · parte ${f.parte}` : ""} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {f.cultura} · {f.dae} DAE · {fmtArea(f.areaHa || f.t.areaHa)}</span></div>
             <div style={{ flex: "none", textAlign: "right" }}>
               <b style={{ color: cor(f.status), fontSize: 13 }}>
                 {f.encerrado ? (f.motivoFim === "colheita" ? "não precisa mais" : "ciclo encerrado") : f.diasPara < 0 ? `vencida há ${-f.diasPara} dia${f.diasPara === -1 ? "" : "s"}` : f.diasPara === 0 ? "aplicar hoje" : `próxima em ${f.diasPara} dia${f.diasPara === 1 ? "" : "s"}`}
@@ -9354,7 +9463,7 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   const hojeMs = Date.now();
   const linhas = [];
   // máquinas: troca vencida / perto e problemas do checklist em aberto
-  if (avisosMaquinas) {
+  if (avisosMaquinas && avisoLigado("maquinas", "hoje")) {
     const { vencidas, perto, problemas } = avisosMaquinas;
     if (vencidas.length) linhas.push({ cor: C.vermelho, icone: "🚜", titulo: `Troca/revisão vencida: ${vencidas.map((x) => x.nome).join(", ")}`, sub: vencidas.slice(0, 2).map((x) => x.texto).join(" · "), ir: () => irPara("diesel") });
     if (perto.length) linhas.push({ cor: C.amarelo, icone: "🚜", titulo: `Troca em até 30 h: ${perto.map((x) => x.nome).join(", ")}`, sub: perto.slice(0, 2).map((x) => x.texto).join(" · "), ir: () => irPara("diesel") });
@@ -9362,14 +9471,14 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   }
   // produto com validade vencida ou a menos de 60 dias, e que ainda tem saldo na fazenda
   const vencendo = (estoque || []).map((l) => ({ l, sv: situacaoValidade(l.validade, hoje) })).filter((x) => x.sv && x.sv.nivel !== "ok" && (x.l.entregue - x.l.usado + x.l.ajuste) > 0);
-  if (vencendo.length) {
+  if (vencendo.length && avisoLigado("validade", "hoje")) {
     const vencidos = vencendo.filter((x) => x.sv.nivel === "vencido");
     linhas.push({ cor: vencidos.length ? C.vermelho : C.amarelo, icone: "🧪", titulo: vencidos.length ? `${vencidos.length} produto${vencidos.length === 1 ? "" : "s"} com validade vencida no estoque` : `${vencendo.length} produto${vencendo.length === 1 ? "" : "s"} vencendo em até 60 dias`,
       sub: vencendo.slice(0, 4).map((x) => `${x.l.produto} ${x.sv.nivel === "vencido" ? "venceu" : "vence"} ${fmtD(x.l.validade)}`).join(" · ") + (vencendo.length > 4 ? ` · +${vencendo.length - 4}` : ""), ir: () => irPara("estoque") });
   }
   // recomendações à espera de execução (não prévias)
   const pendentes = (apls || []).filter((a) => !a.prevista && (a.talhaoIds || []).some((tid) => !(a.execucoes || {})[tid]));
-  if (pendentes.length) {
+  if (pendentes.length && avisoLigado("recomendacoes", "hoje")) {
     const maisAntiga = pendentes.map((a) => a.dataRecomendada || "").filter(Boolean).sort()[0];
     const dias = maisAntiga ? diasEntreISO(maisAntiga, hoje) : 0;
     const porMod = {}; for (const a of pendentes) porMod[moduloDe(a)] = (porMod[moduloDe(a)] || 0) + 1;
@@ -9378,9 +9487,26 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   // fungicidas
   const fung = resumoFungicidas(fazenda, apls, lavoura, hoje).filter((f) => !f.encerrado);
   const venc = fung.filter((f) => f.status === "vencida"), prox = fung.filter((f) => f.status === "proxima");
-  if (venc.length || prox.length) linhas.push({ cor: venc.length ? C.vermelho : C.amarelo, icone: "🛡️", titulo: venc.length ? `Fungicida vencida em ${venc.map((f) => f.t.nome).join(", ")}` : `Fungicida vence em até 3 dias: ${prox.map((f) => f.t.nome).join(", ")}`, sub: venc.length && prox.length ? `e vence em breve em ${prox.map((f) => f.t.nome).join(", ")}` : "programa por cultura em 🛡️ Fungicidas", ir: () => irPara("fungicidas") });
-  // monitoramento (1º monitoramento, monitorar pragas, praga acima do nível) SAIU do Hoje — era
-  // coisa demais (Daniel 27/12/2026); continua em Visitas técnicas → Monitoramento e no resumo da semana
+  if ((venc.length || prox.length) && avisoLigado("fungicida", "hoje")) linhas.push({ cor: venc.length ? C.vermelho : C.amarelo, icone: "🛡️", titulo: venc.length ? `Fungicida vencida em ${venc.map((f) => f.t.nome).join(", ")}` : `Fungicida vence em até 3 dias: ${prox.map((f) => f.t.nome).join(", ")}`, sub: venc.length && prox.length ? `e vence em breve em ${prox.map((f) => f.t.nome).join(", ")}` : "programa por cultura em 🛡️ Fungicidas", ir: () => irPara("fungicidas") });
+  // monitoramento: saiu do Hoje por padrão (Daniel 27/12/2026 — era coisa demais); quem quiser liga em ⚙️ Configurações
+  if (avisoLigado("monitoramento", "hoje")) {
+    const mons = (visitas || []).filter((v) => v.ehMonitoramento);
+    const agendas = (fazenda.talhoes || []).map((t) => {
+      const lv = (lavoura || []).find((l) => l.talhaoId === t.id); if (!lv || !lv.dataEmergencia) return null;
+      const ult = mons.filter((m) => m.talhaoId === t.id).map((m) => String(m.data || "").slice(0, 10)).sort().pop();
+      const ag = agendaMonitoramento(lv.dataEmergencia, ult, lv.cultura || t.cultura, hoje);
+      return ag && ag.dae >= 0 && ag.dae <= 240 && ag.precisa ? { t, ag } : null;
+    }).filter(Boolean);
+    const primeiros = agendas.filter((x) => x.ag.primeiro).map((x) => x.t);
+    const atrasados = agendas.filter((x) => !x.ag.primeiro).map((x) => x.t);
+    const de10 = new Date(hojeMs - 10 * 86400000).toISOString().slice(0, 10);
+    const ultimoPorTalhao = {};
+    for (const m of mons) if (m.talhaoId && (m.data || "") >= de10 && (!ultimoPorTalhao[m.talhaoId] || m.data > ultimoPorTalhao[m.talhaoId].data)) ultimoPorTalhao[m.talhaoId] = m;
+    const acimaNivel = Object.values(ultimoPorTalhao).map((m) => ({ m, acima: pragasAcima(fazenda, m) })).filter((x) => x.acima.length);
+    if (acimaNivel.length) linhas.push({ cor: C.vermelho, icone: "🐛", titulo: `Praga acima do nível: ${acimaNivel.map((x) => x.m.talhaoNome).join(", ")}`, sub: acimaNivel.slice(0, 2).map((x) => `${x.m.talhaoNome}: ${x.acima.map((a) => a.nome).join(", ")}`).join(" · "), ir: () => irPara("visitas") });
+    if (primeiros.length) linhas.push({ cor: agendas.some((x) => x.ag.primeiro && x.ag.status === "atrasado") ? C.vermelho : C.amarelo, icone: "🌱", titulo: `1º monitoramento (estande): ${primeiros.map((t) => t.nome).join(", ")}`, sub: "até 5 dias depois da emergência, priorizando o estande", ir: () => irPara("visitas") });
+    if (atrasados.length) linhas.push({ cor: C.amarelo, icone: "🐛", titulo: `Monitorar pragas: ${atrasados.map((t) => t.nome).join(", ")}`, sub: "soja e demais a cada 10 dias, algodão toda semana, até a colheita", ir: () => irPara("visitas") });
+  }
   // contas a pagar: ficam no painel do Financeiro (pedido do Daniel, 16/09/2026)
   // chuva dos últimos 7 dias (média entre pluviômetros)
   const de7 = new Date(hojeMs - 7 * 86400000).toISOString().slice(0, 10);
@@ -9425,7 +9551,7 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
           <span style={{ color: C.navy, fontWeight: 800 }}>›</span>
         </button>
       ))}
-      {onResumo && (
+      {onResumo && avisoLigado("resumo", "hoje") && (
         <button onClick={onResumo} style={{ width: "100%", marginTop: 8, padding: "10px 12px", background: new Date().getDay() === 1 ? "#E8F5E9" : C.fundo, border: `1.5px solid ${new Date().getDay() === 1 ? C.verde : C.borda}`, borderRadius: 11, display: "flex", alignItems: "center", gap: 8, textAlign: "left" }}>
           <span style={{ fontSize: 18 }}>📋</span>
           <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 13.5 }}>{new Date().getDay() === 1 ? "Resumo da semana passada pronto" : "Resumo da semana"}</b><span style={{ display: "block", fontSize: 11.5, color: C.cinza }}>chuva, operações, máquinas e contas · mandar no WhatsApp</span></span>
@@ -9433,6 +9559,49 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
         </button>
       )}
     </div>
+  );
+}
+
+// =========================== TELA DE CONFIGURAÇÕES ===========================
+function ModalConfiguracoes({ perfil, naNuvem, onSalvar, onFechar }) {
+  const ehConsultoria = perfil && perfil.tipo === "consultoria";
+  const veDinheiro = ehConsultoria || !/operador|monitor/i.test(String((perfil && perfil.funcao) || ""));
+  const [p, setP] = useState(() => JSON.parse(JSON.stringify(prefsAtuais() || {})));
+  const area = UNIDADES_AREA[p.area] ? p.area : "ha";
+  const ligado = (id, canal) => { const v = ((p.avisos || {})[id] || {})[canal]; if (typeof v === "boolean") return v; const t = TIPOS_AVISO.find((x) => x.id === id); return !(t && canal === "hoje" && t.padraoHoje === false); };
+  const mudar = (id, canal, v) => setP((x) => ({ ...x, avisos: { ...(x.avisos || {}), [id]: { ...((x.avisos || {})[id] || {}), [canal]: v } } }));
+  const tipos = TIPOS_AVISO.filter((t) => (!t.so || (t.so === "consultoria") === !!ehConsultoria) && (!t.financeiro || veDinheiro));
+  const chave = (on, rot, onClick) => (
+    <button onClick={onClick} style={{ flex: "none", minWidth: 74, padding: "7px 8px", borderRadius: 9, fontWeight: 800, fontSize: 12, background: on ? C.verdeBg : "#fff", color: on ? C.verdeEscuro : C.cinza, border: `1.5px solid ${on ? C.verde : C.borda}` }}>
+      {on ? "✓ " : ""}{rot}
+    </button>
+  );
+  return (
+    <Modal titulo="⚙️ Configurações" onFechar={onFechar}>
+      <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 10 }}>Vale só para você{naNuvem ? " — em qualquer aparelho que você entrar" : " neste aparelho"}.</div>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 15, marginBottom: 4 }}>📐 Unidade de área</div>
+      <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>A principal aparece sempre: áreas, doses (L/alqueire), custo, sacas e população. As contas e o estoque não mudam.</div>
+      {Object.entries(UNIDADES_AREA).map(([k, u]) => (
+        <button key={k} onClick={() => setP((x) => ({ ...x, area: k }))} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, textAlign: "left", padding: "10px 12px", marginBottom: 6, borderRadius: 11, background: area === k ? C.verdeBg : "#fff", border: `1.5px solid ${area === k ? C.verde : C.borda}` }}>
+          <span style={{ fontSize: 18 }}>{area === k ? "🔘" : "⚪"}</span>
+          <span style={{ flex: 1 }}><b style={{ color: C.navy }}>{u.nome}</b><span style={{ display: "block", fontSize: 12, color: C.cinza }}>{u.detalhe}</span></span>
+        </button>
+      ))}
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "4px 0 14px" }}>
+        <input type="checkbox" checked={p.trocaRapida != null ? !!p.trocaRapida : area !== "ha"} onChange={(e) => setP((x) => ({ ...x, trocaRapida: e.target.checked }))} style={{ width: 20, height: 20, marginTop: 0 }} />
+        Botão no topo para trocar hectare ⇄ alqueire na hora (sem mudar a principal)
+      </label>
+      <div style={{ fontWeight: 900, color: C.navy, fontSize: 15, marginBottom: 4 }}>🔔 Avisos</div>
+      <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}><b>No Hoje</b> = aparece no quadro do início da fazenda · <b>No celular</b> = chega aviso no celular</div>
+      {tipos.map((t) => (
+        <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 0", borderTop: `1px solid ${C.fundo}` }}>
+          <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: C.navy, fontSize: 13.5 }}>{t.nome}</b><span style={{ display: "block", fontSize: 11.5, color: C.cinza }}>{t.desc}</span></span>
+          {t.hoje ? chave(ligado(t.id, "hoje"), "No Hoje", () => mudar(t.id, "hoje", !ligado(t.id, "hoje"))) : <span style={{ minWidth: 74 }} />}
+          {t.celular ? chave(ligado(t.id, "celular"), "No celular", () => mudar(t.id, "celular", !ligado(t.id, "celular"))) : <span style={{ minWidth: 74 }} />}
+        </div>
+      ))}
+      <BotaoSalvar texto="Salvar configurações" onClick={() => onSalvar({ ...p, area })} />
+    </Modal>
   );
 }
 
@@ -9634,13 +9803,13 @@ function resumoDaSemana(d, de, ate, o) {
     const haP = Math.round(feitasP.reduce((s2, x) => s2 + x.ha, 0) * 10) / 10;
     const fv = fung.filter((x) => x.status === "vencida").map((x) => x.t.nome);
     blocos.push({ id: "pulv", ico: "🚿", titulo: "Pulverizações", alerta: atrasadas.length > 0 || fv.length > 0,
-      resumo: [atrasadas.length ? `⚠ ${plural(atrasadas.length, "atrasada", "atrasadas")}` : pendP.length ? "em dia" : "em dia, nada pendente", haP > 0 ? `${fmtN(haP)} ha feitos no período` : "nenhuma feita no período"].join(" · "),
+      resumo: [atrasadas.length ? `⚠ ${plural(atrasadas.length, "atrasada", "atrasadas")}` : pendP.length ? "em dia" : "em dia, nada pendente", haP > 0 ? `${fmtArea(haP)} feitos no período` : "nenhuma feita no período"].join(" · "),
       linhas: [...pendP.slice(0, 8).map((a) => `${atrasoDe(a) >= 3 ? "⚠ " : ""}${a.tipo || "Pulverização"}${a.alvo ? ` · ${a.alvo}` : ""} — ${faltaEm(a).map(nomeTal).filter(Boolean).join(", ")}${a.dataRecomendada ? ` · recomendada ${dd(String(a.dataRecomendada).slice(0, 10))} (${atrasoDe(a)} d)` : ""}`),
         ...(fv.length ? [`⚠ Fungicida vencida: ${fv.join(", ")}`] : [])] });
     // ---------- outras operações feitas ----------
     const porMod = {};
     for (const x of execs) { if (ehPulv(x.a) || !noPer(x.dia)) continue; const m = moduloDe(x.a); const g = porMod[m] || (porMod[m] = { ha: 0, talhoes: [] }); g.ha += x.ha; const nt = nomeTal(x.tid); if (nt && !g.talhoes.includes(nt)) g.talhoes.push(nt); }
-    const lo = Object.entries(porMod).map(([m, g]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${fmtN(Math.round(g.ha * 10) / 10)} ha — ${g.talhoes.join(", ")}`);
+    const lo = Object.entries(porMod).map(([m, g]) => `${(MODULOS[m] || MODULOS.pulverizacao).nome}: ${fmtArea(Math.round(g.ha * 10) / 10)} — ${g.talhoes.join(", ")}`);
     if (lo.length) blocos.push({ id: "outras", ico: "✅", titulo: "Outras operações feitas", resumo: plural(lo.length, "tipo", "tipos"), linhas: lo });
   }
   // ---------- diesel ----------
@@ -10451,7 +10620,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
         const ligados = poligonos.filter((p) => p.talhaoId).length;
         const todos = juntar ? [...kml.poligonos, ...poligonos] : poligonos;
         onSalvar({ ...(juntar ? kml : lido), poligonos: todos });
-        registrar && registrar(juntar ? "Mapa ampliado" : "Mapa importado", `${files.length > 1 ? files.length + " arquivos · " : ""}${poligonos.length} polígonos · ${fmtN(poligonos.reduce((s, p) => s + p.areaHa, 0))} ha`);
+        registrar && registrar(juntar ? "Mapa ampliado" : "Mapa importado", `${files.length > 1 ? files.length + " arquivos · " : ""}${poligonos.length} polígonos · ${fmtArea(poligonos.reduce((s, p) => s + p.areaHa, 0))}`);
         setSelecionado(null);
         setMsg(`${poligonos.length} polígonos lidos${files.length > 1 ? ` de ${files.length} arquivos` : ""}${juntar ? ` (mapa agora com ${todos.length})` : ""} ✓ · ${ligados > 0 ? `${ligados} ligados sozinhos aos talhões cadastrados (nome ou área)` : "ligue cada um ao seu talhão na lista abaixo"}${comErro ? ` · ${comErro} arquivo${comErro > 1 ? "s" : ""} não deu para ler` : ""}`);
       } catch (err) {
@@ -10901,7 +11070,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
           <div className="nao-imprimir" style={{ position: "fixed", inset: 0, background: "rgba(14,34,66,.94)", zIndex: 1000, display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", color: "#fff", flexWrap: "wrap" }}>
               <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                <div className="titulo" style={{ fontWeight: 900, fontSize: 16 }}>{ampliadoInfo.nome} · {fmtN(ampliadoInfo.areaHa)} ha</div>
+                <div className="titulo" style={{ fontWeight: 900, fontSize: 16 }}>{ampliadoInfo.nome} · {fmtArea(ampliadoInfo.areaHa)}</div>
                 <div style={{ fontSize: 11.5, color: "#C9D6E8" }}>{nomeIndice} de {fmtD(dataNdvi || hojeISO())} · Sentinel-2 · cada quadradinho é um pixel de {indice === "ndre" ? "20" : "10"} m do satélite{ndviCarregando ? " · carregando…" : ""}</div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 4, flex: "none" }}>
@@ -11049,7 +11218,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
 
       {kml && kml.poligonos && (
         <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}>
-          {kml.poligonos.length} polígonos · {fmtN(areaMapa)} ha no mapa
+          {kml.poligonos.length} polígonos · {fmtArea(areaMapa)} no mapa
           {satelite ? " · a imagem de satélite precisa de internet; sem sinal fica só o desenho" : ""}
           {kml.pontosAntes ? ` · desenho reduzido de ${fmtN(kml.pontosAntes)} para ${fmtN(kml.pontosDepois)} pontos para caber no aparelho` : ""}
         </div>
@@ -11063,15 +11232,15 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
           <div style={{ marginTop: 10, background: C.verdeBg, borderRadius: 10, padding: "10px 14px" }}>
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 16 }}>{t ? t.nome : `Desenho nº ${numeroDe[selecionado] || selecionado + 1}`}</div>
             <div style={{ fontSize: 13, color: C.cinza }}>
-              {t ? `nº ${numeroDe[selecionado] || selecionado + 1} no mapa · ` : ""}no arquivo: {pg.nome} · {fmtN(pg.areaHa)} ha medidos no mapa
-              {t ? ` · talhão cadastrado com ${fmtN(t.areaHa)} ha · ${t.cultura}` : " · ainda não ligado a um talhão"}
+              {t ? `nº ${numeroDe[selecionado] || selecionado + 1} no mapa · ` : ""}no arquivo: {pg.nome} · {fmtArea(pg.areaHa)} medidos no mapa
+              {t ? ` · talhão cadastrado com ${fmtArea(t.areaHa)} · ${t.cultura}` : " · ainda não ligado a um talhão"}
               {ehPequeno(selecionado) ? " · desenho pequeno (está na lista dos pequenos, no fim)" : ""}
             </div>
             {consultor && (
               <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center" }}>
                 <select style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={pg.talhaoId || ""} onChange={(e) => ligar(selecionado, e.target.value)}>
                   <option value="">— ligar a um talhão —</option>
-                  {talhoes.map((x) => <option key={x.id} value={x.id}>{x.nome} · {fmtN(x.areaHa)} ha</option>)}
+                  {talhoes.map((x) => <option key={x.id} value={x.id}>{x.nome} · {fmtArea(x.areaHa)}</option>)}
                 </select>
                 {!pg.talhaoId && <button onClick={() => criarTalhaoDoPoligono(selecionado)} style={{ background: C.verde, color: "#fff", border: "none", borderRadius: 8, padding: "8px 12px", fontWeight: 800, fontSize: 13, whiteSpace: "nowrap" }}>criar talhão</button>}
               </div>
@@ -11098,7 +11267,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
               <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
                 <button onClick={() => setEditarMapa({ idx: selecionado })} style={{ background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "7px 12px", fontWeight: 800, fontSize: 13 }}>✏️ Corrigir o contorno</button>
                 <button onClick={async () => {
-                  if (!await perguntaSimNao(`Tirar ${t ? t.nome : pg.nome} (${fmtN(pg.areaHa)} ha) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
+                  if (!await perguntaSimNao(`Tirar ${t ? t.nome : pg.nome} (${fmtArea(pg.areaHa)}) do mapa da fazenda?\n\nSai só o desenho. O talhão continua em Dados da fazenda, com tudo o que já foi lançado nele.`)) return;
                   onSalvar({ ...kml, poligonos: kml.poligonos.filter((_, j) => j !== selecionado) }); setSelecionado(null);
                   registrar && registrar("Talhão tirado do mapa", t ? t.nome : pg.nome);
                 }} style={{ background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 8, padding: "7px 12px", fontWeight: 700, fontSize: 13 }}>🗑 Tirar do mapa</button>
@@ -11151,13 +11320,13 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
                 <span style={{ display: "inline-block", background: pg.talhaoId ? C.verde : C.navy, color: "#fff", borderRadius: 6, minWidth: 24, textAlign: "center", padding: "1px 6px", marginRight: 8 }}>
                   {numeroDe[i]}
                 </span>
-                {fmtN(pg.areaHa)} ha
+                {fmtArea(pg.areaHa)}
                 <span style={{ color: C.cinza, fontWeight: 600, fontSize: 12 }}> · no arquivo: {pg.nome}</span>
               </button>
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                 <select style={{ flex: 1, minWidth: 0 }} value={pg.talhaoId || ""} onChange={(e) => ligar(i, e.target.value)}>
                   <option value="">— não usar este polígono —</option>
-                  {talhoes.map((t) => <option key={t.id} value={t.id}>{t.nome} · {fmtN(t.areaHa)} ha</option>)}
+                  {talhoes.map((t) => <option key={t.id} value={t.id}>{t.nome} · {fmtArea(t.areaHa)}</option>)}
                 </select>
                 {!pg.talhaoId && (
                   <button onClick={() => criarTalhaoDoPoligono(i)} title="cria o talhão já com a área do mapa"
@@ -11179,7 +11348,7 @@ function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalv
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <button onClick={() => setSelecionado(selecionado === i ? null : i)} style={{ background: "transparent", border: "none", padding: 0, textAlign: "left", fontSize: 13, color: C.navy, minWidth: 0 }}>
                   <span style={{ display: "inline-block", background: pg.talhaoId ? C.verde : C.navy, color: "#fff", borderRadius: 6, minWidth: 24, textAlign: "center", padding: "1px 6px", marginRight: 8, fontWeight: 800 }}>{numeroDe[i]}</span>
-                  <b>{fmtN(pg.areaHa)} ha</b> <span style={{ color: C.cinza, fontSize: 12 }}>· {pg.nome}</span>
+                  <b>{fmtArea(pg.areaHa)}</b> <span style={{ color: C.cinza, fontSize: 12 }}>· {pg.nome}</span>
                 </button>
                 <select style={{ width: "auto", fontSize: 12, padding: "4px 6px" }} value={pg.talhaoId || ""} onChange={(e) => ligar(i, e.target.value)}>
                   <option value="">não usar</option>
@@ -11803,7 +11972,7 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
             <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 6 }}>Só para ter noção do volume: a dose que o comprado dá se for aplicado na área inteira (da cultura da compra, ou da fazenda quando a compra não diz a cultura).</div>
             {linhas.map((l, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12.5, padding: "4px 0", borderTop: i ? `1px solid ${C.fundo}` : "none" }}>
-                <span style={{ minWidth: 0 }}><b>{l.produto}</b> <span style={{ color: C.cinza, fontSize: 11 }}>{l.ciclo}{l.cultura ? ` · ${l.cultura}` : ""} · {fmtN(Math.round(l.qtd * 100) / 100)} {l.base} ÷ {fmtN(l.areaHa)} ha</span></span>
+                <span style={{ minWidth: 0 }}><b>{l.produto}</b> <span style={{ color: C.cinza, fontSize: 11 }}>{l.ciclo}{l.cultura ? ` · ${l.cultura}` : ""} · {fmtN(Math.round(l.qtd * 100) / 100)} {l.base} ÷ {fmtArea(l.areaHa)}</span></span>
                 <b style={{ whiteSpace: "nowrap", color: l.porHa == null ? C.vermelho : C.verdeEscuro }}>{l.porHa == null ? "sem talhão dessa cultura" : `${fmtHa(l.porHa)} ${l.base}/ha`}</b>
               </div>
             ))}
@@ -14538,7 +14707,7 @@ function SecaoFuncionarios({ fazenda, funcionarios, usuario, registrar, onSalvar
         <div style={{ background: C.verdeEscuro, color: "#fff", borderRadius: 14, padding: 14 }}>
           <div style={{ fontSize: 12, opacity: 0.8 }}>{lista.length} PESSOA{lista.length === 1 ? " RECEBE" : "S RECEBEM"}</div>
           <div style={{ fontSize: 22, fontWeight: 900 }}>{fmtMoeda(totalLiquido)}</div>
-          <div style={{ fontSize: 11, opacity: 0.8 }}>líquido na carteira{areaTotal > 0 && folha > 0 ? ` · custo ${fmtMoeda(folha / areaTotal)}/ha por mês` : ""}</div>
+          <div style={{ fontSize: 11, opacity: 0.8 }}>líquido na carteira{areaTotal > 0 && folha > 0 ? ` · custo ${moedaPorArea(folha / areaTotal)} por mês` : ""}</div>
         </div>
       </div>
 
@@ -15802,7 +15971,7 @@ function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, o
             <label style={{ marginTop: 4 }}>Em qual talhão</label>
             <select value={talhaoId} onChange={(e) => setTalhaoId(e.target.value)} style={{ marginTop: 0 }}>
               <option value="">não informar</option>
-              {(talhoes || []).map((tal) => <option key={tal.id} value={tal.id}>{tal.nome}{num(tal.areaHa) > 0 ? ` · ${fmtN(num(tal.areaHa))} ha` : ""}</option>)}
+              {(talhoes || []).map((tal) => <option key={tal.id} value={tal.id}>{tal.nome}{num(tal.areaHa) > 0 ? ` · ${fmtArea(num(tal.areaHa))}` : ""}</option>)}
             </select>
           </div>
         </div>
@@ -16896,12 +17065,12 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
         <div style={{ background: C.navy, color: "#fff", borderRadius: 14, padding: 14 }}>
           <div style={{ fontSize: 12, opacity: 0.8 }}>INVESTIDO (compras + custos)</div>
           <div style={{ fontSize: 22, fontWeight: 900 }}>{fmtMoeda(investido)}</div>
-          <div style={{ fontSize: 12, opacity: 0.8 }}>{areaTotal > 0 ? `${fmtMoeda(investido / areaTotal)}/ha` : "cadastre os talhões para ver R$/ha"}</div>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>{areaTotal > 0 ? `${moedaPorArea(investido / areaTotal)}` : `cadastre os talhões para ver R$${porArea()}`}</div>
         </div>
         <div style={{ background: C.verdeEscuro, color: "#fff", borderRadius: 14, padding: 14 }}>
           <div style={{ fontSize: 12, opacity: 0.8 }}>APLICADO NA LAVOURA</div>
           <div style={{ fontSize: 22, fontWeight: 900 }}>{fmtMoeda(aplicadoMaisOutros)}</div>
-          <div style={{ fontSize: 12, opacity: 0.8 }}>{areaTotal > 0 ? `${fmtMoeda(aplicadoMaisOutros / areaTotal)}/ha` : ""}</div>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>{areaTotal > 0 ? `${moedaPorArea(aplicadoMaisOutros / areaTotal)}` : ""}</div>
           {unidadesIncompativeis.size > 0 && (
             <div style={{ fontSize: 11, background: "rgba(255,255,255,.18)", borderRadius: 8, padding: "5px 8px", marginTop: 6 }}>
               ⚠ Fora da conta por unidade diferente entre compra e dose: {[...unidadesIncompativeis].join("; ")}. Corrija a compra ou a receita para a mesma unidade (ex.: semente em kg nas duas).
@@ -16941,12 +17110,12 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
                   <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 12px" }}>
                     <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>INVESTIDO</div>
                     <div style={{ fontWeight: 900, fontSize: 17, color: C.navy }}>{fmtN(sacasInvest)} sc</div>
-                    <div style={{ fontSize: 11, color: C.cinza }}>{areaTotal > 0 ? `${fmtN(sacasInvest / areaTotal)} sc/ha` : ""}</div>
+                    <div style={{ fontSize: 11, color: C.cinza }}>{areaTotal > 0 ? `${nPorArea(sacasInvest / areaTotal)} sc${porArea()}` : ""}</div>
                   </div>
                   <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 12px" }}>
                     <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>APLICADO NA LAVOURA</div>
                     <div style={{ fontWeight: 900, fontSize: 17, color: C.verdeEscuro }}>{fmtN(sacasAplic)} sc</div>
-                    <div style={{ fontSize: 11, color: C.cinza }}>{areaTotal > 0 ? `${fmtN(sacasAplic / areaTotal)} sc/ha` : ""}</div>
+                    <div style={{ fontSize: 11, color: C.cinza }}>{areaTotal > 0 ? `${nPorArea(sacasAplic / areaTotal)} sc${porArea()}` : ""}</div>
                   </div>
                 </div>
                 {barterSacas > 0 && (
@@ -17064,7 +17233,7 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
           })}
           {areaTotal > 0 && (
             <div style={{ fontSize: 12, color: C.navy, fontWeight: 700, marginTop: 4 }}>
-              Equivalência: {fmtN(barterSacas / areaTotal)} sacas/ha da área total
+              Equivalência: {nPorArea(barterSacas / areaTotal)} sacas{porArea()} da área total
             </div>
           )}
         </div>
@@ -17141,7 +17310,7 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
         <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 14, padding: 14, marginBottom: 12 }}>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, marginBottom: 4 }}>Custo por talhão</div>
           <div style={{ fontSize: 11, color: C.cinza, marginBottom: 8 }}>
-            Insumo aplicado no talhão + custos lançados nele + rateio dos custos gerais ({fmtMoeda(rateioPorHa)}/ha pela área com lavoura — pastagem fica de fora).
+            Insumo aplicado no talhão + custos lançados nele + rateio dos custos gerais ({moedaPorArea(rateioPorHa)} pela área com lavoura — pastagem fica de fora).
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr 1fr", fontWeight: 800, fontSize: 11, color: C.navy, padding: "4px 0", borderBottom: `1px solid ${C.borda}` }}>
             <span>TALHÃO</span><span style={{ textAlign: "right" }}>INSUMO</span><span style={{ textAlign: "right" }}>TOTAL</span><span style={{ textAlign: "right" }}>R$/HA</span>
@@ -17153,7 +17322,7 @@ function SecaoCustos({ podeApagar, fazenda, safra, onAtualizarFazenda, prog, apl
             const total = insumo + proprios + rateioPorHa * (t.areaHa || 0);
             return (
               <div key={t.id} style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr 1fr", fontSize: 13, padding: "6px 0", borderBottom: `1px solid ${C.fundo}` }}>
-                <span><b>{t.nome}</b> <span style={{ color: C.cinza, fontSize: 11 }}>{fmtN(t.areaHa)} ha</span></span>
+                <span><b>{t.nome}</b> <span style={{ color: C.cinza, fontSize: 11 }}>{fmtArea(t.areaHa)}</span></span>
                 <span style={{ textAlign: "right" }}>{fmtMoeda(insumo)}</span>
                 <span style={{ textAlign: "right", fontWeight: 800 }}>{fmtMoeda(total)}</span>
                 <span style={{ textAlign: "right", color: C.navy, fontWeight: 800 }}>{t.areaHa > 0 ? fmtMoeda(total / t.areaHa) : "—"}</span>
@@ -17345,9 +17514,12 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
   const apagar = async (l) => { if (await perguntaSimNao(`Tirar "${l.operacao}" do planejamento?`)) onSalvar((linhas || []).filter((x) => x.id !== l.id)); };
   const campo = (l, k, largura, step) => {
     const emEdicao = edit && edit.id === l.id && edit.campo === k;
-    return <input type="number" inputMode="decimal" step={step || "any"} value={emEdicao ? edit.valor : l[k]} disabled={!podeEditar}
+    // área e R$/ha aparecem na unidade da pessoa (hectare ou alqueire) e são guardados em hectare
+    const mostra = (v) => (v === "" || v == null || !emAlqueire() ? v : k === "areaHa" ? campoArea(v) : k === "custoHa" ? campoPorArea(v) : v);
+    const guarda = (v) => (v === "" || !emAlqueire() ? v : k === "areaHa" ? String(unidParaHa(v)) : k === "custoHa" ? String(porUnidParaHa(v)) : v);
+    return <input type="number" inputMode="decimal" step={step || "any"} value={emEdicao ? edit.valor : mostra(l[k])} disabled={!podeEditar}
       onChange={(e) => setEdit({ id: l.id, campo: k, valor: e.target.value })}
-      onBlur={() => { if (emEdicao) { mudar(l.id, k, edit.valor); setEdit(null); } }}
+      onBlur={() => { if (emEdicao) { mudar(l.id, k, guarda(edit.valor)); setEdit(null); } }}
       style={{ width: largura, padding: "4px 5px", textAlign: "right", fontSize: 12.5, marginTop: 0 }} />;
   };
   const th = { fontSize: 10.5, fontWeight: 800, color: C.navy, padding: "4px 4px", borderBottom: `1px solid ${C.borda}`, textAlign: "right", whiteSpace: "nowrap" };
@@ -17366,7 +17538,7 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
       {(linhas || []).length > 0 && (
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr><th style={{ ...th, textAlign: "left" }}>Operação</th><th style={th}>Quem faz</th><th style={th}>Área (ha)</th><th style={th}>Vezes</th><th style={th}>R$/ha</th><th style={th}>Planejado</th><th style={th}>Real (R$)</th><th style={th}>Diesel</th><th style={th}>Feito no campo</th><th style={th}></th></tr></thead>
+            <thead><tr><th style={{ ...th, textAlign: "left" }}>Operação</th><th style={th}>Quem faz</th><th style={th}>Área ({siglaArea()})</th><th style={th}>Vezes</th><th style={th}>R{porArea()}</th><th style={th}>Planejado</th><th style={th}>Real (R$)</th><th style={th}>Diesel</th><th style={th}>Feito no campo</th><th style={th}></th></tr></thead>
             <tbody>
               {r.linhas.map((l) => {
                 const pct = l.planejado > 0 && l.realizado > 0 ? (l.realizado / l.planejado) * 100 : null;
@@ -17378,20 +17550,20 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
                         <option value="propria">próprio</option><option value="terceirizada">terceirizado</option>
                       </select>
                     </td>
-                    <td style={td}>{l.areaModo === "talhoes" || l.areaModo === "pct" ? <span title={rotuloArea(l)}>{fmtN(Math.round(l.areaHa * 10) / 10)}<div style={{ fontSize: 10, color: C.cinza }}>{rotuloArea(l)}</div></span> : campo(l, "areaHa", 70)}</td>
+                    <td style={td}>{l.areaModo === "talhoes" || l.areaModo === "pct" ? <span title={rotuloArea(l)}>{fmtN(Math.round(haParaUnid(l.areaHa) * 10) / 10)}<div style={{ fontSize: 10, color: C.cinza }}>{rotuloArea(l)}</div></span> : campo(l, "areaHa", 70)}</td>
                     <td style={td}>{campo(l, "vezes", 48, "1")}</td>
                     <td style={td}>{campo(l, "custoHa", 76)}</td>
                     <td style={{ ...td, fontWeight: 800 }}>{fmtMoeda(l.planejado)}</td>
                     <td style={{ ...td, fontWeight: 800, color: pct != null && pct > 100 ? C.vermelho : l.realizado > 0 ? C.verdeEscuro : C.cinza }}>{l.realizado > 0 ? `${fmtMoeda(l.realizado)}${pct != null ? ` (${fmtN(Math.round(pct))}%)` : ""}` : "—"}{l.nLanc > 0 && <div style={{ fontSize: 10, color: C.cinza, fontWeight: 400 }}>{l.nLanc} lançamento{l.nLanc > 1 ? "s" : ""}</div>}</td>
                     <td style={{ ...td, fontSize: 11.5, color: C.navyEscuro }}>{l.dieselL > 0 ? <>{fmtN(Math.round(l.dieselL))} L{l.dieselRS > 0 ? <div style={{ fontWeight: 800 }}>≈ {fmtMoeda(l.dieselRS)}</div> : null}<div style={{ fontSize: 10, color: C.cinza }}>{l.nAbast} abast.</div></> : "—"}</td>
-                    <td style={{ ...td, fontSize: 11.5, color: C.navyEscuro }}>{l.temCampo ? (l.execs ? `${l.execs} execuç${l.execs > 1 ? "ões" : "ão"} · ${fmtN(Math.round(l.haFeito))} de ${fmtN(Math.round(l.haPlanejado))} ha` : `0 de ${fmtN(Math.round(l.haPlanejado))} ha`) : "—"}</td>
+                    <td style={{ ...td, fontSize: 11.5, color: C.navyEscuro }}>{l.temCampo ? (l.execs ? `${l.execs} execuç${l.execs > 1 ? "ões" : "ão"} · ${fmtN(Math.round(haParaUnid(l.haFeito)))} de ${fmtArea(Math.round(l.haPlanejado))}` : `0 de ${fmtArea(Math.round(l.haPlanejado))}`) : "—"}</td>
                     <td style={td}>{podeEditar && <button className="nao-imprimir" onClick={() => apagar(l)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 14 }}>🗑</button>}</td>
                   </tr>
                 );
               })}
             </tbody>
             <tfoot><tr>
-              <td colSpan={5} style={{ ...td, textAlign: "left", fontWeight: 900, color: C.navy, borderBottom: "none" }}>TOTAL DAS OPERAÇÕES{areaTotal > 0 ? <span style={{ fontWeight: 600, color: C.cinza }}> · {fmtMoeda(haTot)}/ha{precoSaca > 0 ? ` · ${fmtN(Math.round((haTot / precoSaca) * 100) / 100)} sc/ha` : ""}</span> : null}{r.planejadoSafrinha > 0 && <div style={{ fontSize: 10.5, fontWeight: 600, color: C.cinza }}>safra {fmtMoeda(r.planejadoSafra)} · safrinha {fmtMoeda(r.planejadoSafrinha)}</div>}</td>
+              <td colSpan={5} style={{ ...td, textAlign: "left", fontWeight: 900, color: C.navy, borderBottom: "none" }}>TOTAL DAS OPERAÇÕES{areaTotal > 0 ? <span style={{ fontWeight: 600, color: C.cinza }}> · {moedaPorArea(haTot)}{precoSaca > 0 ? ` · ${nPorArea(Math.round((haTot / precoSaca) * 100) / 100)} sc${porArea()}` : ""}</span> : null}{r.planejadoSafrinha > 0 && <div style={{ fontSize: 10.5, fontWeight: 600, color: C.cinza }}>safra {fmtMoeda(r.planejadoSafra)} · safrinha {fmtMoeda(r.planejadoSafrinha)}</div>}</td>
               <td style={{ ...td, fontWeight: 900, color: C.navy, borderBottom: "none" }}>{fmtMoeda(r.planejado)}</td>
               <td style={{ ...td, fontWeight: 900, color: r.planejado > 0 && r.realizado > r.planejado ? C.vermelho : C.verdeEscuro, borderBottom: "none" }}>{r.realizado > 0 ? `${fmtMoeda(r.realizado)} (${fmtN(Math.round((r.realizado / (r.planejado || 1)) * 100))}%)` : "—"}</td>
               <td colSpan={3} style={{ ...td, borderBottom: "none", fontSize: 10.5, color: C.cinza, textAlign: "left" }}>{r.dieselComServico > 0 || r.dieselSemServico > 0 ? `diesel com serviço informado ${fmtN(Math.round(r.dieselComServico))} L · sem ${fmtN(Math.round(r.dieselSemServico))} L${r.precoL > 0 ? ` · ${fmtMoeda(r.precoL)}/L` : ""}` : ""}</td>
@@ -17429,23 +17601,23 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
             <div style={{ flex: "1 1 110px" }}><label style={{ marginTop: 0 }}>Quem faz</label>
               <select value={novo.execucao} onChange={(e) => setNovo({ ...novo, execucao: e.target.value })} style={{ marginTop: 0 }}><option value="propria">próprio</option><option value="terceirizada">terceirizado</option></select></div>
             <div style={{ flex: "0 1 64px" }}><label style={{ marginTop: 0 }}>Vezes</label><input type="number" inputMode="numeric" value={novo.vezes} onChange={(e) => setNovo({ ...novo, vezes: e.target.value })} style={{ marginTop: 0 }} /></div>
-            <div style={{ flex: "1 1 90px" }}><label style={{ marginTop: 0 }}>R$/ha</label><input type="number" inputMode="decimal" value={novo.custoHa} onChange={(e) => setNovo({ ...novo, custoHa: e.target.value })} placeholder={novo.execucao === "propria" ? "diesel + operador + manutenção" : "preço do serviço"} style={{ marginTop: 0 }} /></div>
+            <div style={{ flex: "1 1 90px" }}><label style={{ marginTop: 0 }}>R{porArea()}</label><CampoPorArea value={novo.custoHa} onValor={(v) => setNovo({ ...novo, custoHa: v })} placeholder={novo.execucao === "propria" ? "diesel + operador + manutenção" : "preço do serviço"} style={{ marginTop: 0 }} /></div>
           </div>
           {/* área: hectares, % da área ou talhões escolhidos */}
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 800, color: C.navy }}>Área:</span>
-            {[["ha", "hectares"], ["pct", "% da área"], ["talhoes", "escolher talhões"]].map(([id, rot]) => (
+            {[["ha", emAlqueire() ? "alqueires" : "hectares"], ["pct", "% da área"], ["talhoes", "escolher talhões"]].map(([id, rot]) => (
               <button key={id} onClick={() => setNovo({ ...novo, areaModo: id })} style={{ padding: "6px 10px", borderRadius: 8, fontWeight: 800, fontSize: 12, background: novo.areaModo === id ? C.navy : "#fff", color: novo.areaModo === id ? "#fff" : C.navyEscuro, border: `1.5px solid ${novo.areaModo === id ? C.navy : C.borda}` }}>{rot}</button>
             ))}
-            {novo.areaModo === "ha" && <><input type="number" inputMode="decimal" value={novo.areaHa} onChange={(e) => setNovo({ ...novo, areaHa: e.target.value })} placeholder="ha" style={{ width: 90, marginTop: 0 }} />{areaTotal > 0 && !novo.areaHa && <button onClick={() => setNovo({ ...novo, areaHa: String(areaTotal) })} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 11.5 }}>área toda ({fmtN(areaTotal)} ha)</button>}</>}
-            {novo.areaModo === "pct" && <><input type="number" inputMode="decimal" value={novo.areaPct} onChange={(e) => setNovo({ ...novo, areaPct: e.target.value })} placeholder="%" style={{ width: 70, marginTop: 0 }} /><span style={{ fontSize: 12, color: C.cinza }}>de {fmtN(areaTotal)} ha = <b>{fmtN(Math.round(areaNova * 10) / 10)} ha</b></span></>}
+            {novo.areaModo === "ha" && <><CampoPorArea area value={novo.areaHa} onValor={(v) => setNovo({ ...novo, areaHa: v })} placeholder={siglaArea()} style={{ width: 90, marginTop: 0 }} />{areaTotal > 0 && !novo.areaHa && <button onClick={() => setNovo({ ...novo, areaHa: String(areaTotal) })} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 11.5 }}>área toda ({fmtArea(areaTotal)})</button>}</>}
+            {novo.areaModo === "pct" && <><input type="number" inputMode="decimal" value={novo.areaPct} onChange={(e) => setNovo({ ...novo, areaPct: e.target.value })} placeholder="%" style={{ width: 70, marginTop: 0 }} /><span style={{ fontSize: 12, color: C.cinza }}>de {fmtArea(areaTotal)} = <b>{fmtArea(Math.round(areaNova * 10) / 10)}</b></span></>}
           </div>
           {novo.areaModo === "talhoes" && (
             <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
               {talhoes.map((tal) => { const on = novo.talhaoIds.includes(tal.id); return (
-                <button key={tal.id} onClick={() => setNovo({ ...novo, talhaoIds: on ? novo.talhaoIds.filter((x) => x !== tal.id) : [...novo.talhaoIds, tal.id] })} style={{ padding: "5px 9px", borderRadius: 8, fontSize: 12, fontWeight: 700, background: on ? C.verde : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.verde : C.borda}` }}>{tal.nome} · {fmtN(num(tal.areaHa))} ha</button>
+                <button key={tal.id} onClick={() => setNovo({ ...novo, talhaoIds: on ? novo.talhaoIds.filter((x) => x !== tal.id) : [...novo.talhaoIds, tal.id] })} style={{ padding: "5px 9px", borderRadius: 8, fontSize: 12, fontWeight: 700, background: on ? C.verde : "#fff", color: on ? "#fff" : C.navyEscuro, border: `1.5px solid ${on ? C.verde : C.borda}` }}>{tal.nome} · {fmtArea(num(tal.areaHa))}</button>
               ); })}
-              <span style={{ fontSize: 12, color: C.cinza, alignSelf: "center" }}>= <b>{fmtN(Math.round(areaNova * 10) / 10)} ha</b></span>
+              <span style={{ fontSize: 12, color: C.cinza, alignSelf: "center" }}>= <b>{fmtArea(Math.round(areaNova * 10) / 10)}</b></span>
             </div>
           )}
           {/* ciclo: safra, safrinha ou as duas dividindo o custo */}
@@ -17458,7 +17630,7 @@ function PlanoOperacional({ linhas, onSalvar, custos, apls, fazenda, areaTotal, 
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
             <button disabled={!podeAdd} onClick={adicionar} style={{ padding: "10px 16px", background: podeAdd ? C.verde : C.borda, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>Adicionar ao planejamento</button>
-            {areaNova > 0 && num(novo.custoHa) > 0 && <span style={{ fontSize: 12, color: C.navyEscuro }}>= <b>{fmtMoeda(areaNova * (num(novo.vezes) || 1) * num(novo.custoHa))}</b>{novo.ciclo === "Ambas" ? ` (safra ${fmtMoeda(areaNova * (num(novo.vezes) || 1) * num(novo.custoHa) * Math.min(100, Math.max(0, num(novo.pctSafra))) / 100)})` : ""}{precoSaca > 0 && areaTotal > 0 ? ` · ${fmtN(Math.round((areaNova * (num(novo.vezes) || 1) * num(novo.custoHa) / areaTotal / precoSaca) * 100) / 100)} sc/ha da fazenda` : ""}</span>}
+            {areaNova > 0 && num(novo.custoHa) > 0 && <span style={{ fontSize: 12, color: C.navyEscuro }}>= <b>{fmtMoeda(areaNova * (num(novo.vezes) || 1) * num(novo.custoHa))}</b>{novo.ciclo === "Ambas" ? ` (safra ${fmtMoeda(areaNova * (num(novo.vezes) || 1) * num(novo.custoHa) * Math.min(100, Math.max(0, num(novo.pctSafra))) / 100)})` : ""}{precoSaca > 0 && areaTotal > 0 ? ` · ${nPorArea(Math.round((areaNova * (num(novo.vezes) || 1) * num(novo.custoHa) / areaTotal / precoSaca) * 100) / 100)} sc${porArea()} da fazenda` : ""}</span>}
           </div>
         </div>
       )}
@@ -17482,26 +17654,26 @@ function RelatorioPlanoOperacional({ fazenda, safra, linhas, custos, apls, combu
           <img src={LOGO} alt="AgroCR" style={{ height: 44 }} />
           <div style={{ textAlign: "right", fontSize: 12, color: C.cinza }}>Planejamento operacional — projetado × real<br />Safra {safra} · {fmtD(hojeISO())}</div>
         </div>
-        <div style={{ fontSize: 15, marginBottom: 12 }}><b>{fazenda.nome}</b> — {fazenda.produtor}{fazenda.municipio ? ` — ${fazenda.municipio}` : ""} · {fmtN(areaTotal)} ha</div>
+        <div style={{ fontSize: 15, marginBottom: 12 }}><b>{fazenda.nome}</b> — {fazenda.produtor}{fazenda.municipio ? ` — ${fazenda.municipio}` : ""} · {fmtArea(areaTotal)}</div>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead><tr><th style={{ ...th, textAlign: "left" }}>Operação</th><th style={th}>Quem faz</th><th style={th}>Área × vezes</th><th style={th}>R$/ha</th><th style={th}>Planejado</th><th style={th}>Realizado</th><th style={th}>Diferença</th><th style={th}>Diesel</th><th style={th}>Feito no campo</th></tr></thead>
+          <thead><tr><th style={{ ...th, textAlign: "left" }}>Operação</th><th style={th}>Quem faz</th><th style={th}>Área × vezes</th><th style={th}>R{porArea()}</th><th style={th}>Planejado</th><th style={th}>Realizado</th><th style={th}>Diferença</th><th style={th}>Diesel</th><th style={th}>Feito no campo</th></tr></thead>
           <tbody>
             {r.linhas.map((l) => { const dif = l.realizado > 0 ? l.realizado - l.planejado : null; return (
               <tr key={l.id}>
                 <td style={{ ...td, textAlign: "left", whiteSpace: "normal" }}><b>{l.operacao}</b> <span style={{ color: C.cinza, fontSize: 11 }}>{l.ciclo === "Ambas" ? `safra ${fmtN(parteCiclo(l).Safra)}% · safrinha ${fmtN(parteCiclo(l).Safrinha)}%` : l.ciclo || "Safra"}{l.areaModo === "talhoes" ? ` · ${(l.talhaoIds || []).length} talhões` : l.areaModo === "pct" ? ` · ${fmtN(l.areaPct)}% da área` : ""}</span></td>
                 <td style={td}>{l.execucao === "terceirizada" ? "terceirizado" : "próprio"}</td>
-                <td style={td}>{fmtN(l.areaHa)} ha × {l.vezes || 1}</td>
-                <td style={td}>{fmtMoeda(l.custoHa)}</td>
+                <td style={td}>{fmtArea(l.areaHa)} × {l.vezes || 1}</td>
+                <td style={td}>{fmtMoeda(porHaParaUnid(l.custoHa))}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{fmtMoeda(l.planejado)}</td>
                 <td style={{ ...td, fontWeight: 800 }}>{l.realizado > 0 ? fmtMoeda(l.realizado) : "—"}</td>
                 <td style={{ ...td, color: dif == null ? C.cinza : dif > 0 ? C.vermelho : C.verdeEscuro, fontWeight: 800 }}>{dif == null ? "—" : `${dif > 0 ? "+" : ""}${fmtMoeda(dif)}`}</td>
                 <td style={{ ...td, fontSize: 11.5 }}>{l.dieselL > 0 ? `${fmtN(Math.round(l.dieselL))} L${l.dieselRS > 0 ? ` ≈ ${fmtMoeda(l.dieselRS)}` : ""}` : "—"}</td>
-                <td style={{ ...td, fontSize: 11.5 }}>{l.temCampo ? `${l.execs} exec. · ${fmtN(Math.round(l.haFeito))}/${fmtN(Math.round(l.haPlanejado))} ha` : "—"}</td>
+                <td style={{ ...td, fontSize: 11.5 }}>{l.temCampo ? `${l.execs} exec. · ${fmtN(Math.round(haParaUnid(l.haFeito)))}/${fmtArea(Math.round(l.haPlanejado))}` : "—"}</td>
               </tr>
             ); })}
           </tbody>
           <tfoot><tr>
-            <td colSpan={4} style={{ ...td, textAlign: "left", fontWeight: 900, color: C.navy }}>TOTAL{areaTotal > 0 ? ` · ${fmtMoeda(r.planejado / areaTotal)}/ha planejado${r.realizado > 0 ? ` · ${fmtMoeda(r.realizado / areaTotal)}/ha realizado` : ""}` : ""}</td>
+            <td colSpan={4} style={{ ...td, textAlign: "left", fontWeight: 900, color: C.navy }}>TOTAL{areaTotal > 0 ? ` · ${moedaPorArea(r.planejado / areaTotal)} planejado${r.realizado > 0 ? ` · ${moedaPorArea(r.realizado / areaTotal)} realizado` : ""}` : ""}</td>
             <td style={{ ...td, fontWeight: 900, color: C.navy }}>{fmtMoeda(r.planejado)}</td>
             <td style={{ ...td, fontWeight: 900, color: C.navy }}>{r.realizado > 0 ? fmtMoeda(r.realizado) : "—"}</td>
             <td style={{ ...td, fontWeight: 900, color: r.realizado > r.planejado ? C.vermelho : C.verdeEscuro }}>{r.realizado > 0 ? `${r.realizado - r.planejado > 0 ? "+" : ""}${fmtMoeda(r.realizado - r.planejado)}` : "—"}</td>
@@ -17597,7 +17769,7 @@ function SecaoPlanejamento({ fazenda, safra, prog, custos, cotacoes, usuario, re
       ? { ...plano, porHaSc: novos, quem: (usuario && usuario.nomeUsuario) || "" }
       : { id: idNovo(), ehPlano: true, ciclo: "Ambas", porHaSc: novos, data: hojeISO(), quem: (usuario && usuario.nomeUsuario) || "" };
     onSalvar(plano ? (custos || []).map((c) => (c.id === plano.id ? item : c)) : [...(custos || []), item]);
-    registrar && registrar("Planejamento de custos atualizado", `${cat}: ${fmtN(num(novos[cat]))} sc/ha`);
+    registrar && registrar("Planejamento de custos atualizado", `${cat}: ${nPorArea(num(novos[cat]))} sc${porArea()}`);
   }
   // as operações planejadas moram no MESMO registro do plano (custos.ehPlano.operacional)
   const operacional = (plano && plano.operacional) || [];
@@ -17620,15 +17792,15 @@ function SecaoPlanejamento({ fazenda, safra, prog, custos, cotacoes, usuario, re
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
         <div style={{ background: C.navy, color: "#fff", borderRadius: 14, padding: 14 }}>
           <div style={{ fontSize: 12, opacity: 0.8 }}>CUSTO PLANEJADO</div>
-          <div style={{ fontSize: 22, fontWeight: 900 }}>{fmtN(planejadoHaSc)} sc/ha</div>
+          <div style={{ fontSize: 22, fontWeight: 900 }}>{nPorArea(planejadoHaSc)} sc{porArea()}</div>
           <div style={{ fontSize: 12, opacity: 0.8 }}>
             {areaTotal > 0 ? `${fmtN(planejadoTotalSc)} sc na área toda` : "cadastre os talhões"}
-            {precoSaca > 0 && planejadoHaSc > 0 ? ` · ${fmtMoeda(planejadoHaSc * precoSaca)}/ha` : ""}
+            {precoSaca > 0 && planejadoHaSc > 0 ? ` · ${moedaPorArea(planejadoHaSc * precoSaca)}` : ""}
           </div>
         </div>
         <div style={{ background: pct != null && pct > 100 ? C.vermelho : C.verdeEscuro, color: "#fff", borderRadius: 14, padding: 14 }}>
           <div style={{ fontSize: 12, opacity: 0.8 }}>REALIZADO ATÉ AGORA</div>
-          <div style={{ fontSize: 22, fontWeight: 900 }}>{fmtN(realizadoHaSc)} sc/ha</div>
+          <div style={{ fontSize: 22, fontWeight: 900 }}>{nPorArea(realizadoHaSc)} sc{porArea()}</div>
           <div style={{ fontSize: 12, opacity: 0.8 }}>
             {fmtN(realizadoTotalSc)} sc{pct != null ? ` · ${fmtN(pct)}% do planejado` : " · planeje para comparar"}
           </div>
@@ -17657,7 +17829,7 @@ function SecaoPlanejamento({ fazenda, safra, prog, custos, cotacoes, usuario, re
           if (!LISTA.includes(cat) && !(realSc[cat] > 0)) return null;
           return (
             <div key={cat} style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 1fr", alignItems: "center", fontSize: 13, padding: "4px 0", borderBottom: `1px solid ${C.fundo}` }}>
-              <span style={{ minWidth: 0 }}>{cat}{sugestaoSc(cat) > 0 && <div className="nao-imprimir" style={{ fontSize: 10.5, color: C.cinza }}>operacional: {fmtN(sugestaoSc(cat))} sc/ha{num(valores[cat]) !== sugestaoSc(cat) && <button onClick={() => { const novos = {}; for (const k of Object.keys(valores)) { const v = num(valores[k]); if (v > 0) novos[k] = v; } novos[cat] = sugestaoSc(cat); setValores({ ...valores, [cat]: sugestaoSc(cat) }); gravarPlano(novos, cat); }} style={{ marginLeft: 6, background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 10.5, textDecoration: "underline", padding: 0 }}>usar</button>}</div>}</span>
+              <span style={{ minWidth: 0 }}>{cat}{sugestaoSc(cat) > 0 && <div className="nao-imprimir" style={{ fontSize: 10.5, color: C.cinza }}>operacional: {nPorArea(sugestaoSc(cat))} sc{porArea()}{num(valores[cat]) !== sugestaoSc(cat) && <button onClick={() => { const novos = {}; for (const k of Object.keys(valores)) { const v = num(valores[k]); if (v > 0) novos[k] = v; } novos[cat] = sugestaoSc(cat); setValores({ ...valores, [cat]: sugestaoSc(cat) }); gravarPlano(novos, cat); }} style={{ marginLeft: 6, background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 10.5, textDecoration: "underline", padding: 0 }}>usar</button>}</div>}</span>
               <span style={{ textAlign: "right" }}>
                 {LISTA.includes(cat) ? (
                   <input type="number" inputMode="decimal" value={valores[cat] == null ? "" : valores[cat]}
@@ -17750,7 +17922,7 @@ function ModalCusto({ talhoes, usuario, pagoEmInicial, inicial, onFechar, onSalv
       <label>Operação planejada (opcional — para o planejado × real)</label>
       <select value={planoOpId} onChange={(e) => setPlanoOpId(e.target.value)}>
         <option value="">Nenhuma</option>
-        {opsPlanejadas.map((l) => <option key={l.id} value={l.id}>{l.operacao} · {l.execucao === "terceirizada" ? "terceirizado" : "próprio"} · {fmtN(l.areaHa)} ha{(l.vezes || 1) > 1 ? ` × ${l.vezes}` : ""}</option>)}
+        {opsPlanejadas.map((l) => <option key={l.id} value={l.id}>{l.operacao} · {l.execucao === "terceirizada" ? "terceirizado" : "próprio"} · {fmtArea(l.areaHa)}{(l.vezes || 1) > 1 ? ` × ${l.vezes}` : ""}</option>)}
       </select>
     </div>
   ) : null;
@@ -17821,15 +17993,15 @@ function ModalCusto({ talhoes, usuario, pagoEmInicial, inicial, onFechar, onSalv
                 {!ratear ? <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>Fechou um pacote só para todas as fazendas? Marque: informe o TOTAL de sacas acima e o app divide pela área de cada uma.</div> : (
                   <div style={{ marginTop: 6 }}>
                     <div style={{ fontSize: 12, color: C.cinza, marginBottom: 2 }}>Dividido pela área. Se o combinado foi outro, corrija as sacas de cada fazenda — esta aqui fica com o que sobrar.</div>
-                    <div style={linha}><b style={{ flex: 1 }}>Esta fazenda</b><span style={{ color: C.cinza, fontSize: 12 }}>{fmtN(rateio.areaAqui)} ha</span><b style={{ width: 96, textAlign: "right", color: r.aqui < 0 ? C.vermelho : C.navy }}>{fmtN(r.aqui)} sc</b></div>
+                    <div style={linha}><b style={{ flex: 1 }}>Esta fazenda</b><span style={{ color: C.cinza, fontSize: 12 }}>{fmtArea(rateio.areaAqui)}</span><b style={{ width: 96, textAlign: "right", color: r.aqui < 0 ? C.vermelho : C.navy }}>{fmtN(r.aqui)} sc</b></div>
                     {rateio.irmas.map((ir) => { const p = r.partes.find((x) => x.id === ir.f.id); return (
                       <div key={ir.f.id} style={linha}>
                         <span style={{ flex: 1, minWidth: 0 }}>{ir.f.nome} <span style={{ color: C.cinza, fontSize: 11 }}>· safra {ir.safra}</span></span>
-                        <span style={{ color: C.cinza, fontSize: 12 }}>{fmtN(ir.areaHa)} ha</span>
+                        <span style={{ color: C.cinza, fontSize: 12 }}>{fmtArea(ir.areaHa)}</span>
                         <input type="number" inputMode="decimal" value={partesManuais[ir.f.id] != null ? partesManuais[ir.f.id] : String(p.sacas)} onChange={(e) => setPartesManuais({ ...partesManuais, [ir.f.id]: e.target.value })} style={{ width: 96, marginTop: 0, textAlign: "right", padding: "6px 8px" }} />
                       </div>
                     ); })}
-                    <div style={{ ...linha, fontWeight: 800 }}><span style={{ flex: 1 }}>Total do pacote</span><span style={{ color: C.cinza, fontSize: 12, fontWeight: 400 }}>{fmtN(rateio.areaTotal)} ha</span><span style={{ width: 96, textAlign: "right" }}>{fmtN(num(sacas))} sc</span></div>
+                    <div style={{ ...linha, fontWeight: 800 }}><span style={{ flex: 1 }}>Total do pacote</span><span style={{ color: C.cinza, fontSize: 12, fontWeight: 400 }}>{fmtArea(rateio.areaTotal)}</span><span style={{ width: 96, textAlign: "right" }}>{fmtN(num(sacas))} sc</span></div>
                     {r.aqui < 0 && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700 }}>As partes das outras fazendas passam do total do pacote.</div>}
                     {Object.keys(partesManuais).length > 0 && <button onClick={() => setPartesManuais({})} style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700, textDecoration: "underline", padding: "4px 0" }}>voltar para a divisão pela área</button>}
                   </div>
@@ -17878,9 +18050,9 @@ function ModalCusto({ talhoes, usuario, pagoEmInicial, inicial, onFechar, onSalv
         {seletorOp}
         <div style={{ display: "flex", gap: 8 }}>
           <div style={{ flex: 1 }}>
-            <label>Valor por hectare (R$/ha — opcional)</label>
-            <input type="number" inputMode="decimal" value={valorHa} onChange={(e) => setValorHa(e.target.value)}
-              placeholder={areaRef > 0 ? `Ex.: 150 × ${fmtN(areaRef)} ha` : "Ex.: 150"} />
+            <label>Valor por {emAlqueire() ? "alqueire" : "hectare"} (R{porArea()} — opcional)</label>
+            <CampoPorArea value={valorHa} onValor={(v) => setValorHa(v)}
+              placeholder={areaRef > 0 ? `Ex.: 150 × ${fmtArea(areaRef)}` : "Ex.: 150"} />
           </div>
           <div style={{ flex: 1 }}>
             <label>Valor total (R$)</label>
@@ -17903,15 +18075,15 @@ function ModalCusto({ talhoes, usuario, pagoEmInicial, inicial, onFechar, onSalv
               {!ratear ? <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>Energia, contador, assistência técnica, frete de todo o grupo? Marque: informe o TOTAL acima e o app divide pela área de cada fazenda.</div> : (
                 <div style={{ marginTop: 6 }}>
                   <div style={{ fontSize: 12, color: C.cinza, marginBottom: 2 }}>Dividido pela área. Se o combinado foi outro, corrija o valor de cada fazenda — esta aqui fica com o que sobrar.</div>
-                  <div style={linha}><b style={{ flex: 1 }}>Esta fazenda</b><span style={{ color: C.cinza, fontSize: 12 }}>{fmtN(rateio.areaAqui)} ha</span><b style={{ width: 110, textAlign: "right", color: r.aqui < 0 ? C.vermelho : C.navy }}>{fmtMoeda(r.aqui)}</b></div>
+                  <div style={linha}><b style={{ flex: 1 }}>Esta fazenda</b><span style={{ color: C.cinza, fontSize: 12 }}>{fmtArea(rateio.areaAqui)}</span><b style={{ width: 110, textAlign: "right", color: r.aqui < 0 ? C.vermelho : C.navy }}>{fmtMoeda(r.aqui)}</b></div>
                   {rateio.irmas.map((ir) => { const p = r.partes.find((x) => x.id === ir.f.id); return (
                     <div key={ir.f.id} style={linha}>
                       <span style={{ flex: 1, minWidth: 0 }}>{ir.f.nome} <span style={{ color: C.cinza, fontSize: 11 }}>· safra {ir.safra}</span></span>
-                      <span style={{ color: C.cinza, fontSize: 12 }}>{fmtN(ir.areaHa)} ha</span>
+                      <span style={{ color: C.cinza, fontSize: 12 }}>{fmtArea(ir.areaHa)}</span>
                       <input type="number" inputMode="decimal" value={partesManuais[ir.f.id] != null ? partesManuais[ir.f.id] : String(p.sacas)} onChange={(e) => setPartesManuais({ ...partesManuais, [ir.f.id]: e.target.value })} style={{ width: 110, marginTop: 0, textAlign: "right", padding: "6px 8px" }} />
                     </div>
                   ); })}
-                  <div style={{ ...linha, fontWeight: 800 }}><span style={{ flex: 1 }}>Total</span><span style={{ color: C.cinza, fontSize: 12, fontWeight: 400 }}>{fmtN(rateio.areaTotal)} ha</span><span style={{ width: 110, textAlign: "right" }}>{fmtMoeda(num(valor))}</span></div>
+                  <div style={{ ...linha, fontWeight: 800 }}><span style={{ flex: 1 }}>Total</span><span style={{ color: C.cinza, fontSize: 12, fontWeight: 400 }}>{fmtArea(rateio.areaTotal)}</span><span style={{ width: 110, textAlign: "right" }}>{fmtMoeda(num(valor))}</span></div>
                   {r.aqui < 0 && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700 }}>As partes das outras fazendas passam do total.</div>}
                 </div>
               )}
@@ -17954,7 +18126,7 @@ function ModalCusto({ talhoes, usuario, pagoEmInicial, inicial, onFechar, onSalv
       <label>De qual talhão (opcional)</label>
       <select value={talhaoId} onChange={(e) => setTalhaoId(e.target.value)}>
         <option value="">Fazenda inteira (rateia pelos hectares)</option>
-        {talhoes.map((t) => <option key={t.id} value={t.id}>{t.nome} · {fmtN(t.areaHa)} ha</option>)}
+        {talhoes.map((t) => <option key={t.id} value={t.id}>{t.nome} · {fmtArea(t.areaHa)}</option>)}
       </select>
       <BotaoSalvar disabled={!descricao.trim() || (ehBarter ? !num(sacas) : !num(valor)) || (!ehBarter && !pago && !vencimento)}
         texto={inicial ? "Salvar alteração" : ehBarter ? "Lançar barter" : "Lançar custo"}
@@ -19047,7 +19219,7 @@ function SecaoPlanoCompras({ fazenda, estoque, custos, fornecedores, lavoura, sa
         <div>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>Planejamento de compras — {ciclo.toLowerCase()}</div>
           <div style={{ fontSize: 12, color: C.cinza }}>
-            {fmtN(areaTotal)} ha · {itens.length} it{itens.length === 1 ? "em" : "ens"} na {ciclo.toLowerCase()}
+            {fmtArea(areaTotal)} · {itens.length} it{itens.length === 1 ? "em" : "ens"} na {ciclo.toLowerCase()}
             {itens.length > 0 && (
               <span className="nao-imprimir">
                 <span className="nao-imprimir"> · </span>
@@ -19102,7 +19274,7 @@ function SecaoPlanoCompras({ fazenda, estoque, custos, fornecedores, lavoura, sa
                 });
                 if (!novos.length) { setMsgIrma(`Tudo o que ${irma.nome} tem na ${ciclo.toLowerCase()} já está nesta lista.`); setCopiandoIrma(false); return; }
                 salvarItens([...todosItens, ...novos], "Planejamento de compras copiado de outra fazenda", `${irma.nome} → ${novos.length} itens · ${ciclo}`);
-                setMsgIrma(`✓ ${novos.length} ${novos.length > 1 ? "itens copiados" : "item copiado"} de ${irma.nome}${deLa.length > novos.length ? ` (${deLa.length - novos.length} já estava${deLa.length - novos.length > 1 ? "m" : ""} aqui)` : ""}. Quantidades refeitas pelos ${fmtN(areaTotal)} ha desta fazenda — confira e edite o que for diferente.`);
+                setMsgIrma(`✓ ${novos.length} ${novos.length > 1 ? "itens copiados" : "item copiado"} de ${irma.nome}${deLa.length > novos.length ? ` (${deLa.length - novos.length} já estava${deLa.length - novos.length > 1 ? "m" : ""} aqui)` : ""}. Quantidades refeitas pelos ${fmtArea(areaTotal)} desta fazenda — confira e edite o que for diferente.`);
               } catch (e) { setMsgIrma("Não consegui ler o planejamento de " + irma.nome + " — confira a internet."); }
               setCopiandoIrma(false);
             }} style={{ flex: "none", padding: "10px 14px", background: irmaSel ? C.verde : C.fundo, color: irmaSel ? "#fff" : C.cinza, border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>{copiandoIrma ? "Copiando…" : "Copiar"}</button>
@@ -19182,7 +19354,7 @@ function SecaoPlanoCompras({ fazenda, estoque, custos, fornecedores, lavoura, sa
                   <span style={{ minWidth: 0 }}>
                     {ehParte ? <span style={{ color: C.cinza }}>parte</span> : <><input type="checkbox" className="nao-imprimir" checked={noPedido(l.it.produto)} onChange={() => alternarNoPedido(l.it.produto)} title="vai no PDF e no WhatsApp" style={{ width: 18, height: 18, margin: "0 6px 0 0", verticalAlign: "middle" }} /><b style={{ textDecoration: noPedido(l.it.produto) ? "none" : "line-through" }}>{l.it.produto}</b><Ativo nome={l.it.produto} ativo={l.it.ativo} /></>}
                     <div style={{ color: C.cinza, fontSize: 11 }}>
-                      {num(l.it.dose) > 0 ? `${l.it.dose} ${l.it.unidade}/ha × ${fmtN(num(l.it.area))} ha` : "quantidade direta"}
+                      {num(l.it.dose) > 0 ? `${doseTxt(l.it.dose, l.it.unidade)} × ${fmtArea(num(l.it.area))}` : "quantidade direta"}
                       {(l.it.talhaoIds || []).length > 0
                         ? ` · ${l.it.talhaoIds.map((id) => ((talhoes.find((x) => x.id === id) || {}).nome || "talhão")).join(" + ")}`
                         : ""}
@@ -19381,12 +19553,12 @@ function ModalItemPlanoCompra({ areaTotal, talhoes, categoriaInicial, aplicacoes
                   padding: "7px 10px", borderRadius: 10, fontWeight: 800, fontSize: 12,
                   background: marcado ? C.navy : "#fff", color: marcado ? "#fff" : C.cinza,
                   border: `1.5px solid ${marcado ? C.navy : C.borda}`,
-                }}>{t.nome} · {fmtN(t.areaHa)} ha</button>
+                }}>{t.nome} · {fmtArea(t.areaHa)}</button>
               );
             })}
           </div>
           <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>
-            Sem marcar nenhum, vale a fazenda inteira ({fmtN(areaTotal)} ha).
+            Sem marcar nenhum, vale a fazenda inteira ({fmtArea(areaTotal)}).
           </div>
         </div>
       )}
@@ -19407,15 +19579,15 @@ function ModalItemPlanoCompra({ areaTotal, talhoes, categoriaInicial, aplicacoes
             <span>cm{popN > 0 && num(espacamento) > 0 ? <> → <b>{fmtN(Math.round(sementesPorMetro(popN, num(espacamento)) * 10) / 10)} sementes por metro</b></> : null}</span>
           </div>
           <div style={{ fontSize: 12, color: C.navyEscuro, marginTop: 6, fontWeight: 700 }}>
-            {popN > 0 ? `${fmtN(popN / 1000)} mil ÷ ${fmtN(sementesPorBag / 1000000)} milhões = ${fmtN(Math.round(doseSem * 10000) / 10000)} bag/ha${num(area) > 0 ? ` → ${fmtN(Math.ceil(doseSem * num(area) * 10) / 10)} bags para ${fmtN(num(area))} ha` : ""}` : "Informe a população e o app calcula os bags pela área."}
+            {popN > 0 ? `${fmtN(popN / 1000)} mil ÷ ${fmtN(sementesPorBag / 1000000)} milhões = ${nPorArea(Math.round(doseSem * 10000) / 10000)} bag${porArea()}${num(area) > 0 ? ` → ${fmtN(Math.ceil(doseSem * num(area) * 10) / 10)} bags para ${fmtArea(num(area))}` : ""}` : "Informe a população e o app calcula os bags pela área."}
           </div>
         </div>
       )}
       <div style={{ display: "flex", gap: 8 }}>
-        <div style={{ flex: 1 }}><label>{ehSementeBag ? "Bag/ha (pela população)" : "Dose/ha (opcional)"}</label>{ehSementeBag
-          ? <input value={doseSem > 0 ? fmtN(Math.round(doseSem * 10000) / 10000) : ""} disabled placeholder="informe a população" />
-          : <input type="number" inputMode="decimal" value={dose} onChange={(e) => { setDose(e.target.value); if (num(e.target.value) > 0) limparSeCalculado(); }} placeholder={`${unidade}/ha`} />}</div>
-        <div style={{ flex: 1 }}><label>Área (ha)</label><input type="number" inputMode="decimal" value={area} onChange={(e) => { setArea(e.target.value); limparSeCalculado(); }} /></div>
+        <div style={{ flex: 1 }}><label>{ehSementeBag ? `Bag${porArea()} (pela população)` : `Dose${porArea()} (opcional)`}</label>{ehSementeBag
+          ? <input value={doseSem > 0 ? fmtN(Math.round(porHaParaUnid(doseSem) * 10000) / 10000) : ""} disabled placeholder="informe a população" />
+          : <CampoPorArea value={dose} onValor={(v) => { setDose(v); if (num(v) > 0) limparSeCalculado(); }} placeholder={`${unidade}${porArea()}`} />}</div>
+        <div style={{ flex: 1 }}><label>Área ({siglaArea()})</label><CampoPorArea area value={area} onValor={(v) => { setArea(v); limparSeCalculado(); }} /></div>
         {!ehSementeBag && <div style={{ flex: 0.8 }}><label>Aplicações</label><input type="number" inputMode="numeric" min="1" value={vezes} onChange={(e) => { setVezes(e.target.value); limparSeCalculado(); }} placeholder="1" /></div>}
       </div>
       {!ehSementeBag && <div style={{ fontSize: 11, color: C.cinza, marginTop: 2 }}>Quantas vezes o produto entra na safra (ex.: fungicida 3 aplicações). Quantidade = dose × área × aplicações.</div>}
@@ -19981,7 +20153,7 @@ function SecaoDRE({ fazenda, safra, prog, custos, cotacoes, colheitas, onAtualiz
         <div style={{ ...cartao, background: lucro >= 0 ? "#EEF7EE" : "#FFF0F0", borderColor: lucro >= 0 ? C.verde : "#E8B4B4" }}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>{lucro >= 0 ? "💰 LUCRO" : "📉 PREJUÍZO"} DA SAFRA{receitaPotencial > 0 ? " (PROJEÇÃO)" : ""}</div>
           <div style={{ fontSize: 20, fontWeight: 900, color: corLucro }}>{fmtMoeda(lucro)}</div>
-          <div style={{ fontSize: 11, color: C.cinza }}>{porHa(lucro) != null ? `${fmtMoeda(porHa(lucro))}/ha` : "cadastre os talhões"}</div>
+          <div style={{ fontSize: 11, color: C.cinza }}>{porHa(lucro) != null ? `${moedaPorArea(porHa(lucro))}` : "cadastre os talhões"}</div>
         </div>
         <div style={cartao}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>📊 MARGEM</div>
@@ -19995,7 +20167,7 @@ function SecaoDRE({ fazenda, safra, prog, custos, cotacoes, colheitas, onAtualiz
         </div>
         <div style={cartao}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>⚖️ PONTO DE EQUILÍBRIO</div>
-          <div style={{ fontSize: 20, fontWeight: 900, color: C.navy }}>{blocos.length > 1 ? "por cultura" : equilibrioScHa != null ? `${equilibrioScHa.toFixed(1)} ${principal.unid}/ha` : "—"}</div>
+          <div style={{ fontSize: 20, fontWeight: 900, color: C.navy }}>{blocos.length > 1 ? "por cultura" : equilibrioScHa != null ? `${nPorArea(equilibrioScHa, 1)} ${principal.unid}${porArea()}` : "—"}</div>
           <div style={{ fontSize: 11, color: C.cinza }}>{blocos.length > 1 ? "escolha Só safra ou Só safrinha para ver as sacas que pagam cada cultura" : equilibrioSc != null ? `${fmtN(equilibrioSc)} ${principal.unid} pagam a safra a ${fmtMoeda(precoRef)}/${principal.unid}` : `precisa de preço de ${blocos[0].cultura.toLowerCase()}`}</div>
         </div>
       </div>
@@ -20006,7 +20178,7 @@ function SecaoDRE({ fazenda, safra, prog, custos, cotacoes, colheitas, onAtualiz
         {linha("RECEITA", fmtMoeda(receitaTotal), { forte: true, cor: C.navy })}
         {blocos.map((b) => (
           <div key={b.cultura}>
-            {blocos.length > 1 && linha(`${b.cultura} (${b.cicloCult === "Safrinha" ? "safrinha" : "safra"} · ${fmtN(b.area)} ha)`, fmtMoeda(b.receitaTotal), { sub: true, forte: true })}
+            {blocos.length > 1 && linha(`${b.cultura} (${b.cicloCult === "Safrinha" ? "safrinha" : "safra"} · ${fmtArea(b.area)})`, fmtMoeda(b.receitaTotal), { sub: true, forte: true })}
             {linha(`Vendas de ${b.cultura.toLowerCase()} (${fmtN(b.sacasVendidas)} ${b.unid}${b.sacasVendidas > 0 ? ` a ${fmtMoeda(b.precoMedioVenda)}/${b.unid}` : ""})`, fmtMoeda(b.receitaVendas), { sub: true })}
             {b.sacasBarter > 0 && linha(`${b.cultura} entregue em barter (${fmtN(b.sacasBarter)} ${b.unid})`, fmtMoeda(b.receitaBarter), { sub: true })}
             {linha(`A vender (projeção): ${fmtN(b.sacasLivres)} ${b.unid} de ${b.cultura.toLowerCase()}${b.precoRef0 > 0 ? ` a ${fmtMoeda(b.precoRef0)}/${b.unid} (${b.origemPreco})` : b.precoMedioVenda ? ` ao preço médio das vendas` : ""}`, fmtMoeda(b.receitaPotencial), { sub: true, cor: C.cinza })}
@@ -20027,7 +20199,7 @@ function SecaoDRE({ fazenda, safra, prog, custos, cotacoes, colheitas, onAtualiz
       {/* por hectare e por saca */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
         <div style={cartao}>
-          <div style={{ fontWeight: 900, color: C.navy, fontSize: 13, marginBottom: 2 }}>Por hectare ({fmtN(areaTotal)} ha)</div>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 13, marginBottom: 2 }}>Por hectare ({fmtArea(areaTotal)})</div>
           {linha("Receita", porHa(receitaTotal) != null ? fmtMoeda(porHa(receitaTotal)) : "—")}
           {linha("Custo", porHa(custoTotal) != null ? fmtMoeda(porHa(custoTotal)) : "—")}
           {linha("Insumos", porHa(custoInsumos) != null ? fmtMoeda(porHa(custoInsumos)) : "—", { sub: true, cor: C.cinza })}
@@ -20037,11 +20209,11 @@ function SecaoDRE({ fazenda, safra, prog, custos, cotacoes, colheitas, onAtualiz
         <div style={cartao}>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 13, marginBottom: 2 }}>Por saca{blocos.length === 1 ? ` de ${blocos[0].cultura.toLowerCase()}` : ""}</div>
           {blocos.length > 1 ? (<>
-            {blocos.map((b) => linha(`Produção de ${b.cultura.toLowerCase()}`, b.producaoSc > 0 ? `${fmtN(b.producaoSc)} ${b.unid} · ${(b.producaoSc / (b.area || 1)).toFixed(1)} ${b.unid}/ha` : "—"))}
+            {blocos.map((b) => linha(`Produção de ${b.cultura.toLowerCase()}`, b.producaoSc > 0 ? `${fmtN(b.producaoSc)} ${b.unid} · ${nPorArea(b.producaoSc / (b.area || 1), 1)} ${b.unid}${porArea()}` : "—"))}
             <div style={{ fontSize: 11, color: C.cinza, paddingTop: 4 }}>Custo e sobra por saca não misturam soja com milho: escolha Só safra ou Só safrinha.</div>
           </>) : (<>
           {linha("Produção", producaoSc > 0 ? `${fmtN(producaoSc)} ${principal.unid}` : "—")}
-          {linha("Produtividade", producaoSc > 0 && principal.area > 0 ? `${(producaoSc / principal.area).toFixed(1)} ${principal.unid}/ha` : "—", { sub: true, cor: C.cinza })}
+          {linha("Produtividade", producaoSc > 0 && principal.area > 0 ? `${nPorArea(producaoSc / principal.area, 1)} ${principal.unid}${porArea()}` : "—", { sub: true, cor: C.cinza })}
           {linha("Custo por saca", custoPorSaca != null ? fmtMoeda(custoPorSaca) : "—")}
           {linha("Preço de referência", precoRef > 0 ? fmtMoeda(precoRef) : "—")}
           {linha("Sobra por saca", custoPorSaca != null && precoRef > 0 ? fmtMoeda(precoRef - custoPorSaca) : "—", { forte: true, cor: custoPorSaca != null && precoRef - custoPorSaca >= 0 ? C.verdeEscuro : C.vermelho })}
@@ -20108,10 +20280,10 @@ function SecaoVendaTravamento({ fazenda, safra, onAtualizarFazenda, custos, usua
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 8 }}>
           <span style={{ flex: "none" }}>Produtividade estimada:</span>
-          <input type="number" inputMode="decimal" value={prodEst || ""} placeholder={U.sigla + "/ha"}
-            onChange={(e) => onAtualizarFazenda({ ...fazenda, produtividade: { ...(fazenda.produtividade || {}), [chaveProd]: num(e.target.value) } })}
+          <CampoPorArea value={prodEst || ""} placeholder={U.sigla + porArea()}
+            onValor={(v) => onAtualizarFazenda({ ...fazenda, produtividade: { ...(fazenda.produtividade || {}), [chaveProd]: num(v) } })}
             style={{ width: 80, flex: "none", padding: 6 }} />
-          <span style={{ color: C.cinza }}>{U.sigla}/ha × {fmtN(areaTotal)} ha = <b style={{ color: C.navy }}>{fmtN(producaoTotal)} {U.sigla}</b></span>
+          <span style={{ color: C.cinza }}>{U.sigla}{porArea()} × {fmtArea(areaTotal)} = <b style={{ color: C.navy }}>{fmtN(producaoTotal)} {U.sigla}</b></span>
         </div>
         {producaoTotal > 0 && (
           <div style={{ marginBottom: 8 }}>
@@ -22599,7 +22771,7 @@ function ModalRateioItens({ itens, rateio, onConfirmar, onCancelar }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 6, marginTop: 8 }}>
             {porItem[i].map((f) => (
               <div key={f.key} style={{ border: `1.5px solid ${inc[i][f.key] ? C.verde : C.borda}`, borderRadius: 10, padding: "6px 8px", background: inc[i][f.key] ? "#fff" : C.fundo, opacity: inc[i][f.key] ? 1 : 0.6 }}>
-                <button onClick={() => alternar(i, f.key)} style={{ width: "100%", textAlign: "left", background: "transparent", border: "none", padding: 0, fontWeight: 800, fontSize: 12.5, color: inc[i][f.key] ? C.verdeEscuro : C.cinza, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{inc[i][f.key] ? "✓ " : "✕ "}{f.nome} <span style={{ fontWeight: 600, color: C.cinza }}>· {f.areaHa > 0 ? `${fmtN(f.areaHa)} ha` : `sem ${String(it.cultura || "").toLowerCase()}`}</span></button>
+                <button onClick={() => alternar(i, f.key)} style={{ width: "100%", textAlign: "left", background: "transparent", border: "none", padding: 0, fontWeight: 800, fontSize: 12.5, color: inc[i][f.key] ? C.verdeEscuro : C.cinza, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{inc[i][f.key] ? "✓ " : "✕ "}{f.nome} <span style={{ fontWeight: 600, color: C.cinza }}>· {f.areaHa > 0 ? `${fmtArea(f.areaHa)}` : `sem ${String(it.cultura || "").toLowerCase()}`}</span></button>
                 <input type="number" inputMode="decimal" disabled={!inc[i][f.key]} value={inc[i][f.key] ? dist[i][f.key] : "0"} onChange={(e) => digitar(i, f.key, e.target.value)} style={{ marginTop: 4, padding: "6px 8px", fontSize: 13 }} />
               </div>
             ))}
@@ -22708,7 +22880,7 @@ function MapaVariedadesSvg({ kml, talhoes, linhas, cores }) {
             {num(pg.areaHa) >= 3 && vars.map((v, k) => <text key={k} x={cx} y={cy + fonte * (0.9 + 0.9 * k) - fonte * 0.45 * (vars.length - 1)} textAnchor="middle" fontSize={fonte * 0.72} fontWeight="800" fill="#fff" stroke="rgba(0,0,0,.55)" strokeWidth={fonte / 6} paintOrder="stroke">{v}</text>)}
             {num(pg.areaHa) >= 3 && vars.length > 0 && num(ls[0].populacao) > 0 && (
               <text x={cx} y={cy + fonte * (0.9 + 0.9 * vars.length) - fonte * 0.45 * (vars.length - 1)} textAnchor="middle" fontSize={fonte * 0.6} fontWeight="800" fill="#fff" stroke="rgba(0,0,0,.55)" strokeWidth={fonte / 7} paintOrder="stroke">
-                {fmtN(num(ls[0].populacao) / 1000)} mil/ha{num(ls[0].semPorMetro) > 0 ? ` · ${fmtN(Math.round(num(ls[0].semPorMetro) * 10) / 10)} sem/m` : ""}
+                {nPorArea(num(ls[0].populacao) / 1000)} mil{porArea()}{num(ls[0].semPorMetro) > 0 ? ` · ${fmtN(Math.round(num(ls[0].semPorMetro) * 10) / 10)} sem/m` : ""}
               </text>
             )}
           </g>
@@ -22758,7 +22930,7 @@ function MapaVariedades({ fazenda, safra, kml, lavoura, apls, prog, custos, onVo
             {resumo.map((r) => (
               <span key={r.variedade} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: C.fundo, borderRadius: 8, padding: "5px 9px", fontSize: 12.5, fontWeight: 800, color: C.navyEscuro }}>
                 <span style={{ width: 14, height: 14, borderRadius: 3, background: cores[r.variedade] || "#E0E0E0", border: `1px solid ${C.borda}`, WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }} />
-                {r.variedade} <span style={{ fontWeight: 600, color: C.cinza }}>· {fmtN(Math.round(r.areaHa * 10) / 10)} ha · {r.talhoes.join(", ")}</span>
+                {r.variedade} <span style={{ fontWeight: 600, color: C.cinza }}>· {fmtArea(Math.round(r.areaHa * 10) / 10)} · {r.talhoes.join(", ")}</span>
               </span>
             ))}
           </div>
@@ -22771,16 +22943,16 @@ function MapaVariedades({ fazenda, safra, kml, lavoura, apls, prog, custos, onVo
             <tbody>{linhas.map((l, i) => (
               <tr key={i} style={{ background: l.variedade ? "transparent" : "#FAFAFA" }}>
                 <td style={{ ...td, fontWeight: 800, color: C.navy }}><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: l.variedade ? cores[l.variedade] : "#E0E0E0", marginRight: 6, WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }} />{l.talhao}{l.parte ? <span style={{ color: C.cinza, fontWeight: 400 }}> (parte)</span> : ""}</td>
-                <td style={{ ...td, textAlign: "right" }}>{fmtN(l.areaHa)} ha</td>
+                <td style={{ ...td, textAlign: "right" }}>{fmtArea(l.areaHa)}</td>
                 <td style={{ ...td, whiteSpace: "normal", fontWeight: 700 }}>{l.variedade || (l.planejada ? <span style={{ color: "#7A5C00", fontWeight: 600 }}>{l.planejada} <span style={{ fontWeight: 500 }}>(planejada — sem emergência)</span></span> : <span style={{ color: C.cinza, fontWeight: 400 }}>—</span>)}</td>
-                <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? `${fmtN(Math.round(l.populacao / 100) / 10)} mil/ha` : "—"}</td>
+                <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? `${nPorArea(Math.round(l.populacao / 100) / 10)} mil${porArea()}` : "—"}</td>
                 <td style={{ ...td, textAlign: "right" }}>{l.espacamento > 0 ? `${fmtN(l.espacamento)} cm` : "—"}</td>
                 <td style={{ ...td, textAlign: "right", fontWeight: 900, color: C.verdeEscuro }}>{l.semPorMetro > 0 ? fmtN(Math.round(l.semPorMetro * 10) / 10) : "—"}</td>
                 <td style={{ ...td, textAlign: "right" }}>{l.populacao > 0 ? fmtN(Math.round((l.populacao / SEMENTES_POR_BAG) * 100) / 100) : "—"}</td>
                 <td style={{ ...td, textAlign: "right", color: C.cinza }}>{l.data ? fmtD(l.data) : "—"}{fonte === "programado" && l.feito ? <div style={{ fontSize: 10.5, color: C.verdeEscuro, fontWeight: 800 }}>✓ plantado</div> : null}</td>
               </tr>
             ))}</tbody>
-            <tfoot><tr><td style={{ ...td, fontWeight: 900, color: C.navy }}>TOTAL</td><td style={{ ...td, textAlign: "right", fontWeight: 900 }}>{fmtN(Math.round(areaTotal * 10) / 10)} ha</td><td style={td} colSpan={6}><span style={{ color: C.cinza, fontSize: 11.5 }}>Sementes por metro = população × espaçamento ÷ 10.000. Bag = {fmtN(SEMENTES_POR_BAG / 1000)} mil sementes.</span></td></tr></tfoot>
+            <tfoot><tr><td style={{ ...td, fontWeight: 900, color: C.navy }}>TOTAL</td><td style={{ ...td, textAlign: "right", fontWeight: 900 }}>{fmtArea(Math.round(areaTotal * 10) / 10)}</td><td style={td} colSpan={6}><span style={{ color: C.cinza, fontSize: 11.5 }}>Sementes por metro = população × espaçamento ÷ 10.000. Bag = {fmtN(SEMENTES_POR_BAG / 1000)} mil sementes.</span></td></tr></tfoot>
           </table>
         </div>
         <div style={{ fontSize: 11, color: C.cinza, borderTop: `1px solid ${C.borda}`, paddingTop: 8, marginTop: 12 }}>AgroCR — Parceria de Resultados · gerado pelo AgroCR Campo</div>
@@ -22882,7 +23054,7 @@ function ModalDivisaoTalhao({ talhao, poligono, partes, divisaoInicial, onFechar
   const d = (an) => an.map((p, i) => { const q = xy(p); return `${i ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`; }).join(" ") + " Z";
   const centro = (an) => xy(pontoDoRotulo(an));
   const nomeA = partes[0] ? partes[0].nome : "A", nomeB = partes[1] ? partes[1].nome : "B";
-  const dif = (mapa, cad) => (cad > 0 ? (Math.abs(mapa - cad) <= Math.max(0.5, cad * 0.03) ? " ✓" : ` (cadastro ${fmtN(cad)} ha)`) : "");
+  const dif = (mapa, cad) => (cad > 0 ? (Math.abs(mapa - cad) <= Math.max(0.5, cad * 0.03) ? " ✓" : ` (cadastro ${fmtArea(cad)})`) : "");
   const salvar = () => {
     const arr = (an) => an.map(([x, y]) => ({ x, y }));
     const limpa = (p) => { const { dae, ...r } = p; return r; };
@@ -22941,13 +23113,13 @@ function ModalDivisaoTalhao({ talhao, poligono, partes, divisaoInicial, onFechar
         {!andando && pts.length < 2 && <div style={{ color: C.cinza }}>{!pts.length ? "Toque no mapa numa beirada, onde a divisão começa (ou use o GPS / digite a coordenada)." : "Agora vá tocando ao longo da divisa até a outra beirada."}</div>}
         {!andando && pts.length >= 2 && !ok && <div style={{ color: C.vermelho, fontWeight: 700 }}>A linha ainda não corta o talhão de um lado ao outro — leve as pontas até a beirada.</div>}
         {ok && (<>
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 8px", background: "rgba(140,224,90,.25)", borderRadius: 8 }}><span><b>{nomeA}</b>{partes[0] && partes[0].variedade ? ` · ${partes[0].variedade}` : ""}{partes[0] && partes[0].dataEmergencia ? ` · emergência ${fmtD(partes[0].dataEmergencia)}` : ""}</span><b>{fmtN(Math.round(areaA * 100) / 100)} ha{dif(areaA, cadA)}</b></div>
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 8px", background: "rgba(43,123,228,.2)", borderRadius: 8, marginTop: 4 }}><span><b>{nomeB}</b>{partes[1] && partes[1].variedade ? ` · ${partes[1].variedade}` : ""}{partes[1] && partes[1].dataEmergencia ? ` · emergência ${fmtD(partes[1].dataEmergencia)}` : ""}</span><b>{fmtN(Math.round(areaB * 100) / 100)} ha{dif(areaB, cadB)}</b></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 8px", background: "rgba(140,224,90,.25)", borderRadius: 8 }}><span><b>{nomeA}</b>{partes[0] && partes[0].variedade ? ` · ${partes[0].variedade}` : ""}{partes[0] && partes[0].dataEmergencia ? ` · emergência ${fmtD(partes[0].dataEmergencia)}` : ""}</span><b>{fmtArea(Math.round(areaA * 100) / 100)}{dif(areaA, cadA)}</b></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 8px", background: "rgba(43,123,228,.2)", borderRadius: 8, marginTop: 4 }}><span><b>{nomeB}</b>{partes[1] && partes[1].variedade ? ` · ${partes[1].variedade}` : ""}{partes[1] && partes[1].dataEmergencia ? ` · emergência ${fmtD(partes[1].dataEmergencia)}` : ""}</span><b>{fmtArea(Math.round(areaB * 100) / 100)}{dif(areaB, cadB)}</b></div>
           <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer" }}>
             <input type="checkbox" checked={usarAreas} onChange={(e) => setUsarAreas(e.target.checked)} style={{ width: 20, height: 20, margin: 0 }} />
             <span style={{ fontSize: 12.5 }}>Atualizar a área das partes com o que o mapa mediu</span>
           </label>
-          {usarAreas && difTalhao !== 0 && <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>O mapa mediu {fmtN(Math.abs(difTalhao))} ha {difTalhao > 0 ? "a menos" : "a mais"} que o talhão ({fmtN(totalTalhao)} ha): a diferença vai para a parte maior — fica {nomeA} {fmtN(fechA)} ha e {nomeB} {fmtN(fechB)} ha.</div>}
+          {usarAreas && difTalhao !== 0 && <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>O mapa mediu {fmtArea(Math.abs(difTalhao))} {difTalhao > 0 ? "a menos" : "a mais"} que o talhão ({fmtArea(totalTalhao)}): a diferença vai para a parte maior — fica {nomeA} {fmtArea(fechA)} e {nomeB} {fmtArea(fechB)}.</div>}
         </>)}
       </div>
       <BotaoSalvar disabled={!ok || andando} texto="Salvar a divisão" onClick={salvar} />
@@ -23044,7 +23216,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
             borderLeft: `7px solid ${dae != null ? C.verde : C.borda}`, borderRadius: 12, padding: "12px 14px", marginBottom: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 900, fontSize: 16, color: C.navy }}>{t.nome} · {fmtN(t.areaHa)} ha</div>
+                <div style={{ fontWeight: 900, fontSize: 16, color: C.navy }}>{t.nome} · {fmtArea(t.areaHa)}</div>
                 {l ? (
                   <div style={{ fontSize: 13, color: C.cinza }}>
                     {l.cultura || t.cultura}{l.variedade ? ` · ${l.variedade}` : ""}{l.tecnologia ? ` · ${l.tecnologia}` : ""}
@@ -23053,12 +23225,12 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                       <div style={{ margin: "4px 0", display: "grid", gap: 3 }}>
                         {l.partes.map((p, k) => { const d = diasDesde(p.dataEmergencia); return (
                           <div key={p.id || k} style={{ background: C.fundo, borderRadius: 8, padding: "4px 8px", fontSize: 12.5, display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                            <span><b style={{ color: C.navy }}>{p.nome || NOMES_PARTES[k] || k + 1}</b> · {p.variedade || "variedade?"} · {fmtN(num(p.areaHa))} ha{p.anel ? " 🗺️" : ""}{p.dataPlantio ? ` · plantio ${fmtD(p.dataPlantio)}${p.dataPlantioFim && p.dataPlantioFim !== p.dataPlantio ? " a " + fmtD(p.dataPlantioFim) : ""}` : ""}{p.dataEmergencia ? ` · emergência ${fmtD(p.dataEmergencia)}` : " · emergência não informada"}{num(p.estandeFinal) > 0 ? ` · estande ${fmtN(num(p.estandeFinal))} pl/ha` : ""}{(() => { const r = resumoEstande(p, p.variedade); return r && r.n > 1 ? ` (média ${fmtN(r.media)} em ${r.n} contagens)` : ""; })()}</span>
+                            <span><b style={{ color: C.navy }}>{p.nome || NOMES_PARTES[k] || k + 1}</b> · {p.variedade || "variedade?"} · {fmtArea(num(p.areaHa))}{p.anel ? " 🗺️" : ""}{p.dataPlantio ? ` · plantio ${fmtD(p.dataPlantio)}${p.dataPlantioFim && p.dataPlantioFim !== p.dataPlantio ? " a " + fmtD(p.dataPlantioFim) : ""}` : ""}{p.dataEmergencia ? ` · emergência ${fmtD(p.dataEmergencia)}` : " · emergência não informada"}{num(p.estandeFinal) > 0 ? ` · estande ${nPorArea(num(p.estandeFinal))} pl${porArea()}` : ""}{(() => { const r = resumoEstande(p, p.variedade); return r && r.n > 1 ? ` (média ${fmtN(r.media)} em ${r.n} contagens)` : ""; })()}</span>
                             {d != null && <b style={{ color: C.verdeEscuro }}>{d} DAE</b>}
                           </div>
                         ); })}
                         {Math.abs(l.partes.reduce((s2, p) => s2 + num(p.areaHa), 0) - num(t.areaHa)) > 0.05 && (
-                          <div style={{ fontSize: 11.5, color: C.amarelo, fontWeight: 700 }}>as partes somam {fmtN(l.partes.reduce((s2, p) => s2 + num(p.areaHa), 0))} ha de {fmtN(t.areaHa)} ha do talhão</div>
+                          <div style={{ fontSize: 11.5, color: C.amarelo, fontWeight: 700 }}>as partes somam {fmtArea(l.partes.reduce((s2, p) => s2 + num(p.areaHa), 0))} de {fmtArea(t.areaHa)} do talhão</div>
                         )}
                         {(() => {
                           if (!consultor) return null;
@@ -23080,7 +23252,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                     {(l.espacamento || l.populacaoSemeada) && (
                       <div>
                         {l.espacamento ? `Espaçamento ${fmtN(num(l.espacamento))} cm` : ""}
-                        {l.populacaoSemeada ? ` · semeado ${fmtN(num(l.populacaoSemeada))} sem/ha` : ""}
+                        {l.populacaoSemeada ? ` · semeado ${nPorArea(num(l.populacaoSemeada))} sem${porArea()}` : ""}
                       </div>
                     )}
                     {(() => {
@@ -23092,7 +23264,7 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                       const pct = semeada > 0 ? (est / semeada) * 100 : null;
                       return (
                         <div style={{ color: C.navyEscuro, fontWeight: 700 }}>
-                          Estande final {fmtN(est)} plantas/ha
+                          Estande final {nPorArea(est)} plantas{porArea()}
                           {(() => { const r = resumoEstande(l, l.variedade); return r ? <span style={{ fontWeight: 600, color: C.cinza }}> · último em {fmtD(r.data)}{r.n > 1 ? ` · média ${fmtN(r.media)} em ${r.n} contagens` : ""}</span> : null; })()}
                           {porMetro != null ? ` · ${fmtN(porMetro)} plantas/m` : ""}
                           {pct != null && (
@@ -23143,10 +23315,10 @@ function SecaoLavoura({ fazenda, lavoura, apls, prog, consultor, registrar, onSa
                           {x.nFungicida ? <><SeloFungicida n={x.nFungicida} />{x.alvo || ""}</> : <>{x.tipo}{x.alvo ? ` · ${x.alvo}` : ""}</>}
                           {x.parte ? <span style={{ color: C.navy }}> · parte {x.parte}</span> : null}
                           {x.nFungicidaPartes ? <span style={{ color: C.navy }}> · talhão inteiro ({x.nFungicidaPartes})</span> : null}
-                          {x.area != null ? <span style={{ fontWeight: 600, color: C.cinza }}> · {fmtN(x.area)} ha</span> : null}
+                          {x.area != null ? <span style={{ fontWeight: 600, color: C.cinza }}> · {fmtArea(x.area)}</span> : null}
                           {x.aberto ? <span style={{ fontWeight: 700, color: C.amarelo }}> · em andamento</span> : null}
                         </div>
-                        {x.produtos.length > 0 && <div style={{ color: C.cinza }}>{x.produtos.map((p) => `${p.nome}${num(p.dose) > 0 ? ` ${fmtN(num(p.dose))} ${p.unidade}/ha` : ""}`).join(" + ")}</div>}
+                        {x.produtos.length > 0 && <div style={{ color: C.cinza }}>{x.produtos.map((p) => `${p.nome}${num(p.dose) > 0 ? ` ${doseTxt(num(p.dose), p.unidade)}` : ""}`).join(" + ")}</div>}
                       </div>
                     </div>
                   ))}
@@ -23305,7 +23477,7 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
         </div>
       ) : (
         <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", marginTop: 8 }}>
-          <div style={{ fontWeight: 800, fontSize: 13, color: C.navy }}>Partes do talhão · {fmtN(num(talhao.areaHa))} ha no total</div>
+          <div style={{ fontWeight: 800, fontSize: 13, color: C.navy }}>Partes do talhão · {fmtArea(num(talhao.areaHa))} no total</div>
           <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 6 }}>Cada parte com os seus hectares, plantio e emergência. O DAE de cada uma aparece no cartão do talhão.</div>
           <datalist id="variedades-lavoura">{variedades.map((v) => <option key={v} value={v} />)}</datalist>
           {partes.map((p, k) => {
@@ -23325,7 +23497,7 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
                   {d != null && <div style={{ flex: "none", background: C.verdeBg, borderRadius: 8, padding: "6px 10px", textAlign: "center" }}><div style={{ fontSize: 16, fontWeight: 900, color: C.verdeEscuro, lineHeight: 1 }}>{d}</div><div style={{ fontSize: 10, fontWeight: 800, color: C.verdeEscuro }}>DAE</div></div>}
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
-                  <div style={{ flex: 1 }}><label>Estande final desta parte (plantas/ha)</label><input type="number" inputMode="decimal" value={p.estandeFinal || ""} onChange={(e) => mudarParte(p.id, "estandeFinal", e.target.value)} placeholder="Ex.: 280000 — o monitoramento preenche" /></div>
+                  <div style={{ flex: 1 }}><label>Estande final desta parte (plantas{porArea()})</label><CampoPorArea value={p.estandeFinal || ""} onValor={(v) => mudarParte(p.id, "estandeFinal", v)} placeholder="Ex.: 280000 — o monitoramento preenche" /></div>
                 </div>
               </div>
             );
@@ -23334,7 +23506,7 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
             <button onClick={() => setPartes([...partes, { ...novaParte(Math.max(0, Math.round((num(talhao.areaHa) - somaPartes) * 100) / 100) || null), nome: NOMES_PARTES[partes.length] || String(partes.length + 1) }])} style={{ background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 8, padding: "7px 12px", fontWeight: 800, fontSize: 12.5 }}>+ outra parte</button>
             <button onClick={() => setPartes([])} style={{ background: "#fff", color: C.cinza, border: `1px solid ${C.borda}`, borderRadius: 8, padding: "7px 12px", fontWeight: 700, fontSize: 12.5 }}>plantio único (sem partes)</button>
             <span style={{ fontSize: 12.5, fontWeight: 800, color: Math.abs(somaPartes - num(talhao.areaHa)) <= 0.05 ? C.verdeEscuro : C.amarelo, marginLeft: "auto" }}>
-              {Math.abs(somaPartes - num(talhao.areaHa)) <= 0.05 ? `✓ fecha ${fmtN(somaPartes)} ha` : somaPartes < num(talhao.areaHa) ? `faltam ${fmtN(num(talhao.areaHa) - somaPartes)} ha` : `passa ${fmtN(somaPartes - num(talhao.areaHa))} ha`}
+              {Math.abs(somaPartes - num(talhao.areaHa)) <= 0.05 ? `✓ fecha ${fmtArea(somaPartes)}` : somaPartes < num(talhao.areaHa) ? `faltam ${fmtArea(num(talhao.areaHa) - somaPartes)}` : `passa ${fmtArea(somaPartes - num(talhao.areaHa))}`}
             </span>
             {Math.abs(somaPartes - num(talhao.areaHa)) > 0.05 && num(talhao.areaHa) > 0 && partes.some((p) => num(p.areaHa) > 0) && (
               <button onClick={() => { const v = fecharAreaNaMaior(partes.map((p) => p.areaHa), talhao.areaHa); setPartes(partes.map((p, i) => ({ ...p, areaHa: String(v[i]) }))); }} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "7px 12px", fontWeight: 800, fontSize: 12.5, width: "100%" }}>Fechar a área: a diferença vai para a parte maior</button>
@@ -23361,13 +23533,13 @@ function ModalLavoura({ talhao, inicial, sugestao, variedades, onFechar, onSalva
           <b style={{ color: C.navy }}>Vem da semeadura:</b>
           {espacamento ? ` espaçamento ${fmtN(num(espacamento))} cm` : ""}
           {espacamento && populacaoSemeada ? " ·" : ""}
-          {populacaoSemeada ? ` semeado ${fmtN(num(populacaoSemeada))} sementes/ha` : ""}
+          {populacaoSemeada ? ` semeado ${nPorArea(num(populacaoSemeada))} sementes${porArea()}` : ""}
           <div style={{ fontSize: 12 }}>Para mudar, edite a recomendação de semeadura.</div>
         </div>
       )}
 
-      <label>Estande final (plantas/ha)</label>
-      <input type="number" inputMode="decimal" value={estandeFinal} onChange={(e) => setEstandeFinal(e.target.value)} placeholder="Ex.: 200000" />
+      <label>Estande final (plantas{porArea()})</label>
+      <CampoPorArea value={estandeFinal} onValor={(v) => setEstandeFinal(v)} placeholder="Ex.: 200000" />
       <div style={{ fontSize: 12, color: C.cinza, marginTop: 4 }}>
         Quantas plantas ficaram de pé na lavoura, contadas no campo.
       </div>
@@ -25687,7 +25859,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
     const chuva30 = mediaChuva((chuvas || []).filter((c) => (c.data || "") >= somarDias(hoje, -30) && (c.data || "") <= hoje));
     const caixa = (rot, v, cor) => <div style={{ flex: "1 1 120px", background: C.fundo, borderRadius: 10, padding: "6px 10px" }}><div style={{ fontSize: 10.5, fontWeight: 800, color: C.cinza }}>{rot}</div><div style={{ fontSize: 16, fontWeight: 900, color: cor || C.navy }}>{v}</div></div>;
     return (
-      <Folha fazenda={fazenda} titulo="Panorama da lavoura" subtitulo={`Retrato de ${fmtD(hoje)} · ${linhas.length} ${linhas.length === 1 ? "talhão" : "talhões e partes"} · ${fmtN(area)} ha`} onVoltar={voltar}>
+      <Folha fazenda={fazenda} titulo="Panorama da lavoura" subtitulo={`Retrato de ${fmtD(hoje)} · ${linhas.length} ${linhas.length === 1 ? "talhão" : "talhões e partes"} · ${fmtArea(area)}`} onVoltar={voltar}>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
           {caixa("FUNGICIDA ATRASADO", fungAtras, fungAtras ? C.vermelho : C.verdeEscuro)}
           {caixa("MONITORAMENTO ATRASADO", monAtras, monAtras ? C.vermelho : C.verdeEscuro)}
@@ -25702,10 +25874,10 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
           return (
             <div key={l.talhaoId + (l.parte || "")} style={{ border: `1.5px solid ${alerta ? "#E8B4B4" : C.borda}`, borderLeft: `6px solid ${alerta ? C.vermelho : C.verde}`, borderRadius: 10, padding: "7px 10px", marginBottom: 7, breakInside: "avoid", pageBreakInside: "avoid", fontSize: 12.5, lineHeight: 1.45 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <b style={{ color: C.navy, fontSize: 14 }}>{l.talhao}{l.parte ? ` · parte ${l.parte}` : ""} <span style={{ fontWeight: 600, color: C.navyEscuro, fontSize: 12.5 }}>— {l.cultura || "sem cultura"}{l.variedade ? ` · ${l.variedade}` : ""} · {fmtN(l.areaHa)} ha</span></b>
+                <b style={{ color: C.navy, fontSize: 14 }}>{l.talhao}{l.parte ? ` · parte ${l.parte}` : ""} <span style={{ fontWeight: 600, color: C.navyEscuro, fontSize: 12.5 }}>— {l.cultura || "sem cultura"}{l.variedade ? ` · ${l.variedade}` : ""} · {fmtArea(l.areaHa)}</span></b>
                 <b style={{ color: C.verdeEscuro, fontSize: 14 }}>{l.dae != null ? `${l.dae} DAE` : "sem emergência"}</b>
               </div>
-              <div style={{ color: C.cinza }}>{l.plantio ? `Plantio ${fmtD(l.plantio)}` : "Plantio não lançado"}{l.emergencia ? ` · emergência ${fmtD(l.emergencia)}` : ""}{l.estande > 0 ? ` · estande ${fmtN(l.estande)} pl/ha` : " · estande não contado"}</div>
+              <div style={{ color: C.cinza }}>{l.plantio ? `Plantio ${fmtD(l.plantio)}` : "Plantio não lançado"}{l.emergencia ? ` · emergência ${fmtD(l.emergencia)}` : ""}{l.estande > 0 ? ` · estande ${nPorArea(l.estande)} pl${porArea()}` : " · estande não contado"}</div>
               <div><b>Última aplicação:</b> {l.ultima ? `${fmtD(l.ultima.data)} — ${nomeMod(l.ultima.modulo)}${l.ultima.tipo ? ` ${l.ultima.tipo}` : ""}${l.ultima.alvo ? ` (${l.ultima.alvo})` : ""}${l.ultima.produtos ? `: ${l.ultima.produtos}` : ""}` : "nenhuma feita"}</div>
               <div><b>Fungicidas:</b> {l.fungicidas} {l.fungicidas === 1 ? "aplicação feita" : "aplicações feitas"}{f ? <span style={{ color: f.status === "vencida" ? C.vermelho : f.status === "proxima" ? "#7A5C00" : C.verdeEscuro, fontWeight: 800 }}> · próxima {fmtD(f.data)}{f.status === "vencida" ? " (ATRASADA)" : f.status === "proxima" ? " (chegando)" : ""}</span> : null}</div>
               <div><b>Monitoramento:</b> {m ? <>{fmtD(m.data)} (há {m.dias} dia{m.dias === 1 ? "" : "s"}) <span style={{ color: m.emDia ? C.verdeEscuro : C.vermelho, fontWeight: 800 }}>{m.emDia ? `✓ em dia${l.agenda ? ` · próximo ${fmtD(l.agenda.proxima)}` : ""}` : l.agenda && l.agenda.primeiro ? `⚠ falta o 1º monitoramento (estande) — era até ${fmtD(l.agenda.proxima)}` : `⚠ atrasado (a cada ${l.intervalo} dias)`}</span></> : <span style={{ color: l.monitorar ? (l.agenda && l.agenda.status === "primeiro" ? "#7A5C00" : C.vermelho) : C.cinza, fontWeight: l.monitorar ? 800 : 500 }}>{l.monitorar ? (l.agenda && l.agenda.status === "primeiro" ? `🌱 1º monitoramento (estande) até ${fmtD(l.agenda.proxima)}` : l.agenda && l.agenda.primeiro ? `⚠ falta o 1º monitoramento (estande) — era até ${fmtD(l.agenda.proxima)}` : "⚠ nunca monitorado") : "—"}</span>}
@@ -25756,7 +25928,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
           </div>
         )}
         <Folha fazenda={fazenda} titulo={`Relatório de colheita — ${cultura}`} onVoltar={voltar}
-          subtitulo={`${fmtN(tot.kg / U.kg)} ${U.sigla} colhidas · ${fmtN(tot.area)} de ${fmtN(areaTotal)} ha (${areaTotal > 0 ? ((tot.area / areaTotal) * 100).toFixed(0) : 0}%)${tot.area > 0 ? ` · média ${(tot.kg / U.kg / tot.area).toFixed(1)} {U.sigla}/ha` : ""} · ${tot.cargas} carga${tot.cargas === 1 ? "" : "s"}${tot.naEstrada ? ` · ${tot.naEstrada} na estrada` : ""}`}>
+          subtitulo={`${fmtN(tot.kg / U.kg)} ${U.sigla} colhidas · ${fmtN(Math.round(haParaUnid(tot.area) * 100) / 100)} de ${fmtArea(areaTotal)} (${areaTotal > 0 ? ((tot.area / areaTotal) * 100).toFixed(0) : 0}%)${tot.area > 0 ? ` · média ${(tot.kg / U.kg / tot.area).toFixed(1)} {U.sigla}/ha` : ""} · ${tot.cargas} carga${tot.cargas === 1 ? "" : "s"}${tot.naEstrada ? ` · ${tot.naEstrada} na estrada` : ""}`}>
           {porTalhao.length === 0 && <div style={{ color: C.cinza, padding: 20, textAlign: "center" }}>Nenhuma carga ou área colhida lançada para {cultura}.</div>}
 
           {porTalhao.length > 0 && (
@@ -25771,7 +25943,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                         <td style={{ ...td, fontWeight: 700 }}>{x.t.nome}{x.naEstrada ? <span style={{ color: "#7A5C00", fontWeight: 600 }}> · {x.naEstrada} na estrada</span> : null}</td>
                         <td style={{ ...td, ...dir }}>{x.cargas.length}</td>
                         <td style={{ ...td, ...dir, fontWeight: 800 }}>{fmtN(x.kg / U.kg)}</td>
-                        <td style={{ ...td, ...dir }}>{fmtN(x.area)} de {fmtN(num(x.t.areaHa))} ha ({num(x.t.areaHa) > 0 ? ((x.area / num(x.t.areaHa)) * 100).toFixed(0) : 0}%)</td>
+                        <td style={{ ...td, ...dir }}>{fmtN(x.area)} de {fmtArea(num(x.t.areaHa))} ({num(x.t.areaHa) > 0 ? ((x.area / num(x.t.areaHa)) * 100).toFixed(0) : 0}%)</td>
                         <td style={{ ...td, ...dir, fontWeight: 800, color: C.verdeEscuro }}>{x.media != null ? x.media.toFixed(1) : "—"}</td>
                         <td style={{ ...td, ...dir }}>{x.umidMedia != null ? `${x.umidMedia.toFixed(1)}%` : "—"}</td>
                         <td style={{ ...td, ...dir, color: x.descU + x.descI > 0 ? C.vermelho : C.cinza }}>{x.descU + x.descI > 0 ? `−${fmtN((x.descU + x.descI) / U.kg)}` : "—"}</td>
@@ -25781,7 +25953,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                       <td style={{ ...td, fontWeight: 900 }}>TOTAL</td>
                       <td style={{ ...td, ...dir, fontWeight: 900 }}>{tot.cargas}</td>
                       <td style={{ ...td, ...dir, fontWeight: 900 }}>{fmtN(tot.kg / U.kg)}</td>
-                      <td style={{ ...td, ...dir, fontWeight: 900 }}>{fmtN(tot.area)} ha</td>
+                      <td style={{ ...td, ...dir, fontWeight: 900 }}>{fmtArea(tot.area)}</td>
                       <td style={{ ...td, ...dir, fontWeight: 900, color: C.verdeEscuro }}>{tot.area > 0 ? (tot.kg / U.kg / tot.area).toFixed(1) : "—"}</td>
                       <td style={td}></td>
                       <td style={{ ...td, ...dir, fontWeight: 900, color: tot.descU + tot.descI > 0 ? C.vermelho : C.cinza }}>{tot.descU + tot.descI > 0 ? `−${fmtN((tot.descU + tot.descI) / U.kg)}` : "—"}</td>
@@ -25845,7 +26017,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
     for (const a of apls) {
       if (cicloFiltro && (a.ciclo || "Safra") !== cicloFiltro) continue;
       const m = MODULOS[moduloDe(a)] || MODULOS.pulverizacao;
-      const prods = (a.produtos || []).map((p) => `${p.nome}${ativoTxt(p.nome)} ${fmtN(num(p.dose))} ${p.unidade}/ha`).join(" + ");
+      const prods = (a.produtos || []).map((p) => `${p.nome}${ativoTxt(p.nome)} ${doseTxt(num(p.dose), p.unidade)}`).join(" + ");
       const fung = ehFungicida(a);
       const marcaCiclo = (a.ciclo || "Safra") === "Safrinha" ? " · Safrinha" : "";
       if (soDoTalhao(a.talhaoIds)) {
@@ -25862,7 +26034,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
         const parte = talhaoDoEvento && haEvento < (talhaoDoEvento.areaHa || 0) - 1e-9;
         eventos.push({
           data: (ex.data || "").slice(0, 10), rotulo: `${m.nome} EXECUTADA${marcaCiclo}`, cor: fung ? C.azul : C.ok, fung, seq: nFung[a.id],
-          texto: `${nomeT(tid)} (${fmtN(haEvento)} ha${parte ? ` de ${fmtN(areaT(tid))} ha` : ""}) · ${a.tipo} · por ${ex.operador}${ex.obs ? ` · ${ex.obs}` : ""}`,
+          texto: `${nomeT(tid)} (${fmtArea(haEvento)}${parte ? ` de ${fmtArea(areaT(tid))}` : ""}) · ${a.tipo} · por ${ex.operador}${ex.obs ? ` · ${ex.obs}` : ""}`,
         });
       }
     }
@@ -25902,7 +26074,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
         </div>
         <Folha fazenda={fazenda} titulo="Planejamento geral" onVoltar={voltar}
           subtitulo={(talhaoFiltro.length
-            ? `Talh${talhaoFiltro.length > 1 ? "ões" : "ão"} ${talhaoFiltro.map(nomeT).join(", ")} · ${fmtN(talhaoFiltro.reduce((s, id) => s + num(areaT(id)), 0))} ha`
+            ? `Talh${talhaoFiltro.length > 1 ? "ões" : "ão"} ${talhaoFiltro.map(nomeT).join(", ")} · ${fmtArea(talhaoFiltro.reduce((s, id) => s + num(areaT(id)), 0))}`
             : "Fazenda inteira") + (cicloFiltro ? ` · só ${cicloFiltro.toLowerCase()}` : "") + " · em ordem de data"}>
           {eventos.length === 0 && <div style={{ color: C.cinza, padding: 20, textAlign: "center" }}>Nada registrado ainda.</div>}
           {eventos.map((e, i) => (
@@ -25967,7 +26139,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
           const nFung = sequenciaFungicida(doModulo, t.id);
           return (
             <div key={t.id} style={{ marginBottom: 12 }}>
-              <TituloRel>{t.nome} — {t.cultura} — {fmtN(t.areaHa)} ha</TituloRel>
+              <TituloRel>{t.nome} — {t.cultura} — {fmtArea(t.areaHa)}</TituloRel>
               {doTalhao.length === 0 && <LinhaRel><span style={{ color: C.cinza }}>Sem registros.</span></LinhaRel>}
               {doTalhao.map((a) => {
                 const ex = (a.execucoes || {})[t.id];
@@ -25980,16 +26152,16 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                     {ex ? <span style={{ color: C.ok, fontWeight: 800 }}>feita {fmtDH(ex.data)} por {ex.operador}</span>
                         : <span style={{ color: C.amarelo, fontWeight: 800 }}>pendente</span>}
                     {areaAplicada(a, t) < (t.areaHa || 0) - 1e-9 && (
-                      <span style={{ color: C.amarelo, fontWeight: 800 }}> · em {fmtN(areaAplicada(a, t))} ha do talhão</span>
+                      <span style={{ color: C.amarelo, fontWeight: 800 }}> · em {fmtArea(areaAplicada(a, t))} do talhão</span>
                     )}
                     <div style={{ color: C.cinza }}>
                       {(a.produtos || []).map((p) => {
                         const q = totalProduto(p.dose, p.unidade, areaAplicada(a, t), p.mlPorDose);
                         const real = ex && (ex.produtosReais || []).find((r) => chaveProduto(r.nome) === chaveProduto(p.nome));
-                        return `${p.nome}${ativoTxt(p.nome)} ${fmtN(num(p.dose))} ${p.unidade}/ha = ${fmtN(q.v)} ${q.un}${q.doses ? ` (${fmtN(q.doses)} doses)` : ""}` + (real ? ` (real ${fmtN(num(real.qtd))} ${real.unidade})` : "");
+                        return `${p.nome}${ativoTxt(p.nome)} ${doseTxt(num(p.dose), p.unidade)} = ${fmtN(q.v)} ${q.un}${q.doses ? ` (${fmtN(q.doses)} doses)` : ""}` + (real ? ` (real ${fmtN(num(real.qtd))} ${real.unidade})` : "");
                       }).join(" + ")}
-                      {a.vazao ? ` · vazão ${fmtN(num(a.vazao))} L/ha` : ""}{a.bico ? ` · bico ${a.bico}` : ""}
-                      {a.populacao ? ` · população ${fmtN(num(a.populacao))} sem/ha` : ""}{a.espacamento ? ` · espaçamento ${fmtN(num(a.espacamento))} cm` : ""}
+                      {a.vazao ? ` · vazão ${nPorArea(num(a.vazao))} L${porArea()}` : ""}{a.bico ? ` · bico ${a.bico}` : ""}
+                      {a.populacao ? ` · população ${nPorArea(num(a.populacao))} sem${porArea()}` : ""}{a.espacamento ? ` · espaçamento ${fmtN(num(a.espacamento))} cm` : ""}
                     </div>
                     {a.observacao && <div style={{ fontStyle: "italic" }}>Obs.: {a.observacao}</div>}
                   </LinhaRel>
@@ -26143,7 +26315,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
     const ligados = (kml && kml.poligonos ? kml.poligonos : []).filter((p) => talhoes.some((x) => x.id === p.talhaoId));
     return (
       <Folha fazenda={fazenda} titulo="Mapa dos talhões" onVoltar={voltar}
-        subtitulo={ligados.length ? `${ligados.length} talhões · ${fmtN(ligados.reduce((s, p) => s + p.areaHa, 0))} ha` : "Sem mapa carregado"}>
+        subtitulo={ligados.length ? `${ligados.length} talhões · ${fmtArea(ligados.reduce((s, p) => s + p.areaHa, 0))}` : "Sem mapa carregado"}>
         {(fotosMapa || []).map((f) => (
           <img key={f.id} src={f.img} alt={f.nome} style={{ width: "100%", borderRadius: 8, marginBottom: 10, display: "block" }} />
         ))}
@@ -26162,7 +26334,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
                 <LinhaRel key={i}>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>{t.nome}{t.cultura ? ` · ${t.cultura}` : ""}</span>
-                    <b>{fmtN(p.areaHa)} ha</b>
+                    <b>{fmtArea(p.areaHa)}</b>
                   </div>
                 </LinhaRel>
               );
@@ -26180,7 +26352,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
     for (const t of talhoes) porCultura[t.cultura || "—"] = (porCultura[t.cultura || "—"] || 0) + num(t.areaHa);
     return (
       <Folha fazenda={fazenda} titulo="Dados da fazenda" onVoltar={voltar}
-        subtitulo={`${talhoes.length} talhões · ${fmtN(area)} ha no total`}>
+        subtitulo={`${talhoes.length} talhões · ${fmtArea(area)} no total`}>
         <TituloRel>Talhões</TituloRel>
         <div style={{ display: "flex", fontWeight: 800, fontSize: 12, color: C.cinza, padding: "6px 10px" }}>
           <span style={{ flex: 2 }}>TALHÃO</span><span style={{ flex: 1 }}>CULTURA</span><span style={{ flex: 1 }}>VARIEDADE</span><span style={{ width: 80, textAlign: "right" }}>ÁREA</span>
@@ -26191,13 +26363,13 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
               <span style={{ flex: 2, fontWeight: 700 }}>{t.nome}</span>
               <span style={{ flex: 1 }}>{t.cultura}</span>
               <span style={{ flex: 1 }}>{t.variedade || "—"}</span>
-              <span style={{ width: 80, textAlign: "right", fontWeight: 800 }}>{fmtN(t.areaHa)} ha</span>
+              <span style={{ width: 80, textAlign: "right", fontWeight: 800 }}>{fmtArea(t.areaHa)}</span>
             </div>
           </LinhaRel>
         ))}
         <TituloRel>Área por cultura</TituloRel>
         {Object.entries(porCultura).map(([c, a]) => (
-          <LinhaRel key={c}><div style={{ display: "flex", justifyContent: "space-between" }}><span>{c}</span><b>{fmtN(a)} ha</b></div></LinhaRel>
+          <LinhaRel key={c}><div style={{ display: "flex", justifyContent: "space-between" }}><span>{c}</span><b>{fmtArea(a)}</b></div></LinhaRel>
         ))}
       </Folha>
     );
@@ -26323,8 +26495,8 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
       if (!ps.length) return <span style={{ color: C.cinza }}>produtos a definir</span>;
       return ps.map((x, k) => (
         <div key={k}>
-          {x.uso === "semente" ? <><b>{x.nome}</b> <span style={{ color: C.cinza }}>· semente{popDe(p) > 0 ? ` · ${fmtN(popDe(p) / 1000)} mil sementes/ha (${fmtN(popDe(p) / SEMENTES_POR_BAG)} bag/ha)` : ""}{p.ts === "tsi" ? " · TSI" : ""}</span></>
-            : <>{x.nome} <b>{num(x.dose) > 0 ? `${fmtN(num(x.dose))} ${x.unidade}/ha` : ""}</b>{x.uso === "ts" ? <span style={{ color: C.cinza }}> · tratamento de semente</span> : x.uso === "sulco" ? <span style={{ color: C.cinza }}> · no sulco</span> : null}</>}
+          {x.uso === "semente" ? <><b>{x.nome}</b> <span style={{ color: C.cinza }}>· semente{popDe(p) > 0 ? ` · ${nPorArea(popDe(p) / 1000)} mil sementes${porArea()} (${nPorArea(popDe(p) / SEMENTES_POR_BAG)} bag${porArea()})` : ""}{p.ts === "tsi" ? " · TSI" : ""}</span></>
+            : <>{x.nome} <b>{num(x.dose) > 0 ? `${doseTxt(num(x.dose), x.unidade)}` : ""}</b>{x.uso === "ts" ? <span style={{ color: C.cinza }}> · tratamento de semente</span> : x.uso === "sulco" ? <span style={{ color: C.cinza }}> · no sulco</span> : null}</>}
           <Ativo nome={x.nome} ativo={x.ativo} inline />
         </div>
       ));
@@ -26347,7 +26519,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
       return (
         <div style={quebrar ? { breakBefore: "page" } : {}}>
           <TituloRel>{titulo}</TituloRel>
-          <div style={{ fontSize: 11.5, color: C.cinza, margin: "4px 10px" }}>{lista.length} {lista.length === 1 ? "talhão" : "talhões"} · {fmtN(lista.reduce((s, u) => s + u.areaHa, 0))} ha · quantidade = dose por hectare × área de cada talhão</div>
+          <div style={{ fontSize: 11.5, color: C.cinza, margin: "4px 10px" }}>{lista.length} {lista.length === 1 ? "talhão" : "talhões"} · {fmtArea(lista.reduce((s, u) => s + u.areaHa, 0))} · quantidade = dose por hectare × área de cada talhão</div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={th}>Produto</th><th style={{ ...th, textAlign: "right" }}>Talhões</th><th style={{ ...th, textAlign: "right" }}>Quantidade</th></tr></thead>
             <tbody>{ts.flatMap((x, i) => [
@@ -26364,7 +26536,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
     };
     return (
       <Folha fazenda={fazenda} titulo={`Programa de compra — ${escolhida === "todas" ? "todas as culturas" : escolhida}`} onVoltar={voltar}
-        subtitulo={`${comProg.length} ${comProg.length === 1 ? "talhão" : "talhões"} com programa · ${fmtN(areaProg)} ha · manejo de cada talhão e, no fim, o volume total`}>
+        subtitulo={`${comProg.length} ${comProg.length === 1 ? "talhão" : "talhões"} com programa · ${fmtArea(areaProg)} · manejo de cada talhão e, no fim, o volume total`}>
         <div className="nao-imprimir" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
           {[["todas", "Todas as culturas"], ...culturasProg.map((c) => [c, c])].map(([id, rot]) => (
             <button key={id} onClick={() => setCulturaRel(id)} style={{ padding: "6px 12px", borderRadius: 14, fontWeight: 800, fontSize: 12.5, background: escolhida === id ? C.navy : "#fff", color: escolhida === id ? "#fff" : C.navyEscuro, border: `1.5px solid ${escolhida === id ? C.navy : C.borda}` }}>{rot}</button>
@@ -26375,7 +26547,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
           const passos = (u.passos || []).slice().sort((a, b) => diasDAEDe(a) - diasDAEDe(b));
           return (
             <div key={u.escopo + u.cultura} style={{ breakInside: "avoid", marginBottom: 6 }}>
-              <TituloRel>{u.cultura} · Talhão {u.nome} · {fmtN(u.areaHa)} ha <span style={{ fontWeight: 600, color: C.cinza }}>· {u.ciclo} · {ORIGEM_PROGRAMA[u.origem] || ""}</span></TituloRel>
+              <TituloRel>{u.cultura} · Talhão {u.nome} · {fmtArea(u.areaHa)} <span style={{ fontWeight: 600, color: C.cinza }}>· {u.ciclo} · {ORIGEM_PROGRAMA[u.origem] || ""}</span></TituloRel>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr><th style={{ ...th, width: 96 }}>Quando</th><th style={{ ...th, width: 150 }}>Operação</th><th style={th}>Produtos e doses</th></tr></thead>
                 <tbody>{passos.map((p, i) => (
@@ -29587,7 +29759,7 @@ function fichaDoTalhao(t, lavoura, dia) {
   return { id: t.id, nome: t.nome, cultura: lv.cultura || t.cultura || "", areaHa: num(t.areaHa), partes };
 }
 const textoDae = (d) => (d == null ? "sem emergência lançada" : d < 0 ? "antes da emergência" : `${d} DAE`);
-const textoEstande = (e) => (e ? `estande final ${fmtN(Math.round(e))} pl/ha` : "estande final não informado");
+const textoEstande = (e) => (e ? `estande final ${nPorArea(Math.round(e))} pl${porArea()}` : "estande final não informado");
 // última pulverização executada no talhão até o dia (o da visita)
 function ultimaAplicacaoDoTalhao(apls, tid, ate) {
   let u = null;
@@ -29596,7 +29768,7 @@ function ultimaAplicacaoDoTalhao(apls, tid, ate) {
     const ex = (a.execucoes || {})[tid]; if (!ex || !ex.data) continue;
     const d = String(ex.data).slice(0, 10); if (ate && d > ate) continue;
     if (!u || d > u.data) u = { data: d, tipo: a.tipo || "", alvo: a.alvo || "", parte: (a.partesAlvo || {})[tid] || "",
-      produtos: (a.produtos || []).filter((p) => p.nome).map((p) => `${p.nome}${num(p.dose) ? ` ${fmtN(num(p.dose))} ${p.unidade || ""}/ha` : ""}`) };
+      produtos: (a.produtos || []).filter((p) => p.nome).map((p) => `${p.nome}${num(p.dose) ? ` ${doseTxt(num(p.dose), p.unidade || "")}` : ""}`) };
   }
   return u;
 }
@@ -29617,7 +29789,7 @@ function textoFungicidaTalhao(f) {
 }
 // linhas de texto do talhão (WhatsApp): ficha + opcionais
 function linhasFichaTalhao(fc, extras) {
-  const out = [`${fc.cultura || "cultura?"} · ${fmtN(fc.areaHa)} ha`];
+  const out = [`${fc.cultura || "cultura?"} · ${fmtArea(fc.areaHa)}`];
   for (const p of fc.partes) out.push(`${p.nome ? `Parte ${p.nome}: ` : ""}${p.variedade || "variedade?"} · ${textoDae(p.dae)}${p.plantio ? ` · plantio ${fmtD(p.plantio)}` : ""} · ${textoEstande(p.estande)}`);
   if (extras && extras.ultima) out.push("🧴 Última aplicação: " + extras.ultima);
   if (extras && extras.fung && extras.fung.length) for (const x of extras.fung) out.push("🛡️ Fungicida" + (x.parte ? ` (parte ${x.parte})` : "") + ": " + x.texto);
@@ -29626,11 +29798,11 @@ function linhasFichaTalhao(fc, extras) {
 function contextoDoTalhao(t, lavoura) {
   const lv = (lavoura || []).find((l) => l.talhaoId === t.id) || {};
   const dae = lv.dataEmergencia ? Math.floor((Date.now() - new Date(lv.dataEmergencia + "T12:00:00").getTime()) / 86400000) : null;
-  const partes = [`${fmtN(t.areaHa)} ha`];
+  const partes = [`${fmtArea(t.areaHa)}`];
   if (lv.cultura || t.cultura) partes.push(lv.cultura || t.cultura);
   if (lv.variedade) partes.push(lv.variedade);
   if (dae != null) partes.push(`${dae} DAE`);
-  if (num(lv.estandeFinal) > 0) partes.push(`estande final ${fmtN(Math.round(num(lv.estandeFinal)))} pl/ha`);
+  if (num(lv.estandeFinal) > 0) partes.push(`estande final ${nPorArea(Math.round(num(lv.estandeFinal)))} pl${porArea()}`);
   const pl = partesDaLavoura(lv, t);
   if (pl.length >= 2) partes.push("partes: " + pl.map((p) => `${p.nome} ${p.dae != null ? p.dae + " DAE" : "sem emergência"}`).join(" · "));
   return partes.join(" · ");
@@ -30400,7 +30572,7 @@ function ChatVisita({ fazenda, lavoura, kml, usuario, onFechar, onSalvar }) {
       <div style={{ padding: "8px 12px", background: "#fff", borderBottom: `1px solid ${C.borda}`, display: "flex", gap: 6, alignItems: "center" }}>
         <select style={{ flex: 1, marginTop: 0 }} value={talhaoAtual || ""} onChange={(e) => { setTalhaoAtual(e.target.value || null); setAutoGps(false); }}>
           <option value="">📍 Escolha o talhão…</option>
-          {talhoes.map((t) => { const n = d.itens.filter((it) => it.talhaoId === t.id).length; return <option key={t.id} value={t.id}>{n ? "✓ " : ""}{t.nome} · {fmtN(t.areaHa)} ha{n ? ` · ${n} ${n === 1 ? "item" : "itens"}` : ""}</option>; })}
+          {talhoes.map((t) => { const n = d.itens.filter((it) => it.talhaoId === t.id).length; return <option key={t.id} value={t.id}>{n ? "✓ " : ""}{t.nome} · {fmtArea(t.areaHa)}{n ? ` · ${n} ${n === 1 ? "item" : "itens"}` : ""}</option>; })}
         </select>
         {kml && kml.poligonos && (
           <button onClick={() => setAutoGps(!autoGps)} style={{ flex: "none", background: autoGps ? "#1E88E5" : "#fff", color: autoGps ? "#fff" : "#1E88E5", border: "1.5px solid #1E88E5", borderRadius: 8, padding: "8px 10px", fontWeight: 800, fontSize: 12 }}>{autoGps ? "GPS ✓" : "GPS"}</button>
@@ -30792,7 +30964,7 @@ function MonitoramentoPragas({ fazenda, lavoura, kml, usuario, onFechar, onSalva
                     <div><label style={{ marginTop: 0, fontSize: 10.5 }}>Plantas contadas</label><input type="number" inputMode="numeric" value={atual.estande.plantas} onChange={(e) => setAtual({ ...atual, estande: { ...atual.estande, plantas: e.target.value } })} placeholder="ex.: 12" style={{ width: 80, marginTop: 0, textAlign: "center", fontWeight: 800 }} /></div>
                     <div><label style={{ marginTop: 0, fontSize: 10.5 }}>em quantos metros</label><input type="number" inputMode="decimal" value={atual.estande.metros} onChange={(e) => setAtual({ ...atual, estande: { ...atual.estande, metros: e.target.value } })} style={{ width: 70, marginTop: 0, textAlign: "center" }} /></div>
                     <div><label style={{ marginTop: 0, fontSize: 10.5 }}>espaçamento (cm)</label><input type="number" inputMode="decimal" value={atual.estande.espacamento} onChange={(e) => setAtual({ ...atual, estande: { ...atual.estande, espacamento: e.target.value } })} style={{ width: 70, marginTop: 0, textAlign: "center" }} /></div>
-                    <div style={{ flex: 1, fontWeight: 900, color: C.verdeEscuro, fontSize: 13, paddingBottom: 8 }}>{plantasHaDe(atual.estande) > 0 ? `${fmtN(Math.round(plantasHaDe(atual.estande)))} plantas/ha` : "—"}</div>
+                    <div style={{ flex: 1, fontWeight: 900, color: C.verdeEscuro, fontSize: 13, paddingBottom: 8 }}>{plantasHaDe(atual.estande) > 0 ? `${nPorArea(Math.round(plantasHaDe(atual.estande)))} plantas${porArea()}` : "—"}</div>
                   </div>
                 </div>
   ) : null);
@@ -31121,7 +31293,7 @@ function MonitoramentoPragas({ fazenda, lavoura, kml, usuario, onFechar, onSalva
                 const resumo = itens.filter((it) => achouValor(p.pragas[it.chave])).map((it) => { const v = p.pragas[it.chave]; const r = it.nome ? `${it.grupo ? it.grupo + " · " : ""}${it.nome}` : it.grupo; return it.tipo === "numero" ? `${r} ${fmtN(num(v))}${metodo === "pano" ? "/m" : ""}` : it.tipo === "posicao" ? `${r}: ${v}` : it.tipo === "no" ? `${r} ${v}` : r; }).join(" · ");
                 return (
                   <button key={p.n} onClick={() => setAtual(p)} style={{ width: "100%", textAlign: "left", background: C.fundo, border: "none", borderRadius: 8, padding: "7px 10px", marginBottom: 4, fontSize: 12.5 }}>
-                    <b style={{ color: C.navy }}>Ponto {p.n}</b> <span style={{ color: C.cinza }}>· {p.hora}{(p.fotos || []).length ? ` · 📷 ${p.fotos.length}` : ""}</span> — {resumo || "nada encontrado"}{plantasHaDe(p.estande) > 0 ? ` · estande ${fmtN(Math.round(plantasHaDe(p.estande)))} pl/ha` : ""}{p.obs ? ` · ${p.obs}` : ""}
+                    <b style={{ color: C.navy }}>Ponto {p.n}</b> <span style={{ color: C.cinza }}>· {p.hora}{(p.fotos || []).length ? ` · 📷 ${p.fotos.length}` : ""}</span> — {resumo || "nada encontrado"}{plantasHaDe(p.estande) > 0 ? ` · estande ${nPorArea(Math.round(plantasHaDe(p.estande)))} pl${porArea()}` : ""}{p.obs ? ` · ${p.obs}` : ""}
                   </button>
                 );
               })}
@@ -31141,7 +31313,7 @@ function MonitoramentoPragas({ fazenda, lavoura, kml, usuario, onFechar, onSalva
                 ))}</tbody>
               </table>
               {quadro.every((q) => q.com === 0) && <div style={{ fontSize: 12, color: C.cinza }}>Nenhuma praga encontrada nos pontos.</div>}
-              {estandeMedio > 0 && <div style={{ marginTop: 6, fontSize: 13, fontWeight: 800, color: C.verdeEscuro }}>🌱 Estande médio: {fmtN(Math.round(estandeMedio))} plantas/ha ({estandes.length} {estandes.length === 1 ? "ponto" : "pontos"}){" · vai para Dados da lavoura ao salvar (vira o último estande)"}</div>}
+              {estandeMedio > 0 && <div style={{ marginTop: 6, fontSize: 13, fontWeight: 800, color: C.verdeEscuro }}>🌱 Estande médio: {nPorArea(Math.round(estandeMedio))} plantas{porArea()} ({estandes.length} {estandes.length === 1 ? "ponto" : "pontos"}){" · vai para Dados da lavoura ao salvar (vira o último estande)"}</div>}
             </div>
           )}
           <label>Observação geral (opcional)</label>
@@ -31310,7 +31482,7 @@ function RelatorioMonitoramento({ fazenda, mon, kml, onVoltar, soResumo }) {
           <div style={{ textAlign: "right", fontSize: 12, color: C.cinza }}>MONITORAMENTO DE PRAGAS<br /><b>{fazenda.nome}</b> · {fmtD(mon.data)}{mon.hora ? ` ${mon.hora}` : ""}</div>
         </div>
         <div style={{ fontWeight: 900, fontSize: 17, color: C.navy }}>🐛 {mon.talhaoNome}{mon.parteNome ? ` · parte ${mon.parteNome}` : ""} · {mon.cultura}{mon.variedade ? ` ${mon.variedade}` : ""}{mon.dae != null ? ` · ${mon.dae} DAE` : ""}</div>
-        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>{fmtN(mon.areaHa)} ha · {(mon.pontos || []).length} pontos{(mon.planejados || []).length ? ` de ${mon.planejados.length} planejados` : ""} · {mon.metodo === "pano" ? "pano de batida (nº por metro linear)" : "presença / ausência (% dos pontos)"} · por {mon.quem}{mon.estandeMedio ? <> · <b style={{ color: C.verdeEscuro }}>estande médio {fmtN(mon.estandeMedio)} plantas/ha</b></> : null}</div>
+        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>{fmtArea(mon.areaHa)} · {(mon.pontos || []).length} pontos{(mon.planejados || []).length ? ` de ${mon.planejados.length} planejados` : ""} · {mon.metodo === "pano" ? "pano de batida (nº por metro linear)" : "presença / ausência (% dos pontos)"} · por {mon.quem}{mon.estandeMedio ? <> · <b style={{ color: C.verdeEscuro }}>estande médio {nPorArea(mon.estandeMedio)} plantas{porArea()}</b></> : null}</div>
         {pg && !soResumo && <MapaToque talhoes={fazenda.talhoes} kml={{ ...kml, poligonos: [pg] }} medidores={marcadores} aoTocar={() => {}} />}
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, margin: "12px 0 4px" }}>Quadro das pragas</div>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -31340,7 +31512,7 @@ function RelatorioMonitoramento({ fazenda, mon, kml, onVoltar, soResumo }) {
             <div style={{ display: "flex", gap: 8, padding: "5px 0", fontSize: 12.5 }}>
               <b style={{ color: C.navy, flex: "none", width: 64 }}>Ponto {p.n}</b>
               <span style={{ color: C.cinza, flex: "none", width: 44 }}>{p.hora}</span>
-              <span style={{ flex: 1 }}>{achou || <span style={{ color: C.cinza }}>nada encontrado</span>}{plantasHaRel(p.estande) > 0 ? <span style={{ color: C.verdeEscuro }}> · estande {fmtN(Math.round(plantasHaRel(p.estande)))} pl/ha ({p.estande.plantas} pl em {p.estande.metros} m)</span> : null}{p.obs ? <div style={{ color: C.navyEscuro }}>{p.obs}</div> : null}</span>
+              <span style={{ flex: 1 }}>{achou || <span style={{ color: C.cinza }}>nada encontrado</span>}{plantasHaRel(p.estande) > 0 ? <span style={{ color: C.verdeEscuro }}> · estande {nPorArea(Math.round(plantasHaRel(p.estande)))} pl{porArea()} ({p.estande.plantas} pl em {p.estande.metros} m)</span> : null}{p.obs ? <div style={{ color: C.navyEscuro }}>{p.obs}</div> : null}</span>
             </div>
             {(p.fotos || []).length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "0 0 6px 72px" }}>{p.fotos.map((f, j) => <FotoNuvem key={j} src={f} alt="" style={{ width: 120, borderRadius: 8 }} />)}</div>}
             </div>
@@ -31975,7 +32147,7 @@ function RelatorioVisita({ fazenda, visita, lavoura, podeEditar, onAtualizar, on
                     const fc = fichaDoTalhao(t, lavoura, diaVisita), ex = extrasDo(t);
                     return (
                       <div key={t.id} style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 3, lineHeight: 1.45 }}>
-                        <div>{ts.length > 1 && <b>{t.nome}: </b>}<b>{fc.cultura || "cultura?"}</b> · {fmtN(fc.areaHa)} ha</div>
+                        <div>{ts.length > 1 && <b>{t.nome}: </b>}<b>{fc.cultura || "cultura?"}</b> · {fmtArea(fc.areaHa)}</div>
                         {fc.partes.map((p, k) => (
                           <div key={k}>
                             {p.nome && <b style={{ color: C.verdeEscuro }}>Parte {p.nome}: </b>}
@@ -32040,7 +32212,7 @@ function TabelaCalda({ produtos, vazao, talhoes, titulo = "Quanto preparar", cap
             borderRadius: 10, padding: "8px 12px", marginBottom: 6, fontSize: 13,
           }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900 }}>
-              <span>{t.nome}</span><span>{fmtN(t.areaHa)} ha</span>
+              <span>{t.nome}</span><span>{fmtArea(t.areaHa)}</span>
             </div>
             {num(vazao) > 0 && (
               <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px dashed ${risca}`, paddingTop: 3, marginTop: 3 }}>
@@ -32055,7 +32227,7 @@ function TabelaCalda({ produtos, vazao, talhoes, titulo = "Quanto preparar", cap
                   <React.Fragment key={i}>
                     {partes.map((v, k) => (
                       <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px dashed ${risca}`, paddingTop: 3, marginTop: 3 }}>
-                        <span>{v.nome} <span style={{ opacity: 0.7 }}>({fmtN(num(v.dose))} {v.unidade || p.unidade}/ha · {fmtN(v.ha)} ha)</span></span>
+                        <span>{v.nome} <span style={{ opacity: 0.7 }}>({doseTxt(num(v.dose), v.unidade || p.unidade)} · {fmtArea(v.ha)})</span></span>
                         <b style={{ whiteSpace: "nowrap" }}>{fmtN(num(v.dose) * v.ha)} {v.unidade || p.unidade}</b>
                       </div>
                     ))}
@@ -32068,12 +32240,12 @@ function TabelaCalda({ produtos, vazao, talhoes, titulo = "Quanto preparar", cap
               return (
                 <React.Fragment key={i}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px dashed ${risca}`, paddingTop: 3, marginTop: 3 }}>
-                    <span>{p.nome} <span style={{ opacity: 0.7 }}>({fmtN(num(p.dose))} {p.unidade}/ha{cont ? ` · ${fmtN(t.areaHa * fr)} ha` : ""})</span></span>
+                    <span>{p.nome} <span style={{ opacity: 0.7 }}>({doseTxt(num(p.dose), p.unidade)}{cont ? ` · ${fmtArea(t.areaHa * fr)}` : ""})</span></span>
                     <b style={{ whiteSpace: "nowrap" }}>{fmtN(q.v)} {q.un}{q.doses ? ` (${fmtN(q.doses)} doses)` : ""}</b>
                   </div>
                   {cont && (
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, paddingTop: 2, paddingLeft: 10 }}>
-                      <span>➡ {cont.nome} <span style={{ opacity: 0.7 }}>({fmtN(num(cont.dose))} {cont.unidade}/ha · {fmtN(t.areaHa * (1 - fr))} ha, depois que acabar)</span></span>
+                      <span>➡ {cont.nome} <span style={{ opacity: 0.7 }}>({doseTxt(num(cont.dose), cont.unidade)} · {fmtArea(t.areaHa * (1 - fr))}, depois que acabar)</span></span>
                       <b style={{ whiteSpace: "nowrap" }}>{fmtN(qB.v)} {qB.un}</b>
                     </div>
                   )}
@@ -32172,7 +32344,7 @@ function TabelaTanqueSequencia({ produtos, vazao, capacidade, areasHa, idx, nome
   const V = num(vazao), T = num(capacidade), haPorTanque = T / V;
   const Bloco = ({ titulo, ha, calda, destaque }) => (
     <div style={{ background: destaque ? C.navy : "#fff", color: destaque ? "#fff" : C.navyEscuro, border: destaque ? "none" : `1.5px solid ${C.borda}`, borderRadius: 10, padding: "9px 12px", marginBottom: 6, fontSize: 13 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900 }}><span>{titulo}</span><span>{fmtN(ha)} ha · {fmtN(calda)} L de calda</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900 }}><span>{titulo}</span><span>{fmtArea(ha)} · {fmtN(calda)} L de calda</span></div>
       {lista.map((p, i) => { const q = totalProduto(p.dose, p.unidade, ha, p.mlPorDose); return (
         <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px dashed ${destaque ? "rgba(255,255,255,.3)" : C.borda}`, paddingTop: 3, marginTop: 3 }}><span><b>{i + 1}º</b> {p.nome}</span><b style={{ whiteSpace: "nowrap" }}>{fmtN(q.v)} {q.un}{q.doses ? ` (${fmtN(q.doses)} doses)` : ""}</b></div>
       ); })}
@@ -32182,8 +32354,8 @@ function TabelaTanqueSequencia({ produtos, vazao, capacidade, areasHa, idx, nome
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ fontWeight: 900, fontSize: 13, color: C.navy, marginBottom: 2 }}>🚿 Por tanque do pulverizador <span style={{ fontWeight: 600, fontSize: 11.5, color: C.cinza }}>· aplicação contínua: {idx + 1}º de {areasHa.length} talhões com a mesma calda</span></div>
-      <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>Tanque de {fmtN(T)} L a {fmtN(V)} L/ha dá <b>{fmtN(haPorTanque)} ha por tanque</b> · a calda que sobrar no tanque segue para o próximo talhão; só a última área tem tanque parcial.</div>
-      {s.carryIn > 0.5 && <div style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 8, padding: "6px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>▶ Começa com <b>{fmtN(Math.round(s.carryIn))} L</b> que sobraram no tanque{anterior ? ` do talhão ${anterior}` : ""} (dá para {fmtN(Math.round(s.haCarryIn * 100) / 100)} ha) — não prepare esses de novo.</div>}
+      <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>Tanque de {fmtN(T)} L a {nPorArea(V)} L{porArea()} dá <b>{fmtArea(haPorTanque)} por tanque</b> · a calda que sobrar no tanque segue para o próximo talhão; só a última área tem tanque parcial.</div>
+      {s.carryIn > 0.5 && <div style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 8, padding: "6px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>▶ Começa com <b>{fmtN(Math.round(s.carryIn))} L</b> que sobraram no tanque{anterior ? ` do talhão ${anterior}` : ""} (dá para {fmtArea(Math.round(s.haCarryIn * 100) / 100)}) — não prepare esses de novo.</div>}
       {s.cheios > 0 && <Bloco titulo={`${s.cheios} TANQUE${s.cheios > 1 ? "S" : ""} CHEIO${s.cheios > 1 ? "S" : ""} — cada um`} ha={haPorTanque} calda={T} destaque />}
       {!s.ultimo && s.carryOut > 0.5 && <div style={{ background: "#FFF7E0", color: "#7A5C00", borderRadius: 8, padding: "6px 10px", fontSize: 12.5, fontWeight: 700 }}>⏭ Termina com <b>{fmtN(Math.round(s.carryOut))} L</b> no tanque → NÃO dosa tanque parcial: segue aplicando no próximo talhão{proximo ? ` (${proximo})` : ""}.</div>}
       {!s.ultimo && s.carryOut <= 0.5 && s.cheios > 0 && <div style={{ fontSize: 12.5, color: C.cinza, fontWeight: 700 }}>Fecha certinho em tanques cheios; o próximo talhão{proximo ? ` (${proximo})` : ""} começa com o tanque vazio.</div>}
@@ -32217,15 +32389,15 @@ function TabelaCarga({ produtos, cargaKg, areaTotal }) {
         const c = cargasDoDistribuidor(p.kg.v, cargaKg, areaTotal); if (!c) return null;
         return (
           <div key={i} style={{ marginBottom: 8 }}>
-            <div style={{ fontSize: 12.5, color: C.navyEscuro, marginBottom: 4 }}><b>{p.nome}</b> {fmtN(p.kg.v)} kg/ha → <b>{fmtN(Math.round(c.haPorCarga * 100) / 100)} ha por carga</b> · {fmtN(areaTotal)} ha = <b>{c.cheias} carga{c.cheias === 1 ? "" : "s"} cheia{c.cheias === 1 ? "" : "s"}</b>{c.sobraHa > 1e-6 ? <> + 1 parcial</> : null} · total {fmtN(c.totalKg)} kg</div>
+            <div style={{ fontSize: 12.5, color: C.navyEscuro, marginBottom: 4 }}><b>{p.nome}</b> {nPorArea(p.kg.v)} kg{porArea()} → <b>{fmtArea(Math.round(c.haPorCarga * 100) / 100)} por carga</b> · {fmtArea(areaTotal)} = <b>{c.cheias} carga{c.cheias === 1 ? "" : "s"} cheia{c.cheias === 1 ? "" : "s"}</b>{c.sobraHa > 1e-6 ? <> + 1 parcial</> : null} · total {fmtN(c.totalKg)} kg</div>
             {c.cheias > 0 && (
               <div style={{ background: C.navy, color: "#fff", borderRadius: 10, padding: "8px 12px", marginBottom: 4, fontSize: 13, display: "flex", justifyContent: "space-between", fontWeight: 900 }}>
-                <span>CADA CARGA CHEIA</span><span>{fmtN(Math.round(c.haPorCarga * 100) / 100)} ha · {fmtN(num(cargaKg))} kg de {p.nome}</span>
+                <span>CADA CARGA CHEIA</span><span>{fmtArea(Math.round(c.haPorCarga * 100) / 100)} · {fmtN(num(cargaKg))} kg de {p.nome}</span>
               </div>
             )}
             {c.sobraHa > 1e-6 && (
               <div style={{ background: "#fff", color: C.navyEscuro, border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, display: "flex", justifyContent: "space-between", fontWeight: 900 }}>
-                <span>ÚLTIMA CARGA (parcial)</span><span>{fmtN(Math.round(c.sobraHa * 100) / 100)} ha · {fmtN(Math.round(c.sobraKg))} kg</span>
+                <span>ÚLTIMA CARGA (parcial)</span><span>{fmtArea(Math.round(c.sobraHa * 100) / 100)} · {fmtN(Math.round(c.sobraKg))} kg</span>
               </div>
             )}
           </div>
@@ -32242,7 +32414,7 @@ function TabelaTanque({ produtos, vazao, capacidade, areaTotal }) {
       <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>Um produto acaba no meio: feche os tanques com ele até onde dá e siga com o outro, na dose dele.</div>
       {fases.map((f, k) => (
         <div key={k} style={{ border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "8px 10px", marginBottom: 8 }}>
-          <div style={{ fontWeight: 900, fontSize: 13.5, color: k === 0 ? C.verdeEscuro : "#7A5C00" }}>{k + 1}ª fase · {f.rotulo} <span style={{ fontWeight: 600, color: C.cinza }}>· {fmtN(f.area)} ha{f.tanques ? ` · ${f.tanques} tanque${f.tanques > 1 ? "s" : ""}` : ""}</span></div>
+          <div style={{ fontWeight: 900, fontSize: 13.5, color: k === 0 ? C.verdeEscuro : "#7A5C00" }}>{k + 1}ª fase · {f.rotulo} <span style={{ fontWeight: 600, color: C.cinza }}>· {fmtArea(f.area)}{f.tanques ? ` · ${f.tanques} tanque${f.tanques > 1 ? "s" : ""}` : ""}</span></div>
           <TabelaTanqueSimples produtos={f.produtos} vazao={vazao} capacidade={capacidade} areaTotal={f.area} semTitulo />
         </div>
       ))}
@@ -32262,7 +32434,7 @@ function TabelaTanqueSimples({ produtos, vazao, capacidade, areaTotal, semTitulo
       borderRadius: 10, padding: "9px 12px", marginBottom: 6, fontSize: 13,
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900 }}>
-        <span>{titulo}</span><span>{fmtN(ha)} ha · {fmtN(calda)} L de calda</span>
+        <span>{titulo}</span><span>{fmtArea(ha)} · {fmtN(calda)} L de calda</span>
       </div>
       {lista.map((p, i) => {
         const q = totalProduto(p.dose, p.unidade, ha, p.mlPorDose);
@@ -32280,7 +32452,7 @@ function TabelaTanqueSimples({ produtos, vazao, capacidade, areaTotal, semTitulo
     <div style={{ marginTop: semTitulo ? 4 : 10 }}>
       {!semTitulo && <div style={{ fontWeight: 900, fontSize: 13, color: C.navy, marginBottom: 2 }}>🚿 Por tanque do pulverizador</div>}
       <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>
-        Tanque de {fmtN(T)} L a {fmtN(V)} L/ha dá <b>{fmtN(haPorTanque)} ha por tanque</b> ·{" "}
+        Tanque de {fmtN(T)} L a {nPorArea(V)} L{porArea()} dá <b>{fmtArea(haPorTanque)} por tanque</b> ·{" "}
         {cheios > 0 ? `${cheios} tanque${cheios > 1 ? "s" : ""} cheio${cheios > 1 ? "s" : ""}` : "nenhum tanque cheio"}
         {areaSobra > 0.009 ? ` + 1 tanque parcial` : ""} · produtos na ordem de mistura
       </div>
@@ -32307,8 +32479,8 @@ function ReceitaPorHa({ produtos, titulo, numerar }) {
       <div style={{ fontWeight: 900, fontSize: 15, color: C.navy }}>📋 {titulo || "Receita por hectare"} <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>{numerar === false ? "" : "· na ordem de mistura"}</span></div>
       {lista.map((p, i) => (
         <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, padding: "5px 0", borderBottom: `1px dashed ${C.borda}`, fontSize: 14 }}>
-          <span style={{ minWidth: 0 }}>{numerar === false ? null : <b>{i + 1}º </b>}{p.nome}<Ativo nome={p.nome} />{Array.isArray(p.variedades) && p.variedades.length > 1 ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>🌱 {p.variedades.filter((v) => !Array.isArray(v.talhoes) || v.talhoes.length).map((v, k) => Array.isArray(v.talhoes) ? `${v.nome} → ${(v.talhoesNomes || []).join(", ")} (${fmtN(num(v.areaHa))} ha)` : `${k + 1}ª ${v.nome} ${fmtN(num(v.areaHa))} ha`).join(" · ")}</div> : null}{p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>➡ quando acabar: {p.continuacao.nome} {fmtN(num(p.continuacao.dose))} {p.continuacao.unidade}/ha</div> : null}</span>
-          <b style={{ whiteSpace: "nowrap", fontSize: 16, color: C.navy }}>{fmtN(num(p.dose))} {p.unidade}/ha</b>
+          <span style={{ minWidth: 0 }}>{numerar === false ? null : <b>{i + 1}º </b>}{p.nome}<Ativo nome={p.nome} />{Array.isArray(p.variedades) && p.variedades.length > 1 ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>🌱 {p.variedades.filter((v) => !Array.isArray(v.talhoes) || v.talhoes.length).map((v, k) => Array.isArray(v.talhoes) ? `${v.nome} → ${(v.talhoesNomes || []).join(", ")} (${fmtArea(num(v.areaHa))})` : `${k + 1}ª ${v.nome} ${fmtArea(num(v.areaHa))}`).join(" · ")}</div> : null}{p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>➡ quando acabar: {p.continuacao.nome} {doseTxt(num(p.continuacao.dose), p.continuacao.unidade)}</div> : null}</span>
+          <b style={{ whiteSpace: "nowrap", fontSize: 16, color: C.navy }}>{doseTxt(num(p.dose), p.unidade)}</b>
         </div>
       ))}
     </div>
@@ -32361,7 +32533,7 @@ function TabelaCompletar({ produtos, vazao, capacidade, passo, titulo }) {
           </table>
         </div>
       ))}
-      <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>Vazão {fmtN(num(vazao))} L/ha: cada {fmtN(linhas[0].litros)} L de água cobrem {fmtN(Math.round((linhas[0].litros / num(vazao)) * 100) / 100)} ha. Produto por litro de água = dose por ha ÷ vazão.</div>
+      <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>Vazão {nPorArea(num(vazao))} L{porArea()}: cada {fmtN(linhas[0].litros)} L de água cobrem {fmtArea(Math.round((linhas[0].litros / num(vazao)) * 100) / 100)}. Produto por litro de água = dose por ha ÷ vazão.</div>
     </div>
   );
 }
@@ -32372,10 +32544,10 @@ function QuadroSulco({ apl, talhoes, capacidade }) {
   return (
     <div style={{ border: `2px solid #1E88E5`, borderRadius: 10, padding: "10px 12px", margin: "10px 0" }}>
       <div style={{ fontWeight: 900, fontSize: 15, color: "#0D5AA7" }}>💧 Pulverização no sulco</div>
-      <div style={{ fontSize: 13.5, marginTop: 4 }}>{vz > 0 ? <>Vazão <b>{fmtN(vz)} L/ha</b></> : <span style={{ color: C.amarelo, fontWeight: 700 }}>vazão do sulco não informada</span>}{tq > 0 ? <> · tanque <b>{fmtN(tq)} L</b></> : null}</div>
+      <div style={{ fontSize: 13.5, marginTop: 4 }}>{vz > 0 ? <>Vazão <b>{nPorArea(vz)} L{porArea()}</b></> : <span style={{ color: C.amarelo, fontWeight: 700 }}>vazão do sulco não informada</span>}{tq > 0 ? <> · tanque <b>{fmtN(tq)} L</b></> : null}</div>
       <div style={{ marginTop: 6 }}>{su.map((p, i) => (
         <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderBottom: `1px dashed ${C.borda}`, fontSize: 13.5 }}>
-          <span><b>{i + 1}º</b> {p.nome}<Ativo nome={p.nome} /></span><b>{fmtN(num(p.dose))} {p.unidade}/ha</b>
+          <span><b>{i + 1}º</b> {p.nome}<Ativo nome={p.nome} /></span><b>{doseTxt(num(p.dose), p.unidade)}</b>
         </div>
       ))}</div>
       {area > 0 && <TabelaCalda produtos={su} vazao={vz} talhoes={talhoes} titulo="Quanto preparar para o sulco" />}
@@ -32413,10 +32585,10 @@ function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
           <span>Espaçamento {fmtN(num(espacamento))} cm dá</span><b>{fmtN(metrosLineares)} m de sulco por ha</b>
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", borderBottom: `1px dashed ${C.borda}`, padding: "3px 0" }}>
-          <span>População {fmtN(pop)} sementes/ha</span><b>{fmtN(semPorMetro)} sementes por metro</b>
+          <span>População {nPorArea(pop)} sementes{porArea()}</span><b>{fmtN(semPorMetro)} sementes por metro</b>
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 3 }}>
-          <span>Consumo por hectare{semente && semente.nome ? ` · ${semente.nome}` : ""}</span><b>{fmtN(bagsPorHa)} {unSem}/ha</b>
+          <span>Consumo por hectare{semente && semente.nome ? ` · ${semente.nome}` : ""}</span><b>{doseTxt(bagsPorHa, unSem)}</b>
         </div>
       </div>
       {semente && Array.isArray(semente.variedades) && semente.variedades.length > 1 && (
@@ -32424,7 +32596,7 @@ function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
           <div style={{ fontWeight: 900, color: C.verdeEscuro, marginBottom: 2 }}>{semente.variedades.some((v) => Array.isArray(v.talhoes)) ? "🌱 Variedade de cada talhão" : "🌱 Variedades, uma depois da outra"}</div>
           {semente.variedades.filter((v) => !Array.isArray(v.talhoes) || v.talhoes.length).map((v, i) => (
             <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: i ? `1px dashed ${C.borda}` : "none", padding: "3px 0" }}>
-              <span>{Array.isArray(v.talhoes) ? null : <b>{i + 1}ª </b>}{v.nome} · {fmtN(num(v.areaHa))} ha{Array.isArray(v.talhoes) ? <span style={{ color: C.navy, fontWeight: 800 }}> · {(v.talhoesNomes || []).join(", ")}</span> : null}{num(v.populacao) > 0 ? <span style={{ color: C.cinza }}> · {fmtN(num(v.populacao) / 1000)} mil/ha · <b style={{ color: C.navy }}>{fmtN(Math.round((num(v.populacao) / metrosLineares) * 10) / 10)} sementes/m</b></span> : null}</span><b>{fmtN(num(v.dose) * num(v.areaHa))} {v.unidade || unSem}</b>
+              <span>{Array.isArray(v.talhoes) ? null : <b>{i + 1}ª </b>}{v.nome} · {fmtArea(num(v.areaHa))}{Array.isArray(v.talhoes) ? <span style={{ color: C.navy, fontWeight: 800 }}> · {(v.talhoesNomes || []).join(", ")}</span> : null}{num(v.populacao) > 0 ? <span style={{ color: C.cinza }}> · {nPorArea(num(v.populacao) / 1000)} mil{porArea()} · <b style={{ color: C.navy }}>{fmtN(Math.round((num(v.populacao) / metrosLineares) * 10) / 10)} sementes/m</b></span> : null}</span><b>{fmtN(num(v.dose) * num(v.areaHa))} {v.unidade || unSem}</b>
             </div>
           ))}
           {semente.variedades.some((v) => Array.isArray(v.talhoes)) ? semente.variedades.filter((v) => num(v.falta) > 0).map((v) => <div key={v.nome} style={{ fontSize: 12, color: C.vermelho, fontWeight: 800, marginTop: 3 }}>⚠ {v.nome}: faltam {fmtN(num(v.falta))} {v.unidade || unSem} no saldo.</div>) : semente.variedades.some((v) => num(v.falta) > 0) && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 800, marginTop: 3 }}>⚠ A última variedade não tem saldo para fechar: faltam {fmtN(num(semente.variedades[semente.variedades.length - 1].falta))} {semente.variedades[semente.variedades.length - 1].unidade || unSem}.</div>}
@@ -32437,7 +32609,7 @@ function TabelaSemeadura({ espacamento, populacao, talhoes, semente }) {
           borderRadius: 10, padding: "8px 12px", marginBottom: 6, fontSize: 13,
         }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900 }}>
-            <span>{t.nome}</span><span>{fmtN(t.areaHa)} ha</span>
+            <span>{t.nome}</span><span>{fmtArea(t.areaHa)}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", borderTop: `1px dashed ${t.total ? "rgba(255,255,255,.3)" : C.borda}`, paddingTop: 3, marginTop: 3 }}>
             <span>Sementes</span><b>{fmtN(pop * t.areaHa)}</b>
@@ -32506,7 +32678,7 @@ function MapaLocalTalhoes({ kml, talhoes, ids, altura }) {
           for (const r of geo.rotulos) { const [px, py] = mundo(r.ponto[0], r.ponto[1]); g.beginPath(); g.arc(px, py, fonte * 0.8, 0, Math.PI * 2); g.fillStyle = "#E65100"; g.fill(); g.lineWidth = traco * 1.2; g.strokeStyle = "#fff"; g.stroke(); g.font = `900 ${fonte}px Archivo, "Instrument Sans", system-ui, sans-serif`; g.fillStyle = "#fff"; g.fillText(r.nome, px, py + fonte * 0.35); }
           g.restore(); g.textAlign = "center";
         }
-        if (tl && num(tl.areaHa) > 0) { const s = `${fmtN(num(tl.areaHa))} ha`; g.font = `800 ${fonte * 0.78}px Archivo, "Instrument Sans", system-ui, sans-serif`; if (comSatelite) { g.lineWidth = fonte / 7; g.strokeStyle = "rgba(0,0,0,.75)"; g.strokeText(s, x, y + fonte * 1.05); g.fillStyle = "#FFE96B"; } else { g.lineWidth = fonte / 7; g.strokeStyle = "rgba(255,255,255,.9)"; g.strokeText(s, x, y + fonte * 1.05); g.fillStyle = "#7A5C00"; } g.fillText(s, x, y + fonte * 1.05); }
+        if (tl && num(tl.areaHa) > 0) { const s = `${fmtArea(num(tl.areaHa))}`; g.font = `800 ${fonte * 0.78}px Archivo, "Instrument Sans", system-ui, sans-serif`; if (comSatelite) { g.lineWidth = fonte / 7; g.strokeStyle = "rgba(0,0,0,.75)"; g.strokeText(s, x, y + fonte * 1.05); g.fillStyle = "#FFE96B"; } else { g.lineWidth = fonte / 7; g.strokeStyle = "rgba(255,255,255,.9)"; g.strokeText(s, x, y + fonte * 1.05); g.fillStyle = "#7A5C00"; } g.fillText(s, x, y + fonte * 1.05); }
       }
       g.restore();
     };
@@ -32561,30 +32733,30 @@ function OrdemDeCampo({ fazenda, apl, talhoes, capacidade, onTrocarTanque, onVol
     const linhas = [];
     linhas.push(`AgroCR — ORDEM DE CAMPO`);
     linhas.push(`${fazenda.nome} · ${apl.tipo}${apl.alvo ? ` (${apl.alvo})` : ""}`);
-    linhas.push(`Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — total ${fmtN(area)} ha`);
-    if (apl.vazao) linhas.push(`Vazão ${fmtN(num(apl.vazao))} L/ha${apl.bico ? ` · bico ${apl.bico}` : ""}`);
+    linhas.push(`Talhões: ${tsel.map((t) => `${t.nome} (${fmtArea(t.areaHa)})`).join(", ")} — total ${fmtArea(area)}`);
+    if (apl.vazao) linhas.push(`Vazão ${nPorArea(num(apl.vazao))} L${porArea()}${apl.bico ? ` · bico ${apl.bico}` : ""}`);
     const porHa = produtosSemSulco(apl).filter((p) => p.nome && num(p.dose) > 0);
-    if (porHa.length) { linhas.push("RECEITA POR HECTARE (na ordem de mistura):"); porHa.forEach((p, i) => linhas.push(`  ${i + 1}º ${p.nome}: ${fmtN(num(p.dose))} ${p.unidade}/ha`)); }
+    if (porHa.length) { linhas.push("RECEITA POR HECTARE (na ordem de mistura):"); porHa.forEach((p, i) => linhas.push(`  ${i + 1}º ${p.nome}: ${doseTxt(num(p.dose), p.unidade)}`)); }
     const su = produtosDoSulco(apl);
     if (su.length) {
       const s = apl.sulco || {};
-      linhas.push(`PULVERIZAÇÃO NO SULCO${num(s.vazao) > 0 ? ` · vazão ${fmtN(num(s.vazao))} L/ha` : ""}${num(s.tanque) > 0 ? ` · tanque ${fmtN(num(s.tanque))} L` : ""}:`);
-      su.forEach((p, i) => linhas.push(`  ${i + 1}º ${p.nome}: ${fmtN(num(p.dose))} ${p.unidade}/ha`));
+      linhas.push(`PULVERIZAÇÃO NO SULCO${num(s.vazao) > 0 ? ` · vazão ${nPorArea(num(s.vazao))} L${porArea()}` : ""}${num(s.tanque) > 0 ? ` · tanque ${fmtN(num(s.tanque))} L` : ""}:`);
+      su.forEach((p, i) => linhas.push(`  ${i + 1}º ${p.nome}: ${doseTxt(num(p.dose), p.unidade)}`));
       const cs = num(s.vazao) > 0 && num(s.tanque) > 0 ? contasDoTanque(su, s.vazao, s.tanque, area) : null;
-      if (cs) { linhas.push(`  Tanque de ${fmtN(cs.T)} L → ${fmtN(cs.haPorTanque)} ha por tanque · ${cs.cheios} cheio(s)${cs.areaSobra > 0.009 ? ` + 1 de ${fmtN(cs.sobraCalda)} L` : ""}`); cs.lista.forEach((p, i) => { const q = totalProduto(p.dose, p.unidade, cs.haPorTanque); linhas.push(`  por tanque cheio: ${i + 1}º ${p.nome} ${fmtN(q.v)} ${q.un}`); }); }
+      if (cs) { linhas.push(`  Tanque de ${fmtN(cs.T)} L → ${fmtArea(cs.haPorTanque)} por tanque · ${cs.cheios} cheio(s)${cs.areaSobra > 0.009 ? ` + 1 de ${fmtN(cs.sobraCalda)} L` : ""}`); cs.lista.forEach((p, i) => { const q = totalProduto(p.dose, p.unidade, cs.haPorTanque); linhas.push(`  por tanque cheio: ${i + 1}º ${p.nome} ${fmtN(q.v)} ${q.un}`); }); }
     }
     if (num(apl.populacao) > 0) {
       const spm = sementesPorMetro(apl.populacao, apl.espacamento);
-      linhas.push(`SEMEADURA: população ${fmtN(num(apl.populacao))} sementes/ha${num(apl.espacamento) > 0 ? ` · espaçamento ${fmtN(num(apl.espacamento))} cm` : ""}${spm > 0 ? ` → ${fmtN(Math.round(spm * 10) / 10)} SEMENTES POR METRO` : ""}`);
+      linhas.push(`SEMEADURA: população ${nPorArea(num(apl.populacao))} sementes${porArea()}${num(apl.espacamento) > 0 ? ` · espaçamento ${fmtN(num(apl.espacamento))} cm` : ""}${spm > 0 ? ` → ${fmtN(Math.round(spm * 10) / 10)} SEMENTES POR METRO` : ""}`);
     }
     if (c) {
-      linhas.push(`Pulverizador ${fmtN(c.T)} L → ${fmtN(c.haPorTanque)} ha por tanque`);
+      linhas.push(`Pulverizador ${fmtN(c.T)} L → ${fmtArea(c.haPorTanque)} por tanque`);
       fases.forEach((f, k) => {
         const cf = contasDoTanque(f.produtos, apl.vazao, tanque, f.area); if (!cf) return;
-        if (fases.length > 1) linhas.push(`${k + 1}ª FASE — ${f.rotulo} (${fmtN(f.area)} ha)`);
+        if (fases.length > 1) linhas.push(`${k + 1}ª FASE — ${f.rotulo} (${fmtArea(f.area)})`);
         linhas.push(`${cf.cheios} tanque(s) cheio(s)${cf.areaSobra > 0.009 ? ` + 1 tanque de ${fmtN(cf.sobraCalda)} L` : ""}`);
         if (cf.cheios > 0) { linhas.push(`POR TANQUE CHEIO (na ordem de mistura):`); cf.lista.forEach((p, i) => { const q = totalProduto(p.dose, p.unidade, cf.haPorTanque, p.mlPorDose); linhas.push(`  ${i + 1}º ${p.nome}: ${fmtN(q.v)} ${q.un}${q.doses ? ` (${fmtN(q.doses)} doses)` : ""}`); }); }
-        if (cf.areaSobra > 0.009) { linhas.push(`ÚLTIMO TANQUE (${fmtN(cf.areaSobra)} ha):`); cf.lista.forEach((p, i) => { const q = totalProduto(p.dose, p.unidade, cf.areaSobra, p.mlPorDose); linhas.push(`  ${i + 1}º ${p.nome}: ${fmtN(q.v)} ${q.un}${q.doses ? ` (${fmtN(q.doses)} doses)` : ""}`); }); }
+        if (cf.areaSobra > 0.009) { linhas.push(`ÚLTIMO TANQUE (${fmtArea(cf.areaSobra)}):`); cf.lista.forEach((p, i) => { const q = totalProduto(p.dose, p.unidade, cf.areaSobra, p.mlPorDose); linhas.push(`  ${i + 1}º ${p.nome}: ${fmtN(q.v)} ${q.un}${q.doses ? ` (${fmtN(q.doses)} doses)` : ""}`); }); }
       });
     }
     if (apl.observacao) linhas.push(`Obs.: ${apl.observacao}`);
@@ -32606,7 +32778,7 @@ function OrdemDeCampo({ fazenda, apl, talhoes, capacidade, onTrocarTanque, onVol
   const Bloco = ({ titulo, ha, calda, destaque, lista }) => (
     <div style={{ border: `2px solid ${destaque ? C.navy : C.borda}`, borderRadius: 10, padding: "10px 12px", marginBottom: 8 }}>
       <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, fontSize: 15, color: C.navy }}>
-        <span>{titulo}</span><span>{fmtN(ha)} ha · {fmtN(calda)} L de água</span>
+        <span>{titulo}</span><span>{fmtArea(ha)} · {fmtN(calda)} L de água</span>
       </div>
       {(lista || c.lista).map((p, i) => {
         const q = totalProduto(p.dose, p.unidade, ha, p.mlPorDose);
@@ -32627,7 +32799,7 @@ function OrdemDeCampo({ fazenda, apl, talhoes, capacidade, onTrocarTanque, onVol
         <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Gerar PDF</button>
         <BotaoPdfWhats nome={`ordem-de-campo-${fazenda.nome}`} titulo={`Ordem de campo — ${fazenda.nome}
 ${apl.tipo}${apl.alvo ? ` · ${apl.alvo}` : ""}${apl.dataRecomendada ? ` · para ${fmtD(apl.dataRecomendada)}` : ""}
-Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — total ${fmtN(Math.round(area * 100) / 100)} ha`} estilo={{ flex: 1.3 }} />
+Talhões: ${tsel.map((t) => `${t.nome} (${fmtArea(t.areaHa)})`).join(", ")} — total ${fmtArea(Math.round(area * 100) / 100)}`} estilo={{ flex: 1.3 }} />
         <button onClick={enviar} title="Manda só o texto (sem PDF)" style={{ flex: 0.8, padding: "9px 10px", background: "#fff", color: C.verdeEscuro, border: `1.5px solid ${C.verde}`, borderRadius: 10, fontWeight: 800, fontSize: 12.5 }}>💬 Texto</button>
       </div>
 
@@ -32681,10 +32853,10 @@ Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
           {tsel.map((t) => (
             <span key={t.id} style={{ background: C.verdeBg, color: C.navy, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 14 }}>
-              {t.nome} · {fmtN(t.areaHa)} ha
+              {t.nome} · {fmtArea(t.areaHa)}
             </span>
           ))}
-          <span style={{ background: C.navy, color: "#fff", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 14 }}>TOTAL {fmtN(area)} ha</span>
+          <span style={{ background: C.navy, color: "#fff", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 14 }}>TOTAL {fmtArea(area)}</span>
         </div>
         <MapaLocalTalhoes kml={kml} talhoes={talhoes} ids={tsel.map((x) => x.id)} altura={320} />
         <ReceitaPorHa produtos={produtosSemSulco(apl)} titulo={num(apl.populacao) > 0 ? "Semente e tratamento por hectare" : "Receita por hectare"} numerar={!(num(apl.populacao) > 0)} />
@@ -32692,7 +32864,7 @@ Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — 
         {num(apl.populacao) > 0 && (() => { const spm = sementesPorMetro(apl.populacao, apl.espacamento); return (
           <div style={{ border: `2px solid ${C.verde}`, borderRadius: 10, padding: "10px 12px", marginBottom: 10 }}>
             <div style={{ fontWeight: 900, fontSize: 15, color: C.navy }}>🌱 Regulagem da plantadeira</div>
-            <div style={{ fontSize: 14, marginTop: 4 }}>População <b>{fmtN(num(apl.populacao))} sementes/ha</b> ({fmtN(Math.round(num(apl.populacao) / 100) / 10)} mil/ha){num(apl.espacamento) > 0 ? <> · espaçamento <b>{fmtN(num(apl.espacamento))} cm</b></> : null}</div>
+            <div style={{ fontSize: 14, marginTop: 4 }}>População <b>{nPorArea(num(apl.populacao))} sementes{porArea()}</b> ({nPorArea(Math.round(num(apl.populacao) / 100) / 10)} mil{porArea()}){num(apl.espacamento) > 0 ? <> · espaçamento <b>{fmtN(num(apl.espacamento))} cm</b></> : null}</div>
             {spm > 0 ? <div style={{ fontSize: 20, fontWeight: 900, color: C.verdeEscuro, marginTop: 4 }}>{fmtN(Math.round(spm * 10) / 10)} sementes por metro</div>
               : <div style={{ fontSize: 13, color: C.amarelo, fontWeight: 700, marginTop: 4 }}>Sem espaçamento não dá para calcular as sementes por metro — peça para a consultoria informar.</div>}
           </div>
@@ -32703,7 +32875,7 @@ Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — 
 
         {apl.vazao && (
           <div style={{ fontSize: 14, marginBottom: 10 }}>
-            Vazão <b>{fmtN(num(apl.vazao))} L/ha</b>{apl.bico ? <> · bico <b>{apl.bico}</b></> : null}
+            Vazão <b>{nPorArea(num(apl.vazao))} L{porArea()}</b>{apl.bico ? <> · bico <b>{apl.bico}</b></> : null}
             {c ? <> · pulverizador <b>{fmtN(c.T)} L</b></> : null}
           </div>
         )}
@@ -32720,8 +32892,8 @@ Talhões: ${tsel.map((t) => `${t.nome} (${fmtN(t.areaHa)} ha)`).join(", ")} — 
             {fases.map((f, k) => { const cf = contasDoTanque(f.produtos, apl.vazao, tanque, f.area); if (!cf) return null; return (
               <div key={k} style={{ marginBottom: 10 }}>
                 <div style={{ background: C.verdeBg, borderRadius: 10, padding: "10px 12px", marginBottom: 8, fontSize: 15, fontWeight: 800, color: C.navy }}>
-                  {fases.length > 1 ? <div style={{ fontSize: 14, color: k === 0 ? C.verdeEscuro : "#7A5C00" }}>{k + 1}ª fase · {f.rotulo} · {fmtN(f.area)} ha</div> : null}
-                  {fmtN(cf.haPorTanque)} ha por tanque · {cf.cheios} tanque{cf.cheios === 1 ? "" : "s"} cheio{cf.cheios === 1 ? "" : "s"}{cf.areaSobra > 0.009 ? " + 1 tanque parcial" : ""}
+                  {fases.length > 1 ? <div style={{ fontSize: 14, color: k === 0 ? C.verdeEscuro : "#7A5C00" }}>{k + 1}ª fase · {f.rotulo} · {fmtArea(f.area)}</div> : null}
+                  {fmtArea(cf.haPorTanque)} por tanque · {cf.cheios} tanque{cf.cheios === 1 ? "" : "s"} cheio{cf.cheios === 1 ? "" : "s"}{cf.areaSobra > 0.009 ? " + 1 tanque parcial" : ""}
                 </div>
                 {cf.cheios > 0 && <Bloco titulo="CADA TANQUE CHEIO" ha={cf.haPorTanque} calda={cf.T} destaque lista={cf.lista} />}
                 {cf.areaSobra > 0.009 && <Bloco titulo="ÚLTIMO TANQUE" ha={cf.areaSobra} calda={cf.sobraCalda} lista={cf.lista} />}
@@ -32857,11 +33029,11 @@ function LogisticaDescarga({ fazenda, apls, estoque, onVoltar }) {
                   {p.linhas.map((l, j) => (
                     <tr key={j} style={{ opacity: l.feito ? 0.55 : 1 }}>
                       <td style={{ ...td, textAlign: "left" }}><b>{l.talhao}</b>{l.feito ? <span style={{ color: C.cinza, fontSize: 11 }}> · já aplicado</span> : null}</td>
-                      <td style={td}>{fmtN(Math.round(l.area * 10) / 10)} ha</td>
-                      <td style={td}>{fmtN(l.dose)} {l.unidade}/ha</td>
+                      <td style={td}>{fmtArea(Math.round(l.area * 10) / 10)}</td>
+                      <td style={td}>{doseTxt(l.dose, l.unidade)}</td>
                       <td style={td}><b>{fmtQtd(l.qtd, p.base)}</b></td>
                       <td style={td}>{l.viagens != null ? (l.viagens === 1 ? "1 viagem" : `${l.viagens} viagens`) : "—"}</td>
-                      <td style={td}>{l.haPorCarga ? `${fmtN(Math.round(l.haPorCarga * 10) / 10)} ha` : "—"}</td>
+                      <td style={td}>{l.haPorCarga ? `${fmtArea(Math.round(l.haPorCarga * 10) / 10)}` : "—"}</td>
                       <td style={{ ...td, textAlign: "left", whiteSpace: "normal", fontSize: 11.5, color: C.cinza }}>{[l.tipo, l.modo, l.data ? fmtD(l.data) : ""].filter(Boolean).join(" · ")}</td>
                     </tr>
                   ))}
@@ -33001,7 +33173,7 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
             <div key={t.id} style={{ marginBottom: 20 }}>
               <div style={{ background: C.navy, color: "#fff", borderRadius: 8, padding: "9px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontWeight: 900, fontSize: 17 }}>{t.nome}</span>
-                <span style={{ fontWeight: 800, fontSize: 15 }}>{fmtN(t.areaHa)} ha · {t.cultura}</span>
+                <span style={{ fontWeight: 800, fontSize: 15 }}>{fmtArea(t.areaHa)} · {t.cultura}</span>
               </div>
 
               {lista.map((a) => {
@@ -33034,7 +33206,7 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
                     {a.bordadura && <div style={{ fontSize: 12.5, color: "#7A5C00", fontWeight: 800, marginTop: 4 }}>🎯 Bordadura · {a.bordadura.voltas || 1} volta{(a.bordadura.voltas || 1) > 1 ? "s" : ""}{num(a.bordadura.barraM) > 0 ? ` · barra ${fmtN(a.bordadura.barraM)} m` : ""}{a.bordadura.perimetros && a.bordadura.perimetros[t.id] ? ` · ${fmtN(a.bordadura.perimetros[t.id])} m de contorno` : ""}</div>}
                     {(a.vazao || a.bico) && (
                       <div style={{ fontSize: 14, marginTop: 6 }}>
-                        {a.vazao ? <>Vazão <b>{fmtN(num(a.vazao))} L/ha</b></> : null}
+                        {a.vazao ? <>Vazão <b>{nPorArea(num(a.vazao))} L{porArea()}</b></> : null}
                         {a.bico ? <> · bico <b>{a.bico}</b></> : null}
                       </div>
                     )}
@@ -33042,7 +33214,7 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
 
                     {parcial && (
                       <div style={{ marginTop: 6, background: C.amareloBg, color: C.amarelo, borderRadius: 6, padding: "5px 10px", fontSize: 13, fontWeight: 800 }}>
-                        Aplicar em {fmtN(tAplicado.areaHa)} ha dos {fmtN(t.areaHa)} ha do talhão
+                        Aplicar em {fmtArea(tAplicado.areaHa)} dos {fmtArea(t.areaHa)} do talhão
                       </div>
                     )}
 
@@ -33069,7 +33241,7 @@ function RelatorioOperacional({ fazenda, apls, mod, capacidade, onVoltar, kml })
 
                     {ex ? (
                       <div style={{ marginTop: 8, fontSize: 13, color: C.ok, fontWeight: 700 }}>
-                        ✓ Executado em {fmtDH(ex.data)} por {ex.operador}{num(ex.areaExecutada) > 0 ? ` · ${fmtN(ex.areaExecutada)} ha` : ""}{ex.obs ? ` · ${ex.obs}` : ""}
+                        ✓ Executado em {fmtDH(ex.data)} por {ex.operador}{num(ex.areaExecutada) > 0 ? ` · ${fmtArea(ex.areaExecutada)}` : ""}{ex.obs ? ` · ${ex.obs}` : ""}
                         {(ex.produtosReais || []).length > 0 && (
                           <div style={{ color: C.navyEscuro, fontWeight: 400 }}>
                             Gasto real: {ex.produtosReais.map((r) => `${r.nome} ${fmtN(num(r.qtd))} ${r.unidade}`).join(" · ")}
@@ -33422,12 +33594,12 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
           if (!us.length) return null;
           return (
             <div key={c}>
-              <div style={{ fontWeight: 900, color: C.navy, fontSize: 12.5, margin: "8px 0 4px" }}>{c} — {fmtN(us.reduce((s, u) => s + u.areaHa, 0))} ha em {us.length} {us.length === 1 ? "talhão" : "talhões"}</div>
+              <div style={{ fontWeight: 900, color: C.navy, fontSize: 12.5, margin: "8px 0 4px" }}>{c} — {fmtArea(us.reduce((s, u) => s + u.areaHa, 0))} em {us.length} {us.length === 1 ? "talhão" : "talhões"}</div>
               {us.map((u) => (
                 <div key={u.escopo} style={{ border: `1px solid ${imp ? "#D9DEE7" : C.borda}`, borderRadius: 8, padding: "6px 8px", marginBottom: 6, breakInside: "avoid" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
                     <b>{u.nome}</b>
-                    <span style={{ color: C.cinza, fontSize: 11.5 }}>{fmtN(u.areaHa)} ha · {u.ciclo} · {ORIGEM_PROGRAMA[u.origem] || ""}</span>
+                    <span style={{ color: C.cinza, fontSize: 11.5 }}>{fmtArea(u.areaHa)} · {u.ciclo} · {ORIGEM_PROGRAMA[u.origem] || ""}</span>
                   </div>
                   {u.produtos.length ? (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 11.5, marginTop: 3 }}>
@@ -33468,7 +33640,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
     const plano = (custos || []).find((c) => c.ehPlanoCompras) || null;
     const escopoDe = (it) => ((it.talhaoIds || []).length === 1 ? it.talhaoIds[0] : "cultura");
     const antigos = ((plano && plano.itens) || []).filter((it) => !(it.origem === "programa" && it.cultura === cultura && (it.ciclo || "Safra") === cicloCultura && escopoDe(it) === escopo));
-    const novos = faltando.map((n) => ({ id: idNovo(), ciclo: cicloCultura, cultura, origem: "programa", produto: n.nome, ativo: n.ativo || null, categoria: n.categoria || "Outro", unidade: n.base || "un", dose: null, area: areaCultura, qtd: Math.round(n.total * 100) / 100, preco: null, sementesPorBag: n.base === "bag" && n.sementesPorBag ? n.sementesPorBag : null, talhaoIds: escopo === "cultura" ? null : [String(escopo).split("#")[0]], obs: `Programa de ${cultura}${escopo !== "cultura" ? " · " + (talhaoDoEscopo(escopo).nome || "") : ""} · ${fmtN(areaCultura)} ha` }));
+    const novos = faltando.map((n) => ({ id: idNovo(), ciclo: cicloCultura, cultura, origem: "programa", produto: n.nome, ativo: n.ativo || null, categoria: n.categoria || "Outro", unidade: n.base || "un", dose: null, area: areaCultura, qtd: Math.round(n.total * 100) / 100, preco: null, sementesPorBag: n.base === "bag" && n.sementesPorBag ? n.sementesPorBag : null, talhaoIds: escopo === "cultura" ? null : [String(escopo).split("#")[0]], obs: `Programa de ${cultura}${escopo !== "cultura" ? " · " + (talhaoDoEscopo(escopo).nome || "") : ""} · ${fmtArea(areaCultura)}` }));
     const doc = plano ? { ...plano, itens: [...antigos, ...novos], quem: (usuario && usuario.nomeUsuario) || "" }
       : { id: idNovo(), ehPlanoCompras: true, ciclo: "Ambas", itens: novos, data: hojeISO(), quem: (usuario && usuario.nomeUsuario) || "" };
     onSalvarCustos(plano ? (custos || []).map((c) => (c.id === plano.id ? doc : c)) : [...(custos || []), doc]);
@@ -33501,16 +33673,16 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
       const out = [];
       if (p.modulo === "semeadura") {
         const sem = (p.produtos || []).find((x) => x.uso === "semente" && x.nome);
-        out.push(<div key="s"><b>Semente:</b> {sem ? sem.nome : (p.variedade || "a definir")}{p.variedade && sem && sem.nome !== p.variedade ? ` (recomendada: ${p.variedade})` : ""}{popDe(p) > 0 ? ` · ${fmtN(popDe(p) / 1000)} mil sementes/ha · ${fmtN(doseBagDe(p))} bag/ha` : ""}</div>);
+        out.push(<div key="s"><b>Semente:</b> {sem ? sem.nome : (p.variedade || "a definir")}{p.variedade && sem && sem.nome !== p.variedade ? ` (recomendada: ${p.variedade})` : ""}{popDe(p) > 0 ? ` · ${fmtN(popDe(p) / 1000)} mil sementes/ha · ${nPorArea(doseBagDe(p))} bag${porArea()}` : ""}</div>);
         const ts = (p.produtos || []).filter((x) => x.uso === "ts" && x.nome);
-        out.push(<div key="t"><b>Tratamento:</b> {(p.ts || "fazenda") === "tsi" ? "TSI (semente tratada na indústria)" : (ts.length ? ts.map((x) => `${x.nome} ${fmtN(num(x.dose))} ${x.unidade}/ha`).join(" + ") : "na fazenda — produtos a definir")}</div>);
+        out.push(<div key="t"><b>Tratamento:</b> {(p.ts || "fazenda") === "tsi" ? "TSI (semente tratada na indústria)" : (ts.length ? ts.map((x) => `${x.nome} ${doseTxt(num(x.dose), x.unidade)}`).join(" + ") : "na fazenda — produtos a definir")}</div>);
         const su = (p.produtos || []).filter((x) => (x.uso || "sulco") === "sulco" && x.nome);
-        if (su.length) out.push(<div key="u"><b>No sulco:</b> {su.map((x) => `${x.nome} ${fmtN(num(x.dose))} ${x.unidade}/ha`).join(" + ")}</div>);
+        if (su.length) out.push(<div key="u"><b>No sulco:</b> {su.map((x) => `${x.nome} ${doseTxt(num(x.dose), x.unidade)}`).join(" + ")}</div>);
         return out;
       }
       const ps = (p.produtos || []).filter((x) => x.nome);
       if (!ps.length) return [<div key="v" style={{ color: C.cinza }}>produtos a definir</div>];
-      return ps.map((x, k) => <div key={k}>{x.nome} <b>{num(x.dose) > 0 ? `${fmtN(num(x.dose))} ${x.unidade}/ha` : ""}</b>{ativoDe(x.nome) ? <span style={{ color: C.cinza, fontSize: 10.5 }}> · {ativoDe(x.nome)}</span> : null}</div>);
+      return ps.map((x, k) => <div key={k}>{x.nome} <b>{num(x.dose) > 0 ? `${doseTxt(num(x.dose), x.unidade)}` : ""}</b>{ativoDe(x.nome) ? <span style={{ color: C.cinza, fontSize: 10.5 }}> · {ativoDe(x.nome)}</span> : null}</div>);
     };
     const grupos = []; for (let i = 0; i < prontos.length; i += 8) grupos.push(prontos.slice(i, i + 8));
     if (imprimirConsumo && consumo) {
@@ -33521,7 +33693,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
             <div>
               <img src={LOGO} alt="AgroCR" style={{ height: 40, display: "block", marginBottom: 6 }} />
               <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>Consumo de insumos por talhão — programa de compra</div>
-              <div style={{ fontSize: 12, color: C.cinza }}>{fazenda.nome}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""} · safra {safra} · {fmtN(comP.reduce((s, u) => s + u.areaHa, 0))} ha em {comP.length} {comP.length === 1 ? "talhão" : "talhões"} com programa</div>
+              <div style={{ fontSize: 12, color: C.cinza }}>{fazenda.nome}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""} · safra {safra} · {fmtArea(comP.reduce((s, u) => s + u.areaHa, 0))} em {comP.length} {comP.length === 1 ? "talhão" : "talhões"} com programa</div>
             </div>
             <div style={{ textAlign: "right", fontSize: 11, color: C.cinza }}>gerado em {fmtD(hoje)}{usuario && usuario.nomeUsuario ? <><br />por {usuario.nomeUsuario}</> : null}</div>
           </div>
@@ -33538,7 +33710,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
           <div>
             <img src={LOGO} alt="AgroCR" style={{ height: 40, display: "block", marginBottom: 6 }} />
             <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>{titulo} — {cultura}{escopo !== "cultura" ? ` · ${talhaoDoEscopo(escopo).nome || ""}` : ""}</div>
-            <div style={{ fontSize: 12, color: C.cinza }}>{fazenda.nome}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""} · {fmtN(areaCultura)} ha em {elegiveis.length} {elegiveis.length === 1 ? "talhão" : "talhões"} · {cicloCultura.toLowerCase()}</div>
+            <div style={{ fontSize: 12, color: C.cinza }}>{fazenda.nome}{fazenda.municipio ? ` · ${fazenda.municipio}` : ""} · {fmtArea(areaCultura)} em {elegiveis.length} {elegiveis.length === 1 ? "talhão" : "talhões"} · {cicloCultura.toLowerCase()}</div>
           </div>
           <div style={{ textAlign: "right", fontSize: 11, color: C.cinza }}>
             gerado em {fmtD(hoje)}{usuario && usuario.nomeUsuario ? <><br />por {usuario.nomeUsuario}</> : null}
@@ -33548,7 +33720,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
 
         {elegiveis.length > 0 && (
           <div style={{ fontSize: 11.5, marginBottom: 10, display: "flex", flexWrap: "wrap", gap: "4px 14px" }}>
-            {elegiveis.map((e) => <span key={e.t.id}><b>{e.t.nome}</b> {fmtN(e.t.areaHa)} ha{!planejando && e.plantio ? ` · plantio ${fmtD(e.plantio)} · emergência ${fmtD(e.emergencia)}` : ""} · {rotuloAtual(e.t) ? ` · ${rotuloAtual(e.t)}` : ""} · <span style={{ color: C.cinza }}>anterior: {rotuloAnterior(e.t)}</span></span>)}
+            {elegiveis.map((e) => <span key={e.t.id}><b>{e.t.nome}</b> {fmtArea(e.t.areaHa)}{!planejando && e.plantio ? ` · plantio ${fmtD(e.plantio)} · emergência ${fmtD(e.emergencia)}` : ""} · {rotuloAtual(e.t) ? ` · ${rotuloAtual(e.t)}` : ""} · <span style={{ color: C.cinza }}>anterior: {rotuloAnterior(e.t)}</span></span>)}
           </div>
         )}
 
@@ -33579,7 +33751,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
 
         {necessidade.length > 0 && (
           <div style={{ breakInside: "avoid", marginBottom: 12 }}>
-            <div style={{ fontWeight: 900, fontSize: 13, color: C.navy, marginBottom: 4 }}>{planejando ? "Necessidade de insumos" : "Cobertura do estoque"} — {fmtN(areaCultura)} ha</div>
+            <div style={{ fontWeight: 900, fontSize: 13, color: C.navy, marginBottom: 4 }}>{planejando ? "Necessidade de insumos" : "Cobertura do estoque"} — {fmtArea(areaCultura)}</div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr><th style={th}>Produto</th><th style={{ ...th, textAlign: "right" }}>Precisa</th><th style={{ ...th, textAlign: "right" }}>{planejando ? "Já comprado" : "No estoque"}</th><th style={{ ...th, textAlign: "right" }}>{planejando ? "Falta comprar" : "Falta"}</th></tr></thead>
               <tbody>{necessidade.flatMap((x, i) => [
@@ -33716,7 +33888,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
             <button onClick={() => setEscopo("cultura")} style={{ padding: "6px 10px", borderRadius: 14, fontWeight: 800, fontSize: 12, background: escopo === "cultura" ? C.navy : "#fff", color: escopo === "cultura" ? "#fff" : C.navyEscuro, border: `1.5px solid ${escopo === "cultura" ? C.navy : C.borda}` }}>Toda a cultura</button>
             {escopos.map((e) => (
               <button key={e.id} onClick={() => setEscopo(e.id)} title={`anterior: ${rotuloAnterior(e.t)}`} style={{ padding: "5px 10px", borderRadius: 14, fontWeight: 800, fontSize: 12, textAlign: "left", background: escopo === e.id ? C.navy : "#fff", color: escopo === e.id ? "#fff" : C.navyEscuro, border: `1.5px solid ${escopo === e.id ? C.navy : temProgramaProprio(e.id) ? C.verde : C.borda}` }}>
-                {nomeEscopo(e)}{e.parte ? ` (${fmtN(e.areaHa)} ha)` : ""}{temProgramaProprio(e.id) && escopo !== e.id ? " ●" : ""}
+                {nomeEscopo(e)}{e.parte ? ` (${fmtArea(e.areaHa)})` : ""}{temProgramaProprio(e.id) && escopo !== e.id ? " ●" : ""}
                 <span style={{ display: "block", fontSize: 10, fontWeight: 600, opacity: 0.85 }}>antes: {rotuloAnterior(e.t)}</span>
               </button>
             ))}
@@ -33728,7 +33900,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
             const partesAtuais = partesDo(talhaoBase.id);
             return (
               <div style={{ marginTop: 8, fontSize: 12.5 }}>
-                <div><b>{t.nome}</b> · {fmtN(t.areaHa)} ha · cultura anterior: <b>{rotuloAnterior(t)}</b> <span style={{ color: C.cinza }}>— o manejo (herbicida, tiguera, inoculante) depende dela</span></div>
+                <div><b>{t.nome}</b> · {fmtArea(t.areaHa)} · cultura anterior: <b>{rotuloAnterior(t)}</b> <span style={{ color: C.cinza }}>— o manejo (herbicida, tiguera, inoculante) depende dela</span></div>
                 {rotuloAtual(t) && <div style={{ marginTop: 2 }}>Lavoura de {cultura} neste talhão: <b>{rotuloAtual(t)}</b></div>}
                 {!ro && (
                   <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
@@ -33743,17 +33915,17 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                   <div style={{ marginTop: 8, borderTop: `1px dashed ${C.borda}`, paddingTop: 6 }}>
                     {dividindo ? (
                       <div>
-                        <div style={{ fontWeight: 800, fontSize: 12.5, color: C.navy }}>✂ Manejos dentro de {talhaoBase.nome} ({fmtN(num(talhaoBase.areaHa))} ha)</div>
+                        <div style={{ fontWeight: 800, fontSize: 12.5, color: C.navy }}>✂ Manejos dentro de {talhaoBase.nome} ({fmtArea(num(talhaoBase.areaHa))})</div>
                         <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 4 }}>Ex.: duas tecnologias de algodão, uma tolera glifosato e a outra não. Cada manejo vira um programa próprio, com a sua área.</div>
                         {dividindo.map((p, i) => (
                           <div key={p.id} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4 }}>
                             <input value={p.nome} onChange={(e) => setDividindo(dividindo.map((x, j) => (j === i ? { ...x, nome: e.target.value } : x)))} placeholder={`manejo ${i + 1} (ex.: I2X)`} style={{ flex: 2, marginTop: 0, fontSize: 12.5 }} />
-                            <input type="number" inputMode="decimal" value={p.areaHa} onChange={(e) => setDividindo(dividindo.map((x, j) => (j === i ? { ...x, areaHa: e.target.value } : x)))} placeholder="ha" style={{ width: 80, marginTop: 0, textAlign: "center" }} />
+                            <CampoPorArea area value={p.areaHa} onValor={(v) => setDividindo(dividindo.map((x, j) => (j === i ? { ...x, areaHa: v } : x)))} placeholder={siglaArea()} style={{ width: 80, marginTop: 0, textAlign: "center" }} />
                             <span style={{ fontSize: 11, color: C.cinza }}>ha</span>
                             {dividindo.length > 2 && <button onClick={() => setDividindo(dividindo.filter((_, j) => j !== i))} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 13 }}>✕</button>}
                           </div>
                         ))}
-                        {(() => { const soma = dividindo.reduce((a, p) => a + num(p.areaHa), 0); const dif = num(talhaoBase.areaHa) - soma; return <div style={{ fontSize: 11.5, marginTop: 4, color: Math.abs(dif) < 0.05 ? C.verdeEscuro : C.amarelo }}>soma {fmtN(soma)} ha de {fmtN(num(talhaoBase.areaHa))} ha{Math.abs(dif) >= 0.05 ? ` · ${dif > 0 ? "faltam" : "sobram"} ${fmtN(Math.abs(dif))} ha` : " ✓"}</div>; })()}
+                        {(() => { const soma = dividindo.reduce((a, p) => a + num(p.areaHa), 0); const dif = num(talhaoBase.areaHa) - soma; return <div style={{ fontSize: 11.5, marginTop: 4, color: Math.abs(dif) < 0.05 ? C.verdeEscuro : C.amarelo }}>soma {fmtArea(soma)} de {fmtArea(num(talhaoBase.areaHa))}{Math.abs(dif) >= 0.05 ? ` · ${dif > 0 ? "faltam" : "sobram"} ${fmtArea(Math.abs(dif))}` : " ✓"}</div>; })()}
                         <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
                           <button onClick={() => setDividindo([...dividindo, { id: idNovo().slice(-6), nome: "", areaHa: "" }])} style={{ padding: "6px 10px", borderRadius: 8, fontSize: 11.5, fontWeight: 800, background: C.fundo, color: C.navyEscuro, border: "none" }}>+ manejo</button>
                           <button onClick={() => salvarPartes(talhaoBase.id, dividindo)} disabled={dividindo.filter((p) => (p.nome || "").trim() && num(p.areaHa) > 0).length < 2} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 11.5, fontWeight: 800, background: C.navy, color: "#fff", border: "none" }}>Salvar divisão</button>
@@ -33782,13 +33954,13 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
 
       {/* 1. área / talhões */}
       <div style={cartao}>
-        <div style={{ fontWeight: 900, color: C.navy, fontSize: 13 }}>{cultura}: {fmtN(areaCultura)} ha em {elegiveis.length} {elegiveis.length === 1 ? "talhão" : "talhões"} <span style={{ color: C.cinza, fontWeight: 600 }}>· {cicloCultura.toLowerCase()}</span></div>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 13 }}>{cultura}: {fmtArea(areaCultura)} em {elegiveis.length} {elegiveis.length === 1 ? "talhão" : "talhões"} <span style={{ color: C.cinza, fontWeight: 600 }}>· {cicloCultura.toLowerCase()}</span></div>
         {elegiveis.length === 0 && <div style={{ fontSize: 12.5, color: C.cinza }}>Nenhum talhão com esta cultura no cadastro.</div>}
         {!planejando && elegiveis.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
             {elegiveis.map((e) => (
               <span key={e.t.id} style={{ fontSize: 11.5, background: e.plantio ? C.fundo : C.amareloBg, color: e.plantio ? C.navyEscuro : C.amarelo, borderRadius: 8, padding: "4px 8px" }}>
-                <b>{e.t.nome}</b> {fmtN(e.t.areaHa)} ha{e.plantio ? ` · plantio ${fmtD(e.plantio)}${e.plantioEstimado ? "*" : ""} · emerg. ${fmtD(e.emergencia)}${e.emergenciaEstimada ? "*" : ""}` : " · sem datas (Dados da lavoura)"} {rotuloAtual(e.t) ? ` · ${rotuloAtual(e.t)}` : ""} · antes: {rotuloAnterior(e.t)}
+                <b>{e.t.nome}</b> {fmtArea(e.t.areaHa)}{e.plantio ? ` · plantio ${fmtD(e.plantio)}${e.plantioEstimado ? "*" : ""} · emerg. ${fmtD(e.emergencia)}${e.emergenciaEstimada ? "*" : ""}` : " · sem datas (Dados da lavoura)"} {rotuloAtual(e.t) ? ` · ${rotuloAtual(e.t)}` : ""} · antes: {rotuloAnterior(e.t)}
               </span>
             ))}
           </div>
@@ -33828,7 +34000,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
         const exemplo = !planejando && prontos[0] ? dataDe(p, prontos[0]) : null;
         const passou = exemplo && exemplo < hoje;
         const semeadura = p.modulo === "semeadura";
-        const resumoProdutos = (p.produtos || []).filter((x) => x.nome).map((x) => `${x.uso ? rotuloUso(x.uso) + ": " : ""}${x.nome}${doseReal(p, x) > 0 ? ` ${fmtN(doseReal(p, x))} ${unidadeReal(x)}/ha` : ""}${x.continuacao && x.continuacao.nome ? ` (até acabar → ${x.continuacao.nome} ${fmtN(num(x.continuacao.dose))} ${x.continuacao.unidade}/ha)` : ""}`).join(" + ");
+        const resumoProdutos = (p.produtos || []).filter((x) => x.nome).map((x) => `${x.uso ? rotuloUso(x.uso) + ": " : ""}${x.nome}${doseReal(p, x) > 0 ? ` ${doseTxt(doseReal(p, x), unidadeReal(x))}` : ""}${x.continuacao && x.continuacao.nome ? ` (até acabar → ${x.continuacao.nome} ${doseTxt(num(x.continuacao.dose), x.continuacao.unidade)})` : ""}`).join(" + ");
         return (
           <div key={i} style={{ ...cartao, borderLeft: `6px solid ${m.cor}`, padding: abertoPasso === i ? "8px 10px" : "6px 10px", marginBottom: 6 }}>
             {(() => {
@@ -33843,7 +34015,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                     <span style={{ fontSize: 12, color: C.cinza }}> · {rotuloRef(p)}{exemplo ? ` → ${fmtD(exemplo)}${passou ? " (já passou)" : ""}` : ""}{p.alvo ? ` · ${p.alvo}` : ""}</span>
                     {!aberto && (
                       <span style={{ display: "block", fontSize: 11.5, color: semProduto ? "#B08800" : C.cinza, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {semeadura && popDe(p) > 0 ? `${fmtN(popDe(p) / 1000)} mil sem/ha${p.variedade ? ` · ${p.variedade}` : ""}${resumoProdutos ? " · " : ""}` : ""}{resumoProdutos || (semProduto ? "produtos a definir — toque para preencher" : "")}
+                        {semeadura && popDe(p) > 0 ? `${nPorArea(popDe(p) / 1000)} mil sem${porArea()}${p.variedade ? ` · ${p.variedade}` : ""}${resumoProdutos ? " · " : ""}` : ""}{resumoProdutos || (semProduto ? "produtos a definir — toque para preencher" : "")}
                       </span>
                     )}
                     {semEstoque.length > 0 && <span style={{ display: "block", fontSize: 11.5, color: C.vermelho, fontWeight: 800 }}>⚠ não comprado: {semEstoque.join(", ")}</span>}
@@ -33856,7 +34028,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
             {abertoPasso === i && (ro ? (
               <div style={{ fontSize: 12.5, marginTop: 4 }}>
                 {p.alvo ? <div>{p.alvo}</div> : null}
-                {semeadura && popDe(p) > 0 ? <div style={{ color: C.cinza }}>População {fmtN(popDe(p))} sementes/ha ({fmtN(popDe(p) / 1000)} mil) · {fmtN(doseBagDe(p))} bag/ha · {fmtN(espDe(p))} cm → {fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} sementes/m{p.variedade ? ` · variedade ${p.variedade}` : ""}{p.ts === "tsi" ? " · semente com TSI (tratada na indústria)" : ""}</div> : null}
+                {semeadura && popDe(p) > 0 ? <div style={{ color: C.cinza }}>População {nPorArea(popDe(p))} sementes{porArea()} ({fmtN(popDe(p) / 1000)} mil) · {nPorArea(doseBagDe(p))} bag{porArea()} · {fmtN(espDe(p))} cm → {fmtN(Math.round(sementesPorMetro(popDe(p), espDe(p)) * 10) / 10)} sementes/m{p.variedade ? ` · variedade ${p.variedade}` : ""}{p.ts === "tsi" ? " · semente com TSI (tratada na indústria)" : ""}</div> : null}
                 <div style={{ color: C.cinza }}>{resumoProdutos || "produtos a definir"}</div>
                 {(p.produtos || []).filter((x) => x.nome && ativoDe(x.nome)).map((x) => <div key={x.nome} style={{ fontSize: 11, color: C.cinza }}>{x.nome}: {ativoDe(x.nome)}</div>)}
               </div>
@@ -33885,10 +34057,10 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                         <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
                           {seletorProduto(p, i, x, k)}
                           {ehSemente ? (
-                            <span style={{ flex: "none", fontSize: 12, color: C.navy, fontWeight: 800, padding: "0 4px" }}>{popDe(p) > 0 ? `${fmtN(doseBagDe(p))} bag/ha` : "informe a população"}</span>
+                            <span style={{ flex: "none", fontSize: 12, color: C.navy, fontWeight: 800, padding: "0 4px" }}>{popDe(p) > 0 ? `${nPorArea(doseBagDe(p))} bag${porArea()}` : "informe a população"}</span>
                           ) : (
                             <>
-                              <input type="number" inputMode="decimal" value={x.dose} onChange={(e) => mudarProd(i, k, { dose: e.target.value })} placeholder="dose" style={{ width: 64, flex: "none", marginTop: 0, fontSize: 12.5 }} />
+                              <CampoPorArea value={x.dose} onValor={(v) => mudarProd(i, k, { dose: v })} placeholder="dose" style={{ width: 64, flex: "none", marginTop: 0, fontSize: 12.5 }} />
                               <select value={x.unidade} onChange={(e) => mudarProd(i, k, { unidade: e.target.value })} style={{ width: 62, flex: "none", marginTop: 0, fontSize: 12, padding: "6px 2px" }}>
                                 {unidadesDe(x.nome).map((u) => <option key={u}>{u}</option>)}
                               </select>
@@ -33920,7 +34092,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                   const botaoMais = (uso, rotulo) => <button onClick={() => addProd(uso)} style={{ background: "transparent", border: "none", color: C.navy, fontSize: 11.5, fontWeight: 800, padding: "5px 0 0" }}>{rotulo}</button>;
                   if (!semeadura) return (
                     <div style={{ marginTop: 6 }}>
-                      <label style={mini}>Produtos e doses (por ha)</label>
+                      <label style={mini}>Produtos e doses (por {emAlqueire() ? "alqueire" : "ha"})</label>
                       {(p.produtos || []).map((x, k) => linha(x, k, false))}
                       {botaoMais(null, "+ produto neste passo")}
                     </div>
@@ -33932,16 +34104,16 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                       <div style={{ ...bloco, background: C.verdeBg }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>🌱 Semente · população</span>
-                          <input type="number" inputMode="numeric" value={p.populacao} onChange={(e) => mudar(i, { populacao: e.target.value })} placeholder="ex.: 220000" style={{ width: 96, marginTop: 0, textAlign: "center" }} />
-                          <span>sementes/ha</span>
-                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${fmtN(popDe(p) / 1000)} mil/ha → ${fmtN(doseBagDe(p))} bag/ha` : "—"}</span>
+                          <CampoPorArea value={p.populacao} onValor={(v) => mudar(i, { populacao: v })} placeholder="ex.: 220000" style={{ width: 96, marginTop: 0, textAlign: "center" }} />
+                          <span>sementes{porArea()}</span>
+                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${nPorArea(popDe(p) / 1000)} mil${porArea()} → ${nPorArea(doseBagDe(p))} bag${porArea()}` : "—"}</span>
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 4 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📦 Bag de</span>
                           {OPCOES_SEMENTES_BAG.map((n) => <button key={n} disabled={ro} onClick={() => mudar(i, { sementesPorBag: n })} style={{ padding: "5px 9px", borderRadius: 14, fontSize: 11.5, fontWeight: 800, background: bagDoPasso(p) === n ? C.navy : "#fff", color: bagDoPasso(p) === n ? "#fff" : C.navyEscuro, border: `1.5px solid ${bagDoPasso(p) === n ? C.navy : C.borda}` }}>{fmtN(n / 1000000)} milhões</button>)}
                           <input type="number" inputMode="decimal" step="0.1" value={OPCOES_SEMENTES_BAG.includes(bagDoPasso(p)) ? "" : String(bagDoPasso(p) / 1000000)} disabled={ro} onChange={(e) => mudar(i, { sementesPorBag: num(e.target.value) > 0 ? Math.round(num(e.target.value) * 1000000) : null })} placeholder="outro" style={{ width: 64, marginTop: 0, textAlign: "center" }} />
                           <span>milhões de sementes</span>
-                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${fmtN(Math.ceil(doseBagDe(p) * areaCultura * 10) / 10)} bags para ${fmtN(areaCultura)} ha` : ""}</span>
+                          <span style={{ marginLeft: "auto", fontWeight: 800, color: C.navy }}>{popDe(p) > 0 ? `${fmtN(Math.ceil(doseBagDe(p) * areaCultura * 10) / 10)} bags para ${fmtArea(areaCultura)}` : ""}</span>
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, marginTop: 4 }}>
                           <span style={{ fontWeight: 800, color: C.verdeEscuro }}>📏 Espaçamento</span>
@@ -33953,7 +34125,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
                         {planejando && <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 4 }}>Variedade recomendada (é o que vai ser comprado):</div>}
                         {doUso("semente").map(([x, k]) => linha(x, k, true))}
                         {!doUso("semente").length && botaoMais("semente", planejando ? "+ variedade recomendada" : "+ escolher a semente comprada")}
-                        <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 2 }}>Bag/ha = população ÷ {fmtN(bagDoPasso(p) / 1000000)} milhões de sementes do bag{popDe(p) > 0 ? ` (${fmtN(popDe(p) / 1000)} mil ÷ ${fmtN(bagDoPasso(p) / 1000000)} milhões = ${fmtN(doseBagDe(p))} bag/ha)` : ""}. Semente já comprada em bag de outro tamanho: vale o tamanho comprado.</div>
+                        <div style={{ fontSize: 10.5, color: C.cinza, marginTop: 2 }}>Bag/ha = população ÷ {fmtN(bagDoPasso(p) / 1000000)} milhões de sementes do bag{popDe(p) > 0 ? ` (${fmtN(popDe(p) / 1000)} mil ÷ ${fmtN(bagDoPasso(p) / 1000000)} milhões = ${nPorArea(doseBagDe(p))} bag${porArea()})` : ""}. Semente já comprada em bag de outro tamanho: vale o tamanho comprado.</div>
                       </div>
                       <div style={bloco}>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -33994,7 +34166,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
       {/* 3. necessidade: o que o programa consome × área da cultura, contra o comprado */}
       {necessidade.length > 0 && (
         <div style={cartao}>
-          <div style={{ fontWeight: 900, color: C.navy, fontSize: 13, marginBottom: 4 }}>{planejando ? "Necessidade de insumos" : "Cobertura do estoque"} — {cultura}{escopo !== "cultura" ? ` · ${talhaoDoEscopo(escopo).nome || ""}` : ""} ({fmtN(areaCultura)} ha)</div>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 13, marginBottom: 4 }}>{planejando ? "Necessidade de insumos" : "Cobertura do estoque"} — {cultura}{escopo !== "cultura" ? ` · ${talhaoDoEscopo(escopo).nome || ""}` : ""} ({fmtArea(areaCultura)})</div>
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
               <thead><tr>
@@ -34044,7 +34216,7 @@ function PlanoPrevio({ modo = "operacional", fazenda, apls, estoque, lavoura, sa
               <div className="nao-imprimir" style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Um toque só, de qualquer talhão ou cultura: o app soma a fazenda inteira (cada talhão com o seu programa, safra e safrinha separadas), desconta o estoque e substitui o que já tinha vindo do programa. Não duplica.</div>
             </>
           )}
-          <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Quantidade = dose por hectare × {fmtN(areaCultura)} ha de {cultura}, somando todos os passos. Semente: população ÷ sementes do bag informado no passo de semeadura ({fmtN(SEMENTES_POR_BAG / 1000000)} milhões se não informar).</div>
+          <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>Quantidade = dose por hectare × {fmtArea(areaCultura)} de {cultura}, somando todos os passos. Semente: população ÷ sementes do bag informado no passo de semeadura ({fmtN(SEMENTES_POR_BAG / 1000000)} milhões se não informar).</div>
         </div>
       )}
 
@@ -34116,7 +34288,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
       onSalvar(apls.map((x) => (x.id === apl.id ? { ...x, execucoes: { ...(x.execucoes || {}), [tid]: ex } } : x)));
       const emerg = onAtualizarLavoura ? lavouraComEmergenciaDoPlantio(lavoura, t, apl, ex, idNovo()) : null;
       if (emerg) { onAtualizarLavoura(emerg.lista); registrar && registrar("Emergência prevista", `${t ? t.nome : ""} · ${emerg.partes >= 2 ? `${emerg.partes} partes, cada uma` : fmtD(emerg.emergencia)} meio do plantio + ${DIAS_ATE_EMERGENCIA} dias — confira em Dados da lavoura`); }
-      registrar && registrar(aberto ? "Plantio em andamento" : "Plantio concluído", `${t ? t.nome : ""} · ${etapas.length}ª etapa ${fmtD(dadosEx.etapa.inicio)}${dadosEx.etapa.fim !== dadosEx.etapa.inicio ? " a " + fmtD(dadosEx.etapa.fim) : ""} · ${fmtN(dadosEx.etapa.areaHa)} ha${dadosEx.etapa.variedade ? " · " + dadosEx.etapa.variedade : ""} · ${fmtN(soma)} de ${fmtN(areaTal)} ha${aberto ? " · em aberto" : ""}`);
+      registrar && registrar(aberto ? "Plantio em andamento" : "Plantio concluído", `${t ? t.nome : ""} · ${etapas.length}ª etapa ${fmtD(dadosEx.etapa.inicio)}${dadosEx.etapa.fim !== dadosEx.etapa.inicio ? " a " + fmtD(dadosEx.etapa.fim) : ""} · ${fmtArea(dadosEx.etapa.areaHa)}${dadosEx.etapa.variedade ? " · " + dadosEx.etapa.variedade : ""} · ${fmtN(soma)} de ${fmtArea(areaTal)}${aberto ? " · em aberto" : ""}`);
       return;
     }
     const exNovo = { data: new Date().toISOString(), ...dadosEx };
@@ -34337,7 +34509,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                   )}
                 </div>
                 <div style={{ fontSize: 13, color: C.cinza }}>
-                  Recomendada para {fmtD(a.dataRecomendada)}{a.vazao ? ` · vazão ${fmtN(num(a.vazao))} L/ha` : ""}
+                  Recomendada para {fmtD(a.dataRecomendada)}{a.vazao ? ` · vazão ${nPorArea(num(a.vazao))} L${porArea()}` : ""}
                   {a.bico ? ` · bico ${a.bico}` : ""}
                 </div>
                 {a.recomendadoPor && <div style={{ fontSize: 12, color: C.navy, fontWeight: 700 }}>Recomendado por {a.recomendadoPor} · AgroCR</div>}
@@ -34362,7 +34534,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
               </div>
               {(a.produtos || []).map((p, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", borderBottom: `1px dashed ${C.borda}` }}>
-                  <span>{mod.usaCalda ? <b>{i + 1}º </b> : null}{p.nome}<Ativo nome={p.nome} />{p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>➡ quando acabar, continua com {p.continuacao.nome} {fmtN(num(p.continuacao.dose))} {p.continuacao.unidade}/ha</div> : null}</span><b style={{ flex: "none", marginLeft: 8 }}>{fmtN(num(p.dose))} {p.unidade}/ha</b>
+                  <span>{mod.usaCalda ? <b>{i + 1}º </b> : null}{p.nome}<Ativo nome={p.nome} />{p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700 }}>➡ quando acabar, continua com {p.continuacao.nome} {doseTxt(num(p.continuacao.dose), p.continuacao.unidade)}</div> : null}</span><b style={{ flex: "none", marginLeft: 8 }}>{doseTxt(num(p.dose), p.unidade)}</b>
                 </div>
               ))}
             </div>
@@ -34405,7 +34577,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                 return (
                   <div key={tid} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: ex ? C.okBg : C.amareloBg, borderRadius: 10, padding: "8px 12px" }}>
                     <div style={{ fontSize: 14 }}>
-                      <b>{tNome(tid)}</b> · {fmtN(tAreaNaApl(a, tid))} ha
+                      <b>{tNome(tid)}</b> · {fmtArea(tAreaNaApl(a, tid))}
                       {(a.areasParciais || {})[tid] != null && (
                         <span style={{ color: C.amarelo, fontWeight: 700 }}> · parte do talhão</span>
                       )}
@@ -34424,8 +34596,8 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                       })()}
                       {ex && Array.isArray(ex.etapas) && ex.etapas.length > 0 && (
                         <div style={{ fontSize: 12, color: ex.aberto ? "#7A5C00" : C.ok }}>
-                          {ex.aberto ? `⏳ Plantio em aberto: ${fmtN(ex.areaExecutada)} de ${fmtN(tAreaNaApl({ ...a, execucoes: {} }, tid))} ha` : `✓ Plantio concluído: ${fmtN(ex.areaExecutada)} ha`}
-                          {ex.etapas.map((e, i) => <div key={e.id || i}>{i + 1}ª etapa: {fmtD(e.inicio)}{e.fim && e.fim !== e.inicio ? ` a ${fmtD(e.fim)}` : ""} · {fmtN(num(e.areaHa))} ha{e.variedade ? ` · ${e.variedade}` : ""}{e.operador ? ` · ${e.operador}` : ""}{e.obs ? ` · ${e.obs}` : ""}{Array.isArray(e.produtosReais) && e.produtosReais.length ? <div style={{ color: C.navyEscuro }}>Gasto real: {e.produtosReais.map((r) => `${r.nome} ${fmtN(num(r.qtd))} ${r.unidade}`).join(" · ")}</div> : null}</div>)}
+                          {ex.aberto ? `⏳ Plantio em aberto: ${fmtN(ex.areaExecutada)} de ${fmtArea(tAreaNaApl({ ...a, execucoes: {} }, tid))}` : `✓ Plantio concluído: ${fmtArea(ex.areaExecutada)}`}
+                          {ex.etapas.map((e, i) => <div key={e.id || i}>{i + 1}ª etapa: {fmtD(e.inicio)}{e.fim && e.fim !== e.inicio ? ` a ${fmtD(e.fim)}` : ""} · {fmtArea(num(e.areaHa))}{e.variedade ? ` · ${e.variedade}` : ""}{e.operador ? ` · ${e.operador}` : ""}{e.obs ? ` · ${e.obs}` : ""}{Array.isArray(e.produtosReais) && e.produtosReais.length ? <div style={{ color: C.navyEscuro }}>Gasto real: {e.produtosReais.map((r) => `${r.nome} ${fmtN(num(r.qtd))} ${r.unidade}`).join(" · ")}</div> : null}</div>)}
                           {podeApagar && <button className="nao-imprimir" onClick={() => desfazerExecucao(a, tid)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11.5, fontWeight: 700, padding: 0 }}>desfazer o plantio deste talhão</button>}
                         </div>
                       )}
@@ -34444,7 +34616,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                       )}
                       {ex && !(Array.isArray(ex.etapas) && ex.etapas.length > 0) && (
                         <div style={{ fontSize: 12, color: C.ok }}>
-                          ✓ Executado em {fmtDH(ex.data)} por {ex.operador}{num(ex.areaExecutada) > 0 ? ` · ${fmtN(ex.areaExecutada)} ha` : ""}{ex.obs ? ` · ${ex.obs}` : ""}
+                          ✓ Executado em {fmtDH(ex.data)} por {ex.operador}{num(ex.areaExecutada) > 0 ? ` · ${fmtArea(ex.areaExecutada)}` : ""}{ex.obs ? ` · ${ex.obs}` : ""}
                           {(ex.produtosReais || []).length > 0 && (
                             <div>Gasto real: {ex.produtosReais.map((r) => `${r.nome} ${fmtN(num(r.qtd))} ${r.unidade}`).join(" · ")}</div>
                           )}
@@ -34457,7 +34629,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
                         <button onClick={() => feitoHoje(a, tid)} style={{ background: "#B8860B", color: "#fff", border: "none", borderRadius: 10, padding: "10px 14px", fontWeight: 900, fontSize: 14, whiteSpace: "nowrap" }}>
                           + Continuar plantio
                         </button>
-                        <div style={{ fontSize: 10.5, color: C.cinza, textAlign: "center" }}>faltam {fmtN(Math.max(0, tAreaNaApl({ ...a, execucoes: {} }, tid) - num(ex.areaExecutada)))} ha</div>
+                        <div style={{ fontSize: 10.5, color: C.cinza, textAlign: "center" }}>faltam {fmtArea(Math.max(0, tAreaNaApl({ ...a, execucoes: {} }, tid) - num(ex.areaExecutada)))}</div>
                       </div>
                     )}
                     {!ex && (
@@ -34822,8 +34994,8 @@ function ModalTalhao({ inicial, onFechar, onSalvar }) {
     <Modal titulo={inicial ? "Editar talhão" : "Adicionar talhão"} onFechar={onFechar}>
       <label>Nome do talhão</label>
       <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Talhão 01 / Pivô 3" />
-      <label>Área (ha)</label>
-      <input type="number" inputMode="decimal" value={area} onChange={(e) => setArea(e.target.value)} placeholder="Ex.: 85,5" />
+      <label>Área ({siglaArea()})</label>
+      <CampoPorArea area value={area} onValor={(v) => setArea(v)} placeholder="Ex.: 85,5" />
       <label>{dividir ? "Cultura da primeira parte" : "Cultura da safra"}</label>
       <select value={cultura} onChange={(e) => setCultura(e.target.value)}>
         {CULTURAS.map((c) => <option key={c}>{c}</option>)}
@@ -34836,8 +35008,8 @@ function ModalTalhao({ inicial, onFechar, onSalvar }) {
         <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px" }}>
           <div style={{ display: "flex", gap: 8 }}>
             <div style={{ flex: 1 }}>
-              <label style={{ marginTop: 0 }}>Área de {cultura} (ha)</label>
-              <input type="number" inputMode="decimal" value={areaA} onChange={(e) => setAreaA(e.target.value)} placeholder="Ex.: 100" />
+              <label style={{ marginTop: 0 }}>Área de {cultura} ({siglaArea()})</label>
+              <CampoPorArea area value={areaA} onValor={(v) => setAreaA(v)} placeholder="Ex.: 100" />
             </div>
             <div style={{ flex: 1 }}>
               <label style={{ marginTop: 0 }}>Segunda cultura</label>
@@ -34848,7 +35020,7 @@ function ModalTalhao({ inicial, onFechar, onSalvar }) {
           </div>
           <div style={{ fontSize: 13, color: C.navy, fontWeight: 700, marginTop: 6 }}>
             {num(area) > 0 && num(areaA) > 0
-              ? (partes ? `${culturaB}: ${fmtN(areaB)} ha (o que sobra do talhão)` : "A área da primeira parte precisa ser menor que a do talhão.")
+              ? (partes ? `${culturaB}: ${fmtArea(areaB)} (o que sobra do talhão)` : "A área da primeira parte precisa ser menor que a do talhão.")
               : "Informe a área do talhão e a da primeira parte."}
           </div>
           <label>Safrinha da segunda parte (se já programada)</label>
@@ -35269,10 +35441,10 @@ function ModalLerTalhoes({ onFechar, onLancar }) {
             <div key={ix} style={{ display: "flex", gap: 6, alignItems: "center", background: t.incluir ? "#fff" : C.fundo, border: `1.5px solid ${t.incluir ? C.verde : C.borda}`, borderRadius: 10, padding: "6px 8px", marginBottom: 5, opacity: t.incluir ? 1 : 0.6 }}>
               <input type="checkbox" checked={t.incluir} onChange={(e) => mudar(ix, "incluir", e.target.checked)} style={{ width: "auto", flex: "none", marginTop: 0 }} />
               <input value={t.nome} onChange={(e) => mudar(ix, "nome", e.target.value)} style={{ marginTop: 0, flex: 2, fontWeight: 700 }} />
-              <input value={t.areaHa} onChange={(e) => mudar(ix, "areaHa", e.target.value)} inputMode="decimal" placeholder="ha" style={{ marginTop: 0, flex: 1 }} />
+              <CampoPorArea area value={t.areaHa} onValor={(v) => mudar(ix, "areaHa", v)} placeholder={siglaArea()} style={{ marginTop: 0, flex: 1 }} />
             </div>
           ))}
-          <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}>Total selecionado: <b>{fmtN(escolhidos.reduce((s, t) => s + num(t.areaHa), 0))} ha</b></div>
+          <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}>Total selecionado: <b>{fmtArea(escolhidos.reduce((s, t) => s + num(t.areaHa), 0))}</b></div>
           <button onClick={falarTalhoes} disabled={lendo}
             style={{ width: "100%", marginTop: 6, padding: 10, background: ouvindoT ? C.vermelho : "#fff", color: ouvindoT ? "#fff" : C.navy, border: `1.5px solid ${ouvindoT ? C.vermelho : C.borda}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>
             {lendo ? "🤖 Entendendo…" : ouvindoT ? "🎙 Pode falar…" : "🎤 Falar mais talhões"}
@@ -36032,7 +36204,7 @@ function resumoAlteracao(antes, depois, nomeTalhao) {
   const pa = ((antes && antes.produtos) || []).filter((p) => p && p.nome), pd = ((depois && depois.produtos) || []).filter((p) => p && p.nome);
   const chave = (p) => `${String(p.nome).trim().toLowerCase()}|${p.uso || ""}`;
   const ma = new Map(pa.map((p) => [chave(p), p])), md = new Map(pd.map((p) => [chave(p), p]));
-  const dose = (p) => `${fmtN(num(p.dose))} ${p.unidade || ""}/ha`;
+  const dose = (p) => `${doseTxt(num(p.dose), p.unidade || "")}`;
   for (const [k, p] of md) if (!ma.has(k)) out.push(`+ ${p.nome} ${dose(p)}`);
   for (const [k, p] of ma) if (!md.has(k)) out.push(`− ${p.nome}`);
   for (const [k, p] of md) { const a = ma.get(k); if (a && (num(a.dose) !== num(p.dose) || (a.unidade || "") !== (p.unidade || ""))) out.push(`${p.nome}: ${dose(a)} → ${dose(p)}`); }
@@ -36506,8 +36678,8 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             <input type="number" inputMode="decimal" value={espacamento} onChange={(e) => setEspacamento(e.target.value)} placeholder="Ex.: 50" />
           </div>
           <div style={{ flex: 1 }}>
-            <label>População (sementes/ha)</label>
-            <input type="number" inputMode="decimal" value={populacao} onChange={(e) => setPopulacao(e.target.value)} placeholder="Ex.: 220000" />
+            <label>População (sementes{porArea()})</label>
+            <CampoPorArea value={populacao} onValor={(v) => setPopulacao(v)} placeholder="Ex.: 220000" />
           </div>
         </div>
       )}
@@ -36515,7 +36687,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
         ? <div style={{ fontSize: 13.5, fontWeight: 900, color: C.verdeEscuro, marginTop: 4 }}>= {fmtN(Math.round(sementesPorMetro(populacao, espacamento) * 10) / 10)} sementes por metro — é isso que o operador vê na ordem de campo.</div>
         : <div style={{ fontSize: 12.5, fontWeight: 700, color: C.amarelo, marginTop: 4 }}>Informe espaçamento e população: a ordem de campo sai com as sementes por metro para o operador.</div>)}
 
-      <label>{mod.usaCalda ? "Produtos e doses (por ha) — na ordem de mistura" : "Produtos e doses (por ha)"}</label>
+      <label>{mod.usaCalda ? `Produtos e doses (por ${emAlqueire() ? "alqueire" : "ha"}) — na ordem de mistura` : `Produtos e doses (por ${emAlqueire() ? "alqueire" : "ha"})`}</label>
       {disponiveis.length === 0 ? (
         <div style={{ background: C.amareloBg, color: C.amarelo, borderRadius: 10, padding: "10px 12px", fontSize: 13, fontWeight: 700 }}>
           Nenhum produto comprado nesta fazenda. Lance as compras em "Programação / Compras" — só entra na receita produto que já está na programação.
@@ -36541,10 +36713,10 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                 )}
                 <EscolherComBusca style={{ flex: 2, minWidth: 0 }} valor={p.nome} disabled={travado} titulo={`Produto ${i + 1}`} vazio="— escolha o produto —" onEscolher={(v) => escolherProduto(i, v)}
                   grupos={porCategoria(disponiveis, (d) => d.categoria).map(([cat, itens]) => [cat, itens.map((d) => ({ valor: d.produto, rotulo: `${d.produto} · ${d.ciclo} · saldo ${fmtN(saldoDe(d))} ${d.base}` }))])} />
-                <input style={{ flex: 1, minWidth: 0, background: doseSemente(p) != null ? "#EEF2EC" : "#fff" }}
-                  type="number" inputMode="decimal" value={doseDe(p)} readOnly={travado || doseSemente(p) != null}
+                <CampoPorArea style={{ flex: 1, minWidth: 0, background: doseSemente(p) != null ? "#EEF2EC" : "#fff" }}
+                  value={doseDe(p)} readOnly={travado || doseSemente(p) != null}
                   title={p.unidade === "bag" ? "calculado pela população" : ""}
-                  onChange={(e) => setProd(i, "dose", e.target.value)} placeholder={p.unidade === "bag" ? "vem da população" : "Dose"} />
+                  onValor={(v) => setProd(i, "dose", v)} placeholder={p.unidade === "bag" ? "vem da população" : "Dose"} />
                 <select style={{ flex: 1, minWidth: 0 }} value={p.unidade} disabled={travado} onChange={(e) => setProd(i, "unidade", e.target.value)}>
                   {uns.map((u) => <option key={u}>{u}</option>)}
                 </select>
@@ -36555,12 +36727,12 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                 )}
               </div>
               {p.substituiDe ? <div style={{ fontSize: 11, color: "#7A5C00", fontWeight: 700, paddingLeft: mod.usaCalda ? 24 : 2 }}>🔁 no lugar de {p.substituiDe} (sem saldo)</div> : null}
-              {p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700, paddingLeft: mod.usaCalda ? 24 : 2, display: "flex", gap: 8, alignItems: "center" }}><span>➡ quando acabar, continua com <b>{p.continuacao.nome}</b> {fmtN(num(p.continuacao.dose))} {p.continuacao.unidade}/ha</span>{!travado && <button onClick={() => setProd(i, "continuacao", null)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11, fontWeight: 700, padding: 0, textDecoration: "underline" }}>tirar</button>}</div> : null}
+              {p.continuacao && p.continuacao.nome ? <div style={{ fontSize: 11.5, color: C.verdeEscuro, fontWeight: 700, paddingLeft: mod.usaCalda ? 24 : 2, display: "flex", gap: 8, alignItems: "center" }}><span>➡ quando acabar, continua com <b>{p.continuacao.nome}</b> {doseTxt(num(p.continuacao.dose), p.continuacao.unidade)}</span>{!travado && <button onClick={() => setProd(i, "continuacao", null)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 11, fontWeight: 700, padding: 0, textDecoration: "underline" }}>tirar</button>}</div> : null}
               {p.nome && ativoDoProduto(p.nome) ? <div style={{ fontSize: 10.5, color: C.cinza, paddingLeft: mod.usaCalda ? 24 : 2 }}>{ativoDoProduto(p.nome)}</div> : null}
               {(() => { const d = dicaLote(p.nome); return d ? <div style={{ fontSize: 11.5, color: d.vencido ? C.vermelho : "#7A5C00", fontWeight: 700, marginTop: 3 }}>{d.texto}</div> : null; })()}
               {mod.usaSemeadura && ehSementeReceita(p) && (() => { const info = infoSementeDe(p.nome, estoque); const un = p.unidade === "kg" ? "kg" : "bag";
                 if (un === "kg" && !(info.pms > 0)) return <div style={{ fontSize: 11.5, color: C.vermelho, fontWeight: 700, marginTop: 3 }}>⚠ Semente em quilo sem PMS: informe o PMS (g por mil sementes) na compra desta semente, em Financeiro → Compras, para sair a dose em kg/ha.</div>;
-                return <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>{un === "kg" ? `PMS ${fmtN(info.pms)} g → ${fmtN(num(doseDe(p)))} kg/ha` : `bag de ${fmtN(info.porBag / 1000000)} milhões → ${fmtN(num(doseDe(p)))} bag/ha`}</div>; })()}
+                return <div style={{ fontSize: 11, color: C.cinza, marginTop: 3 }}>{un === "kg" ? `PMS ${fmtN(info.pms)} g → ${nPorArea(num(doseDe(p)))} kg${porArea()}` : `bag de ${fmtN(info.porBag / 1000000)} milhões → ${nPorArea(num(doseDe(p)))} bag${porArea()}`}</div>; })()}
               </div>
             );
           })}
@@ -36591,7 +36763,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
         <div style={{ border: "2px solid #1E88E5", borderRadius: 12, padding: "10px 12px", marginTop: 12, background: "#F4F9FF" }}>
           <div style={{ fontWeight: 900, color: "#0D5AA7", fontSize: 14 }}>💧 Pulverização no sulco <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· biológico, inoculante, micro — produtos, doses, vazão e tanque separados da semente</span></div>
           <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><label>Vazão do sulco (L/ha)</label><input type="number" inputMode="decimal" value={vazaoSulco} disabled={travado} onChange={(e) => setVazaoSulco(e.target.value)} placeholder="Ex.: 40" /></div>
+            <div style={{ flex: 1 }}><label>Vazão do sulco (L{porArea()})</label><CampoPorArea value={vazaoSulco} disabled={travado} onValor={(v) => setVazaoSulco(v)} placeholder="Ex.: 40" /></div>
             <div style={{ flex: 1 }}><label>Tanque (L)</label><input type="number" inputMode="decimal" value={tanqueSulco} disabled={travado} onChange={(e) => setTanqueSulco(e.target.value)} placeholder="Ex.: 600" /></div>
           </div>
           {pulverizadoresSulco.length > 0 && (
@@ -36603,7 +36775,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
               </select>
             </>
           )}
-          <label>Produtos no sulco (dose por ha) — na ordem de mistura</label>
+          <label>Produtos no sulco (dose por {emAlqueire() ? "alqueire" : "ha"}) — na ordem de mistura</label>
           {produtosSulco.map((p, i) => {
             const item = acharProduto(p.nome);
             const uns = item ? unidadesDaBase(item.base) : ["L", "mL", "kg", "g", "dose"];
@@ -36612,7 +36784,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                 <span style={{ fontWeight: 900, color: C.cinza, fontSize: 13, width: 18, flex: "none" }}>{i + 1}º</span>
                 <EscolherComBusca style={{ flex: 2, minWidth: 0, marginTop: 0 }} valor={p.nome} disabled={travado} titulo="Produto no sulco" vazio="— escolha o produto —" onEscolher={(v) => { const it = acharProduto(v); const u = it ? unidadesDaBase(it.base) : ["L"]; setProdutosSulco(produtosSulco.map((x, j) => (j === i ? { ...x, nome: v, unidade: u.includes(x.unidade) ? x.unidade : u[0] } : x))); }}
                   grupos={porCategoria(disponiveis, (d) => d.categoria).map(([cat, itens]) => [cat, itens.map((d) => ({ valor: d.produto, rotulo: `${d.produto} · ${d.ciclo} · saldo ${fmtN(saldoDe(d))} ${d.base}` }))])} />
-                <input style={{ flex: 1, minWidth: 0, marginTop: 0 }} type="number" inputMode="decimal" value={p.dose} readOnly={travado} onChange={(e) => setProdSulco(i, "dose", e.target.value)} placeholder="Dose" />
+                <CampoPorArea style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={p.dose} readOnly={travado} onValor={(v) => setProdSulco(i, "dose", v)} placeholder="Dose" />
                 <select style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={p.unidade} disabled={travado} onChange={(e) => setProdSulco(i, "unidade", e.target.value)}>{uns.map((u) => <option key={u}>{u}</option>)}</select>
                 {p.unidade === "dose" && <input type="number" inputMode="decimal" value={p.mlPorDose || (acharProduto(p.nome) || {}).mlPorDose || ""} readOnly={travado} onChange={(e) => setProdSulco(i, "mlPorDose", e.target.value)} placeholder="mL/dose" title="quantos mL tem 1 dose (vem da compra)" style={{ width: 84, flex: "none", marginTop: 0 }} />}
                 {!travado && <button onClick={() => setProdutosSulco(produtosSulco.filter((_, j) => j !== i))} title="tirar produto" style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 20, fontWeight: 800, padding: "0 4px" }}>×</button>}
@@ -36657,7 +36829,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             <input type="number" inputMode="decimal" value={capacidadeTanque} onChange={(e) => { setCapacidadeTanque(e.target.value); setHaTanqueTxt(haDeVazao(e.target.value, vazao)); }} placeholder="Ex.: 2500" list="tanques-agrocr" />
             <datalist id="tanques-agrocr"><option value="2000" /><option value="2500" /><option value="3000" /></datalist>
           </div>
-          <div style={{ flex: 1 }}><label>Vazão (L/ha)</label><input type="number" inputMode="decimal" value={vazao} onChange={(e) => { setVazao(e.target.value); setHaTanqueTxt(haDeVazao(capacidadeTanque, e.target.value)); }} placeholder="Ex.: 100" /></div>
+          <div style={{ flex: 1 }}><label>Vazão (L{porArea()})</label><CampoPorArea value={vazao} onValor={(v) => { setVazao(v); setHaTanqueTxt(haDeVazao(capacidadeTanque, v)); }} placeholder="Ex.: 100" /></div>
           <div style={{ flex: 1 }}><label>Hectares por tanque</label><input type="number" inputMode="decimal" value={haTanqueTxt} disabled={!(num(capacidadeTanque) > 0)} onChange={(e) => { const v = e.target.value; setHaTanqueTxt(v); if (num(v) > 0 && num(capacidadeTanque) > 0) setVazao(String(Math.round((num(capacidadeTanque) / num(v)) * 10) / 10)); }} placeholder={num(capacidadeTanque) > 0 ? "ex.: 25" : "informe o tanque"} /></div>
 
         </div>
@@ -36666,8 +36838,8 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
         const ha = num(capacidadeTanque) / num(vazao); const tanques = areaSel > 0 ? areaSel / ha : 0;
         return (
           <div style={{ display: "flex", gap: 8, alignItems: "center", background: C.verdeBg, borderRadius: 10, padding: "6px 10px", marginTop: 6, fontSize: 12.5, color: C.verdeEscuro }}>
-            <span style={{ fontSize: 20, fontWeight: 900, lineHeight: 1 }}>{fmtN(Math.round(ha * 100) / 100)} ha</span>
-            <span>por tanque cheio — tanque de <b>{fmtN(num(capacidadeTanque))} L</b> a <b>{fmtN(num(vazao))} L/ha</b>{tanques > 0 ? <> · {fmtN(Math.round(tanques * 10) / 10)} tanque{tanques > 1.05 ? "s" : ""} para os {fmtN(areaSel)} ha</> : null}. Quer número redondo? Digite os hectares por tanque e a vazão se ajusta.</span>
+            <span style={{ fontSize: 20, fontWeight: 900, lineHeight: 1 }}>{fmtArea(Math.round(ha * 100) / 100)}</span>
+            <span>por tanque cheio — tanque de <b>{fmtN(num(capacidadeTanque))} L</b> a <b>{nPorArea(num(vazao))} L{porArea()}</b>{tanques > 0 ? <> · {fmtN(Math.round(tanques * 10) / 10)} tanque{tanques > 1.05 ? "s" : ""} para os {fmtArea(areaSel)}</> : null}. Quer número redondo? Digite os hectares por tanque e a vazão se ajusta.</span>
           </div>
         );
       })()}
@@ -36685,7 +36857,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             )}
             <div style={{ flex: 1, minWidth: 140 }}><label style={{ marginTop: 4 }}>Capacidade de carga (kg)</label><input type="number" inputMode="decimal" value={cargaKg} onChange={(e) => setCargaKg(e.target.value)} placeholder="Ex.: 1500" /></div>
           </div>
-          {num(cargaKg) > 0 && areaSel > 0 && produtosCalculados.filter((p) => p.nome && num(p.dose) > 0).map((p, i) => { const k = normalizar(num(p.dose), p.unidade); const c = k.base === "kg" ? cargasDoDistribuidor(k.v, cargaKg, areaSel) : null; return c ? <div key={i} style={{ fontSize: 12.5, color: "#7A5C00", marginTop: 4 }}><b>{p.nome}</b>: {fmtN(Math.round(c.haPorCarga * 100) / 100)} ha por carga · {c.cargas} carga{c.cargas === 1 ? "" : "s"} para os {fmtN(areaSel)} ha</div> : null; })}
+          {num(cargaKg) > 0 && areaSel > 0 && produtosCalculados.filter((p) => p.nome && num(p.dose) > 0).map((p, i) => { const k = normalizar(num(p.dose), p.unidade); const c = k.base === "kg" ? cargasDoDistribuidor(k.v, cargaKg, areaSel) : null; return c ? <div key={i} style={{ fontSize: 12.5, color: "#7A5C00", marginTop: 4 }}><b>{p.nome}</b>: {fmtArea(Math.round(c.haPorCarga * 100) / 100)} por carga · {c.cargas} carga{c.cargas === 1 ? "" : "s"} para os {fmtArea(areaSel)}</div> : null; })}
         </div>
       )}
       {mod.usaCalda && !mod.usaSemeadura && (
@@ -36708,7 +36880,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   return (
                     <div key={tid} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderTop: `1px dashed ${C.borda}` }}>
                       <span><b>{t.nome}</b>{p > 0 ? ` · ${fmtN(Math.round(p))} m de contorno` : " · sem contorno no KML — digite a área abaixo"}</span>
-                      <b style={{ whiteSpace: "nowrap" }}>{p > 0 && num(barraM) > 0 ? `${fmtN(areaBordadura(p, barraM, voltas))} ha` : "—"}</b>
+                      <b style={{ whiteSpace: "nowrap" }}>{p > 0 && num(barraM) > 0 ? `${fmtArea(areaBordadura(p, barraM, voltas))}` : "—"}</b>
                     </div>
                   );
                 })}
@@ -36743,7 +36915,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             </div>
             {vels.map((v) => { const c = conferirBico(b, vazao, v, esp); return c ? (
               <div key={v} style={{ marginTop: 3 }}>
-                A <b>{fmtN(v)} km/h</b> ({fmtN(esp)} m entre bicos), para <b>{fmtN(num(vazao))} L/ha</b>: cada bico solta <b>{fmtN(Math.round(c.q * 100) / 100)} L/min</b> → pressão <b style={{ color: c.dentro ? C.verdeEscuro : C.vermelho }}>≈ {fmtN(Math.round(c.p * 10) / 10)} bar</b>
+                A <b>{fmtN(v)} km/h</b> ({fmtN(esp)} m entre bicos), para <b>{nPorArea(num(vazao))} L{porArea()}</b>: cada bico solta <b>{fmtN(Math.round(c.q * 100) / 100)} L/min</b> → pressão <b style={{ color: c.dentro ? C.verdeEscuro : C.vermelho }}>≈ {fmtN(Math.round(c.p * 10) / 10)} bar</b>
                 {c.dentro ? <span style={{ color: C.verdeEscuro }}> ✓ dentro da faixa ({c.faixa.pmin}–{c.faixa.pmax} bar)</span>
                   : <span style={{ color: C.vermelho }}> ✗ fora da faixa ({c.faixa.pmin}–{c.faixa.pmax} bar){c.sugestao ? ` — o tamanho certo seria ${c.sugestao.tam} (${c.sugestao.cor}), a ≈ ${fmtN(Math.round(c.sugestao.p * 10) / 10)} bar` : ""}</span>}
               </div>
@@ -36758,14 +36930,14 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
           <span><b>Fechar cada talhão separado</b> (tanque parcial em cada um). Desmarcado: aplicação contínua — a calda que sobra no tanque segue para o próximo talhão e só a última área tem tanque parcial.</span>
         </label>
       )}
-      <label>Talhões para aplicar ({talhoesSel.length} selecionados{areaSel > 0 ? ` · ${fmtN(areaSel)} ha` : ""})</label>
+      <label>Talhões para aplicar ({talhoesSel.length} selecionados{areaSel > 0 ? ` · ${fmtArea(areaSel)}` : ""})</label>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {talhoes.map((t) => (
           <button key={t.id} disabled={travado || (temExecucao && !!(ini.execucoes || {})[t.id] && !!sel[t.id])} onClick={() => setSel({ ...sel, [t.id]: !sel[t.id] })} style={{
             padding: "8px 12px", borderRadius: 20, fontSize: 13, fontWeight: 800,
             border: sel[t.id] ? `2px solid ${C.verde}` : `1.5px solid ${C.borda}`,
             background: sel[t.id] ? C.verdeBg : "#fff", color: sel[t.id] ? C.verdeEscuro : C.cinza,
-          }}>{sel[t.id] ? "✓ " : ""}{t.nome} · {t.areaHa} ha</button>
+          }}>{sel[t.id] ? "✓ " : ""}{t.nome} · {fmtArea(t.areaHa)}</button>
         ))}
         {talhoes.length === 0 && <div style={{ fontSize: 13, color: C.cinza }}>Cadastre talhões em "Dados da fazenda" primeiro.</div>}
       </div>
@@ -36799,16 +36971,16 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   value={areasParciais[t.id] !== undefined ? areasParciais[t.id] : String(t.areaCheia || "")}
                   onChange={(e) => setAreasParciais({ ...areasParciais, [t.id]: e.target.value })} />
                 <span style={{ fontSize: 12, color: C.cinza, width: 78, flex: "none" }}>
-                  de {fmtN(t.areaCheia)} ha
+                  de {fmtArea(t.areaCheia)}
                 </span>
               </div>
               {/* semeadura: o talhão já tem uma parte plantada — sugere fechar o que falta */}
               {mod.usaSemeadura && faltaFechar(t) != null && !travado && (
                 <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap", alignItems: "center" }}>
-                  <span style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700 }}>🌱 já semeado {fmtN(semeadoAntes(t.id).ha)} ha{semeadoAntes(t.id).variedades.length ? ` (${semeadoAntes(t.id).variedades.join(", ")})` : ""}</span>
+                  <span style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700 }}>🌱 já semeado {fmtArea(semeadoAntes(t.id).ha)}{semeadoAntes(t.id).variedades.length ? ` (${semeadoAntes(t.id).variedades.join(", ")})` : ""}</span>
                   <button onClick={() => setAreasParciais({ ...areasParciais, [t.id]: String(faltaFechar(t)) })}
                     style={{ background: num(areasParciais[t.id]) === faltaFechar(t) ? C.navy : C.verdeBg, color: num(areasParciais[t.id]) === faltaFechar(t) ? "#fff" : C.verdeEscuro, border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 800 }}>
-                    faltam {fmtN(faltaFechar(t))} ha para fechar
+                    faltam {fmtArea(faltaFechar(t))} para fechar
                   </button>
                 </div>
               )}
@@ -36818,7 +36990,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   {pl.map((p) => { const ativo = partesAlvo[t.id] === p.nome; return (
                     <button key={p.id} onClick={() => { setPartesAlvo({ ...partesAlvo, [t.id]: p.nome }); setAreasParciais({ ...areasParciais, [t.id]: String(p.areaHa) }); }}
                       style={{ background: ativo ? C.navy : C.verdeBg, color: ativo ? "#fff" : C.verdeEscuro, border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 800 }}>
-                      só parte {p.nome} · {fmtN(p.areaHa)} ha{p.dae != null ? ` · ${p.dae} DAE` : ""}
+                      só parte {p.nome} · {fmtArea(p.areaHa)}{p.dae != null ? ` · ${p.dae} DAE` : ""}
                     </button>); })}
                   <button onClick={() => { const c = { ...areasParciais }; delete c[t.id]; setAreasParciais(c); const pa = { ...partesAlvo }; delete pa[t.id]; setPartesAlvo(pa); }}
                     style={{ background: "#fff", color: C.cinza, border: `1px solid ${C.borda}`, borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 700 }}>talhão inteiro</button>
@@ -36829,7 +37001,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   {t.partes.map((p, k) => (
                     <button key={k} onClick={() => setAreasParciais({ ...areasParciais, [t.id]: String(p.areaHa) })}
                       style={{ background: num(areasParciais[t.id]) === p.areaHa ? C.navy : C.verdeBg, color: num(areasParciais[t.id]) === p.areaHa ? "#fff" : C.verdeEscuro, border: "none", borderRadius: 8, padding: "5px 10px", fontSize: 12, fontWeight: 800 }}>
-                      só {ciclo === "Safrinha" ? (p.culturaSafrinha || `${p.cultura} (safrinha)`) : p.cultura} · {fmtN(p.areaHa)} ha
+                      só {ciclo === "Safrinha" ? (p.culturaSafrinha || `${p.cultura} (safrinha)`) : p.cultura} · {fmtArea(p.areaHa)}
                     </button>
                   ))}
                   <button onClick={() => { const c = { ...areasParciais }; delete c[t.id]; setAreasParciais(c); }}
@@ -36865,7 +37037,7 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
         return (
           <div style={{ background: "#fff", border: `1.5px solid ${C.verdeEscuro}`, borderRadius: 10, padding: "10px 12px", marginTop: 8, color: C.navyEscuro }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>{talhoesObj.length > 1 && botaoModo("talhao", "📍 Escolher o talhão de cada uma")}{botaoModo("cadeia", "➡ Uma depois da outra (até acabar)")}</div>
-            <div style={{ fontWeight: 900, fontSize: 13, color: C.navy }}>🌱 Variedades neste plantio{porTalhaoSemente ? "" : ", uma depois da outra"} <span style={{ fontWeight: 600, fontSize: 11.5, color: C.cinza }}>· {fmtN(areaSel)} ha · {fmtN(num(populacao) / 1000)} mil sementes/ha</span></div>
+            <div style={{ fontWeight: 900, fontSize: 13, color: C.navy }}>🌱 Variedades neste plantio{porTalhaoSemente ? "" : ", uma depois da outra"} <span style={{ fontWeight: 600, fontSize: 11.5, color: C.cinza }}>· {fmtArea(areaSel)} · {fmtN(num(populacao) / 1000)} mil sementes/ha</span></div>
             {nomes.map((nome, k) => {
               const v = cadeia[k] || {};
               const it = nome ? acharProduto(nome) : null;
@@ -36876,11 +37048,11 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                   {k === 0 ? <span style={{ flex: 1, minWidth: 120, fontWeight: 800 }}>{nome || "semente da receita"}</span> : (
                     <select value={nome} onChange={(e) => setVariedadesExtra(variedadesExtra.map((x, j) => (j === k - 1 ? { ...x, nome: e.target.value } : x)))} style={{ flex: 1, minWidth: 160, marginTop: 0 }}>
                       <option value="">— escolha a variedade no estoque —</option>
-                      {linhasDeSemente.filter((d) => chaveProduto(d.produto) === chaveProduto(nome) || !usados.has(chaveProduto(d.produto))).map((d) => <option key={d.produto + d.ciclo} value={d.produto}>{d.produto} · saldo {fmtN(saldoDe(d))} {d.base} · cobre {fmtN(cobreDe(d, popK))} ha</option>)}
+                      {linhasDeSemente.filter((d) => chaveProduto(d.produto) === chaveProduto(nome) || !usados.has(chaveProduto(d.produto))).map((d) => <option key={d.produto + d.ciclo} value={d.produto}>{d.produto} · saldo {fmtN(saldoDe(d))} {d.base} · cobre {fmtArea(cobreDe(d, popK))}</option>)}
                     </select>
                   )}
-                  {k > 0 && <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}><input type="number" inputMode="numeric" value={(variedadesExtra[k - 1] || {}).populacao || ""} onChange={(e) => setVariedadesExtra(variedadesExtra.map((x, j) => (j === k - 1 ? { ...x, populacao: e.target.value } : x)))} placeholder={String(num(populacao))} title="população desta variedade" style={{ width: 92, marginTop: 0, textAlign: "center" }} />sementes/ha</span>}
-                  <span style={{ flex: "none", fontSize: 12.5 }}>{nome && v.nome ? <>{k > 0 && popK !== num(populacao) ? <span style={{ color: C.cinza }}>{fmtN(popK / 1000)} mil/ha · </span> : null}saldo <b>{fmtN(it ? saldoDe(it) : 0)} {it ? it.base : ""}</b>{porTalhaoSemente ? <> · cobre {fmtN(v.cobre)} ha · talhões <b style={{ color: C.navy }}>{fmtN(v.areaHa)} ha</b></> : <> → <b style={{ color: C.navy }}>{fmtN(v.areaHa)} ha</b></>}{v.falta > 0 ? <span style={{ color: C.vermelho, fontWeight: 800 }}> · faltam {fmtN(v.falta)} {v.unidade}</span> : null}</> : null}</span>
+                  {k > 0 && <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}><CampoPorArea value={(variedadesExtra[k - 1] || {}).populacao || ""} onValor={(v) => setVariedadesExtra(variedadesExtra.map((x, j) => (j === k - 1 ? { ...x, populacao: v } : x)))} placeholder={String(Math.round(porHaParaUnid(populacao)))} title="população desta variedade" style={{ width: 92, marginTop: 0, textAlign: "center" }} />sementes{porArea()}</span>}
+                  <span style={{ flex: "none", fontSize: 12.5 }}>{nome && v.nome ? <>{k > 0 && popK !== num(populacao) ? <span style={{ color: C.cinza }}>{nPorArea(popK / 1000)} mil{porArea()} · </span> : null}saldo <b>{fmtN(it ? saldoDe(it) : 0)} {it ? it.base : ""}</b>{porTalhaoSemente ? <> · cobre {fmtArea(v.cobre)} · talhões <b style={{ color: C.navy }}>{fmtArea(v.areaHa)}</b></> : <> → <b style={{ color: C.navy }}>{fmtArea(v.areaHa)}</b></>}{v.falta > 0 ? <span style={{ color: C.vermelho, fontWeight: 800 }}> · faltam {fmtN(v.falta)} {v.unidade}</span> : null}</> : null}</span>
                   {k > 0 && <button onClick={() => setVariedadesExtra(variedadesExtra.filter((x, j) => j !== k - 1))} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 14, fontWeight: 800, padding: "0 4px" }}>✕</button>}
                 </div>
               );
@@ -36890,14 +37062,14 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                 <div style={{ fontWeight: 900, fontSize: 13, color: C.navy, marginBottom: 4 }}>📍 Qual variedade vai em cada talhão</div>
                 {talhoesObj.map((tt) => (
                   <div key={tt.id} style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 6, fontSize: 13 }}>
-                    <b style={{ flex: 1, minWidth: 110 }}>{tt.nome} <span style={{ fontWeight: 600, color: C.cinza, fontSize: 12 }}>{fmtN(tt.areaHa)} ha</span></b>
+                    <b style={{ flex: 1, minWidth: 110 }}>{tt.nome} <span style={{ fontWeight: 600, color: C.cinza, fontSize: 12 }}>{fmtArea(tt.areaHa)}</span></b>
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{nomesOk.map((n) => { const on = chaveProduto(variedadeDoTalhao(tt.id)) === chaveProduto(n); return <button key={n} onClick={() => setTalhaoVariedade({ ...talhaoVariedade, [tt.id]: n })} style={{ background: on ? C.navy : "#fff", color: on ? "#fff" : C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, padding: "7px 10px", fontWeight: 800, fontSize: 12.5 }}>{on ? "✓ " : ""}{n}</button>; })}</div>
                   </div>
                 ))}
               </div>
             )}
             <div style={{ fontSize: 12.5, fontWeight: 800, marginTop: 8, color: fecha ? C.verdeEscuro : "#7A5C00" }}>
-              {porTalhaoSemente ? (fecha ? "✓ O saldo de cada variedade cobre os talhões dela." : (nomesOk.length < nomes.length ? "Escolha a variedade — " : "⚠ Alguma variedade não tem saldo para os talhões dela (veja acima) — ")) : fecha ? `✓ Fecha os ${fmtN(areaSel)} ha do plantio.` : (ult && ult.nome && ult.falta > 0 ? `⚠ Ainda falta semente para ${fmtN(Math.round((ult.falta / (ult.dose || 1)) * 100) / 100)} ha — ` : "Escolha a variedade — ")}
+              {porTalhaoSemente ? (fecha ? "✓ O saldo de cada variedade cobre os talhões dela." : (nomesOk.length < nomes.length ? "Escolha a variedade — " : "⚠ Alguma variedade não tem saldo para os talhões dela (veja acima) — ")) : fecha ? `✓ Fecha os ${fmtArea(areaSel)} do plantio.` : (ult && ult.nome && ult.falta > 0 ? `⚠ Ainda falta semente para ${fmtArea(Math.round((ult.falta / (ult.dose || 1)) * 100) / 100)} — ` : "Escolha a variedade — ")}
               {!fecha && <button onClick={() => setVariedadesExtra([...variedadesExtra, { nome: "", populacao: "" }])} style={{ background: C.verdeBg, color: C.verdeEscuro, border: "none", borderRadius: 8, padding: "5px 10px", fontWeight: 800, fontSize: 12 }}>+ outra variedade</button>}
             </div>
             <div style={{ fontSize: 11, color: C.cinza, marginTop: 4 }}>{porTalhaoSemente ? "Cada talhão planta a variedade escolhida (sem escolha = a da receita). O estoque baixa de cada variedade pelos talhões dela, e Dados da lavoura já sai com a variedade certa." : "Cada variedade cobre os hectares que o saldo dela dá na população dela (vazio = a da receita); a última fecha o que sobrar. O estoque baixa de cada uma pela área dela."}</div>
@@ -36942,19 +37114,19 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
                 {continuando.nome && (
                   <div style={{ fontSize: 12.5, marginTop: 6, fontWeight: 700, color: mesmoAtivo ? C.verdeEscuro : C.amarelo }}>
                     {mesmoAtivo
-                      ? (cA && cB && cA !== cB ? `Mesmo ativo (${nomeDoAtivo(ativoA)}), concentração diferente: ${fmtN(cA)} → ${fmtN(cB)}. Dose equivalente sugerida: ${fmtN(num(continuando.dose))} ${continuando.unidade}/ha.`
+                      ? (cA && cB && cA !== cB ? `Mesmo ativo (${nomeDoAtivo(ativoA)}), concentração diferente: ${fmtN(cA)} → ${fmtN(cB)}. Dose equivalente sugerida: ${doseTxt(num(continuando.dose), continuando.unidade)}.`
                         : cA && cB ? "Mesmo ativo e mesma concentração: só muda o nome comercial — mesma dose."
                         : `Mesmo ativo (${nomeDoAtivo(ativoA)}); não sei a concentração dos dois — confirme a dose.`)
                       : (ativoA || ativoB ? "⚠ Ativo diferente do produto que vai acabar — confira se a troca está certa e informe a dose." : "Não sei o ativo destes produtos — confirme a dose.")}
                   </div>
                 )}
                 <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
-                  <input type="number" inputMode="decimal" style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={continuando.dose} onChange={(e) => setContinuando({ ...continuando, dose: e.target.value })} placeholder="dose/ha de B" />
+                  <CampoPorArea style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={continuando.dose} onValor={(v) => setContinuando({ ...continuando, dose: v })} placeholder={`dose${porArea()} de B`} />
                   <select style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={continuando.unidade} onChange={(e) => setContinuando({ ...continuando, unidade: e.target.value })}>{(itB ? unidadesDaBase(itB.base) : ["L", "mL", "kg", "g", "dose"]).map((u) => <option key={u}>{u}</option>)}</select>
                 </div>
                 {previa.length > 1 && num(continuando.dose) > 0 && (
                   <div style={{ fontSize: 12.5, color: C.navyEscuro, marginTop: 6, background: C.fundo, borderRadius: 8, padding: "6px 10px" }}>
-                    {previa.map((f, k) => <div key={k}><b>{k + 1}ª fase:</b> {f.rotulo} — {fmtN(f.area)} ha{f.tanques ? ` (${f.tanques} tanque${f.tanques > 1 ? "s" : ""} cheio${f.tanques > 1 ? "s" : ""})` : ""}</div>)}
+                    {previa.map((f, k) => <div key={k}><b>{k + 1}ª fase:</b> {f.rotulo} — {fmtArea(f.area)}{f.tanques ? ` (${f.tanques} tanque${f.tanques > 1 ? "s" : ""} cheio${f.tanques > 1 ? "s" : ""})` : ""}</div>)}
                     {!(num(vazao) > 0 && num(capacidadeTanque) > 0) && <div style={{ color: C.amarelo, fontWeight: 700 }}>Informe a vazão e o tanque para a divisão em tanques cheios.</div>}
                   </div>
                 )}
@@ -36973,16 +37145,16 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
             const sobraNovo = itemNovo ? saldoDe(itemNovo) : 0;
             return (
               <div style={{ background: "#fff", border: `1.5px solid ${C.navy}`, borderRadius: 10, padding: "10px 12px", marginTop: 8, color: C.navyEscuro }}>
-                <div style={{ fontWeight: 800, fontSize: 13 }}>No lugar de <b>{alvo.nome}</b> ({fmtN(num(doseDe(alvo)))} {alvo.unidade}/ha), usar:</div>
+                <div style={{ fontWeight: 800, fontSize: 13 }}>No lugar de <b>{alvo.nome}</b> ({doseTxt(num(doseDe(alvo)), alvo.unidade)}), usar:</div>
                 <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
                   <EscolherComBusca style={{ flex: 2, minWidth: 0, marginTop: 0 }} valor={substituindo.nome} titulo="Trocar por" vazio="— produto do estoque —" onEscolher={(v) => { const it = acharProduto(v); const u = it ? unidadesDaBase(it.base) : ["L"]; setSubstituindo({ ...substituindo, nome: v, unidade: u.includes(substituindo.unidade) ? substituindo.unidade : u[0] }); }}
                     grupos={porCategoria(disponiveis.filter((d) => d.produto !== alvo.nome), (d) => d.categoria).map(([cat, itens]) => [cat, itens.map((d) => ({ valor: d.produto, rotulo: `${d.produto} · saldo ${fmtN(saldoDe(d))} ${d.base}` }))])} />
-                  <input type="number" inputMode="decimal" style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={substituindo.dose} onChange={(e) => setSubstituindo({ ...substituindo, dose: e.target.value })} placeholder="dose/ha" />
+                  <CampoPorArea style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={substituindo.dose} onValor={(v) => setSubstituindo({ ...substituindo, dose: v })} placeholder={`dose${porArea()}`} />
                   <select style={{ flex: 1, minWidth: 0, marginTop: 0 }} value={substituindo.unidade} onChange={(e) => setSubstituindo({ ...substituindo, unidade: e.target.value })}>{unsNovo.map((u) => <option key={u}>{u}</option>)}</select>
                 </div>
                 {itemNovo && num(substituindo.dose) > 0 && (
                   <div style={{ fontSize: 12, marginTop: 4, color: precisaNovo > sobraNovo ? C.vermelho : C.verdeEscuro, fontWeight: 700 }}>
-                    Precisa de {fmtN(precisaNovo)} {itemNovo.base} para {fmtN(areaSel)} ha · saldo {fmtN(sobraNovo)} {itemNovo.base}{precisaNovo > sobraNovo ? " — também não cobre a área toda" : " ✓ cobre"}
+                    Precisa de {fmtN(precisaNovo)} {itemNovo.base} para {fmtArea(areaSel)} · saldo {fmtN(sobraNovo)} {itemNovo.base}{precisaNovo > sobraNovo ? " — também não cobre a área toda" : " ✓ cobre"}
                   </div>
                 )}
                 {alvo.nome && substituindo.nome && num(substituindo.dose) > 0 && num(doseDe(alvo)) !== num(substituindo.dose) && <div style={{ fontSize: 12, color: C.cinza, marginTop: 2 }}>Dose diferente: a tabela do tanque e as quantidades por tanque recalculam com a dose nova.</div>}
@@ -37463,7 +37635,7 @@ function MedidorAreaGps({ titulo, onFechar, onUsar, kml, talhaoId }) {
         <button disabled={!pos} onClick={marcarAqui} style={{ flex: 1, padding: 13, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13, opacity: pos ? 1 : 0.5 }}>📍 Marcar canto aqui</button>
       </div>
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button disabled={pontos.length < 3} onClick={() => { parar(); onUsar(Math.round(ha * 100) / 100, pontos); }} style={{ flex: 2, padding: 13, background: pontos.length >= 3 ? C.ok : C.borda, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 15 }}>✓ Fechar e usar {fmtN(Math.round(ha * 100) / 100)} ha</button>
+        <button disabled={pontos.length < 3} onClick={() => { parar(); onUsar(Math.round(ha * 100) / 100, pontos); }} style={{ flex: 2, padding: 13, background: pontos.length >= 3 ? C.ok : C.borda, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 15 }}>✓ Fechar e usar {fmtArea(Math.round(ha * 100) / 100)}</button>
         <button onClick={() => setPontos([])} style={{ flex: 1, padding: 13, background: "#fff", color: C.vermelho, border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>recomeçar</button>
       </div>
       <div style={{ fontSize: 11, color: C.cinza, marginTop: 8 }}>A tela fica acesa enquanto mede. Precisão típica do celular: 5 a 15 m — numa área de 20 ha o erro fica em torno de 2 a 4%.</div>
@@ -37567,14 +37739,14 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
     const novos = [item];
     if (ultimoDia) novos.push({ id: idNovo(), tipo: "fechamento", cultura, talhaoId: t.id, data: fData, quem });
     onSalvar([...lista, ...novos]);
-    registrar("Colheita — área", `${cultura} · ${t.nome} · ${fmtN(ha)} ha${fContorno ? " (medida pelo GPS)" : ""}${ultimoDia ? " · último dia, talhão fechado" : ""}`);
+    registrar("Colheita — área", `${cultura} · ${t.nome} · ${fmtArea(ha)}${fContorno ? " (medida pelo GPS)" : ""}${ultimoDia ? " · último dia, talhão fechado" : ""}`);
     limparForm(); setFContorno(null); setFUltimoDia(false);
   }
   // fecha o talhão sem inventar hectares: a média fica pelo que foi colhido de verdade
   async function fecharTalhao(t, r) {
-    if (!await perguntaSimNao(`Fechar ${t.nome} com ${fmtN(r.areaColhida)} ha colhidos (cadastro: ${fmtN(r.areaTal)} ha)? A média por hectare fica pelos ${fmtN(r.areaColhida)} ha colhidos.`)) return;
+    if (!await perguntaSimNao(`Fechar ${t.nome} com ${fmtArea(r.areaColhida)} colhidos (cadastro: ${fmtArea(r.areaTal)})? A média por hectare fica pelos ${fmtArea(r.areaColhida)} colhidos.`)) return;
     onSalvar([...lista, { id: idNovo(), tipo: "fechamento", cultura, talhaoId: t.id, data: fData, quem }]);
-    registrar("Colheita — talhão fechado", `${cultura} · ${t.nome} · ${fmtN(r.areaColhida)} de ${fmtN(r.areaTal)} ha`);
+    registrar("Colheita — talhão fechado", `${cultura} · ${t.nome} · ${fmtN(r.areaColhida)} de ${fmtArea(r.areaTal)}`);
   }
   function darBaixa(carga) {
     const kg = emKg(fPesoBaixa, fUnidade) || num(carga.pesoKg);
@@ -37628,7 +37800,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
     if (v.acao === "area") {
       if (!(v.areaHa > 0)) { setMsgVoz("Não entendi os hectares — tente de novo."); setVozConfirma(null); return; }
       onSalvar([...lista, { id: idNovo(), tipo: "area", cultura, talhaoId: v.talhaoId, data: v.data, areaHa: v.areaHa, quem }]);
-      registrar("Colheita — área (voz)", `${cultura} · ${v.talhaoNome} · ${fmtN(v.areaHa)} ha`);
+      registrar("Colheita — área (voz)", `${cultura} · ${v.talhaoNome} · ${fmtArea(v.areaHa)}`);
     } else {
       if (!v.caminhao) { setMsgVoz("Não entendi o caminhão — fale a placa."); setVozConfirma(null); return; }
       onSalvar([...lista, { id: idNovo(), tipo: "carga", cultura, talhaoId: v.talhaoId, data: v.data, caminhao: v.caminhao, pesoKg: v.pesoKg || null, status: "transito", quem }]);
@@ -37781,7 +37953,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
           <div style={{ fontSize: 12, color: C.cinza }}>Entendi assim — confirma?</div>
           <div style={{ fontWeight: 800, color: C.navyEscuro, fontSize: 14, margin: "4px 0" }}>
             {vozConfirma.acao === "area"
-              ? <>🌾 Área colhida: <b>{fmtN(vozConfirma.areaHa)} ha</b> no <b>{vozConfirma.talhaoNome}</b> · {fmtD(vozConfirma.data)}</>
+              ? <>🌾 Área colhida: <b>{fmtArea(vozConfirma.areaHa)}</b> no <b>{vozConfirma.talhaoNome}</b> · {fmtD(vozConfirma.data)}</>
               : <>🚚 Carga do <b>{vozConfirma.caminhao || "?"}</b> no <b>{vozConfirma.talhaoNome}</b>{vozConfirma.pesoKg ? <> · <b>{fmtN(vozConfirma.pesoKg / U.kg)} {U.sigla}</b> ({fmtN(vozConfirma.pesoKg)} kg)</> : " · sem peso (baixa depois)"} · {fmtD(vozConfirma.data)}</>}
           </div>
           <div style={{ display: "flex", gap: 6 }}>
@@ -37801,7 +37973,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
         <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px" }}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>ÁREA COLHIDA</div>
           <div style={{ fontSize: 20, fontWeight: 900, color: C.navy }}>{geral.pct.toFixed(0)}%</div>
-          <div style={{ fontSize: 11, color: C.cinza }}>{fmtN(geral.area)} de {fmtN(geral.areaTotal)} ha{geral.media != null ? ` · média ${geral.media.toFixed(1)} ${U.sigla}/ha` : ""}</div>
+          <div style={{ fontSize: 11, color: C.cinza }}>{fmtN(Math.round(haParaUnid(geral.area) * 100) / 100)} de {fmtArea(geral.areaTotal)}{geral.media != null ? ` · média ${nPorArea(geral.media, 1)} ${U.sigla}${porArea()}` : ""}</div>
         </div>
         <div style={{ background: geral.naEstrada ? "#FFF7E0" : "#fff", border: `1.5px solid ${geral.naEstrada ? "#E4C860" : C.borda}`, borderRadius: 12, padding: "10px 12px" }}>
           <div style={{ fontSize: 11, color: C.cinza, fontWeight: 800 }}>🚚 NA ESTRADA</div>
@@ -37867,18 +38039,18 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
               style={{ width: "100%", background: "transparent", border: "none", textAlign: "left", padding: "12px 14px", cursor: "pointer" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span style={{ fontWeight: 900, fontSize: 15, color: C.navy }}>
-                  {t.nome} <span style={{ color: C.cinza, fontWeight: 600, fontSize: 12 }}>· {fmtN(num(t.areaHa))} ha</span>
+                  {t.nome} <span style={{ color: C.cinza, fontWeight: 600, fontSize: 12 }}>· {fmtArea(num(t.areaHa))}</span>
                 </span>
                 <span style={{ fontWeight: 800, fontSize: 13, color: r.fechado ? C.verdeEscuro : C.navyEscuro }}>
-                  {r.fechado ? `✓ FECHADO · ${r.media != null ? r.media.toFixed(1) : "—"} ${U.sigla}/ha` : `${fmtN(r.sacas)} ${U.sigla}`}
+                  {r.fechado ? `✓ FECHADO · ${r.media != null ? nPorArea(r.media, 1) : "—"} ${U.sigla}${porArea()}` : `${fmtN(r.sacas)} ${U.sigla}`}
                 </span>
               </div>
               <div style={{ background: C.fundo, borderRadius: 8, height: 10, marginTop: 8, overflow: "hidden" }}>
                 <div style={{ width: `${pct}%`, height: "100%", background: r.fechado ? C.verde : C.verdeClaro || "#8BC34A" }}></div>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: C.cinza, marginTop: 4 }}>
-                <span>colhido {fmtN(r.areaColhida)} de {fmtN(r.areaTal)} ha <b style={{ color: r.fechado ? C.verdeEscuro : C.navyEscuro }}>({pct.toFixed(0)}%)</b></span>
-                <span>{r.cargas.length} carga{r.cargas.length === 1 ? "" : "s"}{r.naEstrada ? ` · 🚚 ${r.naEstrada} na estrada` : ""}{!r.fechado && r.media != null ? ` · parcial ${r.media.toFixed(1)} ${U.sigla}/ha` : ""}</span>
+                <span>colhido {fmtN(r.areaColhida)} de {fmtArea(r.areaTal)} <b style={{ color: r.fechado ? C.verdeEscuro : C.navyEscuro }}>({pct.toFixed(0)}%)</b></span>
+                <span>{r.cargas.length} carga{r.cargas.length === 1 ? "" : "s"}{r.naEstrada ? ` · 🚚 ${r.naEstrada} na estrada` : ""}{!r.fechado && r.media != null ? ` · parcial ${nPorArea(r.media, 1)} ${U.sigla}${porArea()}` : ""}</span>
               </div>
             </button>
 
@@ -37893,12 +38065,12 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
                 </div>
                 {!r.fechado && r.areaColhida > 0 && r.areaTal > r.areaColhida && (
                   <div style={{ fontSize: 12.5, color: "#7A5C00", background: "#FFF7E0", borderRadius: 8, padding: "6px 10px", marginBottom: 8, fontWeight: 700 }}>
-                    {r.areaColhida >= r.areaTal * 0.9 ? `Faltam ${fmtN(r.areaTal - r.areaColhida)} ha pelo cadastro. Se a colheitadeira já terminou, pode fechar o talhão — a média fica pelos hectares colhidos.` : `Colhido ${fmtN(r.areaColhida)} de ${fmtN(r.areaTal)} ha. No último dia, marque "último dia" ao lançar a área, ou toque em Fechar talhão.`}
+                    {r.areaColhida >= r.areaTal * 0.9 ? `Faltam ${fmtArea(r.areaTal - r.areaColhida)} pelo cadastro. Se a colheitadeira já terminou, pode fechar o talhão — a média fica pelos hectares colhidos.` : `Colhido ${fmtN(r.areaColhida)} de ${fmtArea(r.areaTal)}. No último dia, marque "último dia" ao lançar a área, ou toque em Fechar talhão.`}
                   </div>
                 )}
                 {r.fechamento && r.areaTal > r.areaColhida + 0.01 && (
                   <div style={{ fontSize: 12.5, color: C.verdeEscuro, background: C.verdeBg, borderRadius: 8, padding: "6px 10px", marginBottom: 8, fontWeight: 700 }}>
-                    ✓ Talhão fechado em {fmtD(r.fechamento.data)} com {fmtN(r.areaColhida)} ha colhidos (cadastro: {fmtN(r.areaTal)} ha). A média usa os hectares colhidos.
+                    ✓ Talhão fechado em {fmtD(r.fechamento.data)} com {fmtArea(r.areaColhida)} colhidos (cadastro: {fmtArea(r.areaTal)}). A média usa os hectares colhidos.
                   </div>
                 )}
 
@@ -37935,7 +38107,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
                     <div style={{ display: "flex", gap: 8 }}>
                       <div style={{ flex: 1 }}>
                         <label style={{ marginTop: 0 }}>Hectares colhidos</label>
-                        <input value={fArea} onChange={(e) => setFArea(e.target.value)} inputMode="decimal" placeholder={`de ${fmtN(r.areaTal - r.areaColhida)} ha restantes`} />
+                        <input value={fArea} onChange={(e) => setFArea(e.target.value)} inputMode="decimal" placeholder={`de ${fmtArea(r.areaTal - r.areaColhida)} restantes`} />
                       </div>
                       <div style={{ flex: 1 }}>
                         <label style={{ marginTop: 0 }}>Data</label>
@@ -37943,10 +38115,10 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
                       </div>
                     </div>
                     <button onClick={() => setMedindo(t.id)} style={{ ...btClaro, width: "100%", marginTop: 8, background: C.verdeBg, color: C.verdeEscuro, borderColor: C.verde }}>📍 Medir a área colhida pelo GPS (contornar a parte colhida)</button>
-                    {fContorno && <div style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700, marginTop: 4 }}>✓ {fmtN(num(fArea))} ha medidos pelo GPS ({fContorno.length} pontos) — confira e lance.</div>}
+                    {fContorno && <div style={{ fontSize: 12, color: C.verdeEscuro, fontWeight: 700, marginTop: 4 }}>✓ {fmtArea(num(fArea))} medidos pelo GPS ({fContorno.length} pontos) — confira e lance.</div>}
                     <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontWeight: 700, color: "#7A5C00", background: "#FFF7E0", borderRadius: 8, padding: "7px 10px", cursor: "pointer" }}>
                       <input type="checkbox" checked={fUltimoDia} onChange={(e) => setFUltimoDia(e.target.checked)} style={{ width: 18, height: 18, margin: 0 }} />
-                      <span>Último dia: fecha o talhão mesmo que não bata os {fmtN(r.areaTal)} ha do cadastro</span>
+                      <span>Último dia: fecha o talhão mesmo que não bata os {fmtArea(r.areaTal)} do cadastro</span>
                     </label>
                     <button onClick={() => lancarArea(t, fArea, fUltimoDia)} style={{ ...bt, width: "100%", marginTop: 8 }}>✓ Lançar área{fUltimoDia ? " e fechar o talhão" : ""}</button>
                   </div>
@@ -37976,7 +38148,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
                             : <span style={{ color: "#7A5C00", fontWeight: 800 }}> · na estrada</span>}
                         </span>
                       ) : (
-                        <span>🌾 Área colhida: <b>{fmtN(num(l.areaHa))} ha</b></span>
+                        <span>🌾 Área colhida: <b>{fmtArea(num(l.areaHa))}</b></span>
                       )}
                       <div style={{ fontSize: 11, color: C.cinza }}>{fmtD(l.data)}{l.quem ? ` · ${l.quem}` : ""}{l.dataBaixa ? ` · baixa ${fmtD(l.dataBaixa)}` : ""}</div>
                       {(l.umidadePct != null || num(l.descUmidadeKg) > 0 || num(l.descImpurezaKg) > 0) && (
@@ -39535,12 +39707,12 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
     <Modal titulo={continuarDe ? "Continuar o plantio" : "Registrar o plantio"} onFechar={onFechar}>
       <div style={{ fontSize: 14, color: C.cinza }}>{nomeTalhao} — {aplicacao.tipo}{aplicacao.dataRecomendada ? ` · recomendado para ${fmtD(aplicacao.dataRecomendada)}${aplicacao.plantioAte ? ` a ${fmtD(aplicacao.plantioAte)}` : ""}` : ""}</div>
       <div style={{ fontSize: 13, background: C.verdeBg, padding: 10, borderRadius: 10, marginTop: 6 }}>
-        {(aplicacao.produtos || []).map((p) => `${p.nome} ${fmtN(num(p.dose))} ${p.unidade}/ha`).join(" + ")}
+        {(aplicacao.produtos || []).map((p) => `${p.nome} ${doseTxt(num(p.dose), p.unidade)}`).join(" + ")}
       </div>
       {continuarDe && (
         <div style={{ fontSize: 12.5, background: C.fundo, borderRadius: 10, padding: "8px 10px", marginTop: 6 }}>
-          <b>Já plantado: {fmtN(jaPlantado)} de {fmtN(areaHa)} ha</b> · faltam {fmtN(restante)} ha
-          {(continuarDe.etapas || []).map((e, i) => <div key={i} style={{ color: C.navyEscuro }}>{i + 1}ª etapa: {fmtD(e.inicio)}{e.fim && e.fim !== e.inicio ? ` a ${fmtD(e.fim)}` : ""} · {fmtN(num(e.areaHa))} ha · {e.variedade || "variedade?"}</div>)}
+          <b>Já plantado: {fmtN(jaPlantado)} de {fmtArea(areaHa)}</b> · faltam {fmtArea(restante)}
+          {(continuarDe.etapas || []).map((e, i) => <div key={i} style={{ color: C.navyEscuro }}>{i + 1}ª etapa: {fmtD(e.inicio)}{e.fim && e.fim !== e.inicio ? ` a ${fmtD(e.fim)}` : ""} · {fmtArea(num(e.areaHa))} · {e.variedade || "variedade?"}</div>)}
         </div>
       )}
       <label>Quem plantou</label>
@@ -39550,13 +39722,13 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
         <div style={{ flex: 1 }}><label>Fim do plantio</label><input type="date" value={fim} min={inicio} onChange={(e) => setFim(e.target.value)} /></div>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <div style={{ flex: 1 }}><label>Área plantada nesta etapa (ha)</label><input type="number" inputMode="decimal" value={areaEtapa} onChange={(e) => setAreaEtapa(e.target.value)} placeholder={fmtN(restante)} /></div>
+        <div style={{ flex: 1 }}><label>Área plantada nesta etapa ({siglaArea()})</label><CampoPorArea area value={areaEtapa} onValor={(v) => setAreaEtapa(v)} placeholder={fmtN(Math.round(haParaUnid(restante) * 100) / 100)} /></div>
         <div style={{ flex: 1.3 }}><label>Variedade plantada</label><input list="variedades-plantio" value={variedade} onChange={(e) => setVariedade(e.target.value)} placeholder={variedadePadrao || "variedade"} />
           <datalist id="variedades-plantio">{[...new Set([variedadePadrao, ...(variedades || [])].filter(Boolean))].map((v) => <option key={v} value={v} />)}</datalist></div>
       </div>
       {variedadePadrao && variedade && chaveProduto(variedade) !== chaveProduto(variedadePadrao) && <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 2 }}>Variedade diferente da receita ({variedadePadrao}): a semente sai do estoque de {variedade}.</div>}
       <div style={{ fontSize: 12.5, marginTop: 6, padding: "8px 10px", borderRadius: 10, background: fechaSozinho ? C.okBg : C.amareloBg, color: fechaSozinho ? C.verdeEscuro : "#7A5C00", fontWeight: 700 }}>
-        {fechaSozinho ? `✓ Com esta etapa o talhão fecha: ${fmtN(somaDepois)} de ${fmtN(areaHa)} ha.` : `Com esta etapa: ${fmtN(somaDepois)} de ${fmtN(areaHa)} ha. Faltam ${fmtN(Math.round((num(areaHa) - somaDepois) * 100) / 100)} ha — o talhão fica EM ABERTO para continuar quando der (nova etapa, mesma variedade ou outra).`}
+        {fechaSozinho ? `✓ Com esta etapa o talhão fecha: ${fmtN(somaDepois)} de ${fmtArea(areaHa)}.` : `Com esta etapa: ${fmtN(somaDepois)} de ${fmtArea(areaHa)}. Faltam ${fmtArea(Math.round((num(areaHa) - somaDepois) * 100) / 100)} — o talhão fica EM ABERTO para continuar quando der (nova etapa, mesma variedade ou outra).`}
       </div>
       {!fechaSozinho && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontWeight: 700, color: C.navyEscuro, cursor: "pointer" }}>
@@ -39566,7 +39738,7 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
       )}
       <div style={{ marginTop: 12, border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
         <div style={{ fontWeight: 900, fontSize: 14, color: C.navy }}>Quanto gastou de verdade nesta etapa</div>
-        <div style={{ fontSize: 12, color: C.cinza, marginTop: 2, marginBottom: 6 }}>Já vem com a conta da receita para {fmtN(num(areaEtapa) || 0)} ha. Gastou diferente? Corrija — é este número que baixa no estoque.
+        <div style={{ fontSize: 12, color: C.cinza, marginTop: 2, marginBottom: 6 }}>Já vem com a conta da receita para {fmtArea(num(areaEtapa) || 0)}. Gastou diferente? Corrija — é este número que baixa no estoque.
           {mexeuNoGasto && <> <button onClick={() => setGastoEditado({})} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12, padding: 0, textDecoration: "underline" }}>voltar para a conta da receita</button></>}</div>
         {gastoEtapa.map((g, i) => { const d = dicaLote(g.nome); return (
           <div key={i} style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6 }}>
@@ -39595,14 +39767,14 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
     <Modal titulo="Confirmar execução" onFechar={onFechar}>
       <div style={{ fontSize: 14, color: C.cinza }}>{nomeTalhao} — {aplicacao.tipo}</div>
       <div style={{ fontSize: 13, background: C.verdeBg, padding: 10, borderRadius: 10, marginTop: 6 }}>
-        {(aplicacao.produtos || []).map((p) => `${p.nome} ${fmtN(num(p.dose))} ${p.unidade}/ha`).join(" + ")}
+        {(aplicacao.produtos || []).map((p) => `${p.nome} ${doseTxt(num(p.dose), p.unidade)}`).join(" + ")}
       </div>
       <label>Quem aplicou</label>
       <input value={operador} onChange={(e) => setOperador(e.target.value)} placeholder="Nome do operador" />
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}>
-          <label>Área feita (ha)</label>
-          <input type="number" inputMode="decimal" value={areaExec} onChange={(e) => mudarArea(e.target.value)} placeholder={fmtN(areaHa || 0)} />
+          <label>Área feita ({siglaArea()})</label>
+          <CampoPorArea area value={areaExec} onValor={(v) => mudarArea(v)} placeholder={fmtN(Math.round(haParaUnid(areaHa || 0) * 100) / 100)} />
         </div>
         <div style={{ flex: 1 }}>
           <label>Dia da execução</label>
@@ -39610,8 +39782,8 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
         </div>
       </div>
       <div style={{ fontSize: 12, color: C.cinza, marginTop: 2 }}>
-        O talhão tem {fmtN(areaHa || 0)} ha. Plantou ou aplicou só uma parte? Corrija a área — o estoque, o custo e os relatórios usam o que foi feito de verdade.
-        {num(areaExec) > 0 && num(areaExec) < num(areaHa) - 0.01 ? ` Ficam ${fmtN(num(areaHa) - num(areaExec))} ha para depois.` : ""}
+        O talhão tem {fmtArea(areaHa || 0)}. Plantou ou aplicou só uma parte? Corrija a área — o estoque, o custo e os relatórios usam o que foi feito de verdade.
+        {num(areaExec) > 0 && num(areaExec) < num(areaHa) - 0.01 ? ` Ficam ${fmtArea(num(areaHa) - num(areaExec))} para depois.` : ""}
       </div>
 
       <div style={{ marginTop: 14, border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
@@ -39619,7 +39791,7 @@ function ModalExecucao({ aplicacao, nomeTalhao, areaHa, usuario, onFechar, onSal
         {(
           <div style={{ marginTop: 4 }}>
             <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>
-              Já vem com a conta da receita ({fmtN(areaUsada)} ha × a dose). Gastou diferente? Corrija o que realmente saiu do depósito — é este número que baixa no estoque.
+              Já vem com a conta da receita ({fmtArea(areaUsada)} × a dose). Gastou diferente? Corrija o que realmente saiu do depósito — é este número que baixa no estoque.
               {informarReal && <> <button onClick={() => { setInformarReal(false); setReais(calcReais(areaUsada)); }} style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12, padding: 0, textDecoration: "underline" }}>voltar para a conta da receita</button></>}
             </div>
             {reais.map((r, i) => (
