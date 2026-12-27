@@ -5043,6 +5043,7 @@ function HomeConsultoria({ fazendas, grupos, naNuvem, usuario, onAbrir, onAbrirS
   const [verGeral, setVerGeral] = useState(null);            // grupo aberto na visão Geral (custos/estoque)
   const [verPanorama, setVerPanorama] = useState(null);      // grupo aberto no Panorama (lavoura/chuva/pendências)
   const [verFinDono, setVerFinDono] = useState(false);       // 💼 financeiro do dono da plataforma
+  const [verUso, setVerUso] = useState(false);               // 📊 uso do app por fazenda (administrador)
   const [nomeNovo, setNomeNovo] = useState("");
   const lista = fazendas.filter((f) => (f.nome + " " + f.produtor).toLowerCase().includes(busca.toLowerCase()));
   const nomeGrupo = (id) => { const g = (grupos || []).find((x) => x.id === id); return g ? g.nome : null; };
@@ -5059,6 +5060,13 @@ function HomeConsultoria({ fazendas, grupos, naNuvem, usuario, onAbrir, onAbrirS
     return (
       <div style={{ maxWidth: 720, margin: "0 auto", padding: 16 }}>
         <SecaoFinanceiroDono usuario={usuario} fazendas={fazendas} naNuvem={naNuvem} onFechar={() => setVerFinDono(false)} />
+      </div>
+    );
+  }
+  if (verUso && naNuvem && ehAdminPerfil(usuario)) {
+    return (
+      <div style={{ maxWidth: 720, margin: "0 auto", padding: 16 }}>
+        <RelatorioUso fazendas={fazendas} onFechar={() => setVerUso(false)} />
       </div>
     );
   }
@@ -5093,6 +5101,11 @@ function HomeConsultoria({ fazendas, grupos, naNuvem, usuario, onAbrir, onAbrirS
       {ehDonoPlataforma(usuario) && (
         <button onClick={() => setVerFinDono(true)} style={{ width: "100%", padding: 13, marginTop: 10, background: "#FFF8E6", color: "#6B4E00", border: "1.5px solid #E4C860", borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left" }}>
           💼 Financeiro do dono <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· {MARCA_VENDA ? "assinaturas a receber, recebidas e contas a pagar" : "quanto cada fazenda paga por mês, recebidos e contas a pagar"} — só você vê</span> ›
+        </button>
+      )}
+      {naNuvem && ehAdminPerfil(usuario) && (
+        <button onClick={() => setVerUso(true)} style={{ width: "100%", padding: 13, marginTop: 10, background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left" }}>
+          📊 Uso do app <span style={{ fontWeight: 600, fontSize: 12, color: C.cinza }}>· quais telas cada fazenda usa, quem usa e o que ninguém abre</span>
         </button>
       )}
       {naNuvem && (ehAdminPerfil(usuario) || podePermissao(usuario, "acessos")) && (
@@ -6632,6 +6645,17 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [prog, setProg] = useState([]);
   const [apls, setApls] = useState([]);
   const [verResumo, setVerResumo] = useState(false);   // 📋 resumo da semana (botão no Hoje ou aviso de segunda)
+  // 📊 uso do app: conta cada tela aberta e manda os números a cada 10 min, ao sair do app ou da fazenda
+  useEffect(() => { if (naNuvem) acumularUso(fazenda.id, chaveTelaUso(secao, modulo, abaFin)); }, [naNuvem, fazenda.id, secao, modulo, abaFin]);
+  useEffect(() => {
+    if (!naNuvem) return;
+    const papelUso = consultor ? "consultoria" : ((usuario && usuario.funcao) || "fazenda");
+    const mandar = () => enviarUso(fazenda.id, (usuario && usuario.nomeUsuario) || "", papelUso);
+    const id = setInterval(mandar, 10 * 60 * 1000);
+    const aoEsconder = () => { if (document.visibilityState === "hidden") mandar(); };
+    document.addEventListener("visibilitychange", aoEsconder);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", aoEsconder); mandar(); };
+  }, [naNuvem, fazenda.id]);
   // (depois de todos os estados: o efeito abaixo usa apls, secao, abaFin e modulo)
   useEffect(() => {
     if (!abrirInicial) return;
@@ -9431,6 +9455,116 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
           <span style={{ color: C.navy, fontWeight: 800 }}>›</span>
         </button>
       )}
+    </div>
+  );
+}
+
+// =========================== USO DO APP ===========================
+// Cada aparelho conta as telas que abre (por fazenda e mês) e, de tempos em tempos, soma na nuvem só os números.
+const NOMES_TELA_USO = { inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
+  fungicidas: "Fungicidas", estoque: "Estoque", mapa: "Mapa NDVI", lancarchuva: "Lançar chuva", chuva: "Pluviometria", previsao: "Previsão do tempo", colheita: "Colheita",
+  visitas: "Visitas técnicas", cotacoes: "Cotações", rh: "RH", diesel: "Máquinas e diesel", checklist: "Pegar/devolver máquina", ponto: "Ponto", rel: "Relatórios",
+  comunidade: "Comunidade", suporte: "Suporte", guia: "Guia de campo", doc: "Documentos", passos: "Primeiros passos", fin_painel: "Financeiro" };
+// telas principais: as que aparecem em "ninguém abriu" quando ficam sem uso no mês
+const TELAS_PRINCIPAIS_USO = ["inicio", "apl_pulverizacao", "apl_semeadura", "fungicidas", "estoque", "lancarchuva", "chuva", "previsao", "visitas", "colheita", "diesel", "checklist", "fin_painel", "fin_notas", "rel", "lavoura", "mapa", "ponto"];
+function chaveTelaUso(secao, modulo, aba) {
+  if (!secao) return null;
+  if (secao === "apl") return "apl_" + String(modulo || "todas").replace(/[^a-z0-9]/gi, "");
+  if (secao === "fin") return "fin_" + String(aba || "painel").replace(/[^a-z0-9]/gi, "");
+  return String(secao).replace(/[^a-z0-9_]/gi, "_");
+}
+function nomeTelaUso(k) {
+  if (NOMES_TELA_USO[k]) return NOMES_TELA_USO[k];
+  if (k.startsWith("apl_")) { const m = MODULOS[k.slice(4)]; return m ? m.nome : "Operações"; }
+  if (k.startsWith("fin_")) return `Financeiro · ${k.slice(4)}`;
+  return k;
+}
+function acumularUso(fazendaId, k) {
+  if (!fazendaId || !k) return;
+  const ch = "agrocr:uso:" + fazendaId, mes = diaLocal().slice(0, 7);
+  try { const p = JSON.parse(localStorage.getItem(ch) || "{}") || {}; p[mes] = p[mes] || {}; p[mes][k] = (p[mes][k] || 0) + 1; localStorage.setItem(ch, JSON.stringify(p)); } catch (e) {}
+}
+function enviarUso(fazendaId, nome, papel) {
+  try {
+    if (!window.NuvemDados || !NuvemDados.registrarUso) return;
+    const u = window.Nuvem && Nuvem.usuarioAtual ? Nuvem.usuarioAtual() : null; if (!u) return;
+    const ch = "agrocr:uso:" + fazendaId; const p = JSON.parse(localStorage.getItem(ch) || "{}") || {};
+    const meses = Object.keys(p).filter((m) => /^\d{4}-\d{2}$/.test(m)); if (!meses.length) return;
+    localStorage.removeItem(ch);   // o Firestore guarda na fila dele se estiver sem sinal
+    for (const m of meses) Promise.resolve(NuvemDados.registrarUso(fazendaId, m, u.uid, nome || "", papel || "", p[m])).catch(() => {});
+  } catch (e) {}
+}
+// resumo de um mês de uma fazenda (só gente da fazenda, a não ser que peça para contar a consultoria)
+function resumoUsoFazenda(doc, comConsultoria) {
+  const pessoas = Object.entries((doc && doc.pessoas) || {}).map(([uid, p]) => ({ uid, ...p })).filter((p) => comConsultoria || p.papel !== "consultoria")
+    .sort((a, b) => num(b.aberturas) - num(a.aberturas));
+  const telas = {};
+  for (const p of pessoas) for (const [k, n] of Object.entries(p.telas || {})) telas[k] = (telas[k] || 0) + num(n);
+  const lista = Object.entries(telas).map(([k, n]) => ({ k, nome: nomeTelaUso(k), n })).sort((a, b) => b.n - a.n);
+  return { aberturas: pessoas.reduce((s2, p) => s2 + num(p.aberturas), 0), pessoas, telas: lista, naoAbertas: TELAS_PRINCIPAIS_USO.filter((k) => !telas[k]).map(nomeTelaUso) };
+}
+function RelatorioUso({ fazendas, onFechar }) {
+  const hoje = diaLocal();
+  const meses = [hoje.slice(0, 7), (() => { const d = new Date(hoje + "T12:00:00"); d.setDate(1); d.setMonth(d.getMonth() - 1); return diaLocal(d).slice(0, 7); })()];
+  const [mes, setMes] = useState(meses[0]);
+  const [comConsultoria, setComConsultoria] = useState(false);
+  const [docs, setDocs] = useState(null);
+  const [erro, setErro] = useState("");
+  const [aberta, setAberta] = useState(null);
+  useEffect(() => {
+    let vivo = true; setDocs(null); setErro("");
+    Promise.all((fazendas || []).map((f) => NuvemDados.lerUso(f.id, mes).then((d) => [f.id, d]).catch(() => [f.id, null])))
+      .then((l) => { if (vivo) setDocs(Object.fromEntries(l)); }).catch((e) => { if (vivo) setErro((e && e.message) || "não deu para ler"); });
+    return () => { vivo = false; };
+  }, [mes, (fazendas || []).length]);
+  const nomeMes = (m) => new Date(m + "-15T12:00:00").toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const nomeMesBotao = (m) => { const t = nomeMes(m); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const linhas = docs ? (fazendas || []).map((f) => ({ f, r: resumoUsoFazenda(docs[f.id], comConsultoria) })).sort((a, b) => b.r.aberturas - a.r.aberturas) : [];
+  const usaram = linhas.filter((l) => l.r.aberturas > 0).length;
+  const maxTela = (r) => Math.max(1, ...r.telas.map((t) => t.n));
+  return (
+    <div>
+      <button onClick={onFechar} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy, marginBottom: 12 }}>← Conta</button>
+      <div style={{ fontSize: 20, fontWeight: 900, color: C.navy }}>📊 Uso do app</div>
+      <div style={{ fontSize: 12.5, color: C.cinza, margin: "2px 0 10px" }}>Quais telas cada fazenda abre e quem usa. Só você (administrador) vê. A contagem começou em 27/12/2026.</div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+        {meses.map((m) => <button key={m} onClick={() => setMes(m)} style={{ flex: 1, padding: "9px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13, background: mes === m ? C.navy : "#fff", color: mes === m ? "#fff" : C.navyEscuro, border: `1.5px solid ${mes === m ? C.navy : C.borda}` }}>{nomeMesBotao(m)}</button>)}
+      </div>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "0 0 10px" }}><input type="checkbox" checked={comConsultoria} onChange={(e) => setComConsultoria(e.target.checked)} style={{ width: 18, height: 18, marginTop: 0 }} /> Contar também a consultoria</label>
+      {erro && <div style={{ color: C.vermelho, fontSize: 13 }}>{erro}</div>}
+      {!docs && !erro && <div style={{ color: C.cinza, fontSize: 13 }}>Buscando…</div>}
+      {docs && <div style={{ fontSize: 13.5, color: C.navyEscuro, fontWeight: 800, marginBottom: 8 }}>{usaram} de {linhas.length} fazendas usaram em {nomeMes(mes)}</div>}
+      {linhas.map(({ f, r }) => (
+        <div key={f.id} style={{ background: "#fff", border: `1.5px solid ${r.aberturas ? C.borda : C.vermelho}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+          <button onClick={() => setAberta(aberta === f.id ? null : f.id)} style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left", display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ color: C.navy, fontSize: 14.5 }}>{f.nome}</b>
+              <span style={{ display: "block", fontSize: 12, color: r.aberturas ? C.cinza : C.vermelho, fontWeight: r.aberturas ? 400 : 800 }}>
+                {r.aberturas ? `${r.aberturas} telas abertas · ${r.pessoas.length} pessoa${r.pessoas.length === 1 ? "" : "s"} · mais usada: ${r.telas[0] ? r.telas[0].nome : "—"}` : "Ninguém da fazenda abriu o app neste mês"}
+              </span>
+            </span>
+            <span style={{ color: C.navy, fontWeight: 800 }}>{aberta === f.id ? "▴" : "▾"}</span>
+          </button>
+          {aberta === f.id && (
+            <div style={{ marginTop: 8 }}>
+              {r.pessoas.map((p) => (
+                <div key={p.uid} style={{ fontSize: 12.5, color: C.navyEscuro, borderTop: `1px solid ${C.fundo}`, padding: "5px 0" }}>
+                  <b>{p.nome || "(sem nome)"}</b>{p.papel ? ` · ${p.papel}` : ""} · {num(p.aberturas)} telas · última vez {p.ultimo ? new Date(p.ultimo).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—"}
+                </div>
+              ))}
+              {r.telas.length > 0 && <div style={{ fontSize: 12, fontWeight: 800, color: C.navy, margin: "8px 0 4px" }}>Telas mais abertas</div>}
+              {r.telas.slice(0, 12).map((t) => (
+                <div key={t.k} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 3 }}>
+                  <span style={{ width: 130, flexShrink: 0, color: C.navyEscuro, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.nome}</span>
+                  <span style={{ flex: 1, background: C.fundo, borderRadius: 4, height: 12 }}><span style={{ display: "block", width: `${Math.max(4, (t.n / maxTela(r)) * 100)}%`, height: "100%", background: C.navy, borderRadius: 4 }} /></span>
+                  <span style={{ width: 30, textAlign: "right", fontVariantNumeric: "tabular-nums", color: C.navyEscuro }}>{t.n}</span>
+                </div>
+              ))}
+              {r.naoAbertas.length > 0 && <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}><b style={{ color: C.amarelo }}>Ninguém abriu:</b> {r.naoAbertas.join(", ")}</div>}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

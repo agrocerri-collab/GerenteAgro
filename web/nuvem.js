@@ -1550,7 +1550,7 @@ window.NuvemDados = (function () {
   // espaço para sempre. Aqui varremos cada subcoleção antes.
   async function apagarFazendaInteira(fazendaId) {
     const SUBCOLECOES = ["talhoes", "compras", "recomendacoes", "execucoes", "chuvas",
-      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto", "checklists"];
+      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto", "checklists", "uso"];
     for (const nome of SUBCOLECOES) {
       const snap = await col(fazendaId, nome).get();
       // lotes de 400: o Firestore recusa lotes acima de 500 operações
@@ -1563,5 +1563,19 @@ window.NuvemDados = (function () {
     await db().collection("fazendas").doc(fazendaId).delete();
   }
 
-  return { observarColecao, gravarColecao, criarFazendaModelo, observarRecomendacoes, gravarRecomendacoes, observarDoc, gravarDoc, lerDocServidor, mesclarDocJson, apagarFazendaInteira, baixarTudo, gravarFotos, lerFoto, gravarAnexoRH, lerAnexoRH, apagarAnexoRH };
+  // 📊 uso do app: soma os contadores do mês (telas abertas) sem ler antes; só a linha da própria pessoa.
+  // Sem internet o Firestore guarda e manda depois (não precisa esperar a resposta).
+  function registrarUso(fazendaId, mes, uid, nome, papel, telas) {
+    const inc = firebase.firestore.FieldValue.increment;
+    const t = {}, tp = {}; let total = 0;
+    for (const [k, n] of Object.entries(telas || {})) { if (!(n > 0)) continue; t[k] = inc(n); tp[k] = inc(n); total += n; }
+    if (!total || !uid) return Promise.resolve();
+    return col(fazendaId, "uso").doc(mes).set({ mes, telas: t, pessoas: { [uid]: { nome: nome || "", papel: papel || "", ultimo: new Date().toISOString(), aberturas: inc(total), telas: tp } } }, { merge: true });
+  }
+  async function lerUso(fazendaId, mes) {
+    const d = await col(fazendaId, "uso").doc(mes).get();
+    return d.exists ? d.data() : null;
+  }
+
+  return { registrarUso, lerUso, observarColecao, gravarColecao, criarFazendaModelo, observarRecomendacoes, gravarRecomendacoes, observarDoc, gravarDoc, lerDocServidor, mesclarDocJson, apagarFazendaInteira, baixarTudo, gravarFotos, lerFoto, gravarAnexoRH, lerAnexoRH, apagarAnexoRH };
 })();
