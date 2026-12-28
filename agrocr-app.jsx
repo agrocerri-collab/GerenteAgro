@@ -7691,7 +7691,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           onSalvar={(v) => gravar(kCusto(fazenda.id, safra), v, setCustos, custos)} />
       )}
 
-      {secao === "fin" && veFinanceiro && abaFin === "prog" && <SecaoProgramacao usuario={usuario} notas={notas} entregas={entregas} onSalvarEntregas={(v) => gravar(kEnt(fazenda.id, safra), v, setEntregas, entregas)} onLancarBarter={veCustos ? (c) => gravar(kCusto(fazenda.id, safra), [...(custos || []), { id: idNovo(), ...c }], setCustos, custos) : null} abrirLeitura={abrirLerNota} prog={prog} talhoes={fazenda.talhoes} consultor={podePedidos} registrar={registrar} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores}
+      {secao === "fin" && veFinanceiro && abaFin === "prog" && <SecaoProgramacao onMoverParaAlmox={(c) => gravar(kAlmox(fazenda.id), [...(almox || []), { id: idNovo(), tipo: "entrada", custoNaRetirada: true, nome: String(c.produto || "item").trim(), qtd: num(c.qtd) || 1, unidade: c.unidade || "un", valorUnit: num(c.preco) > 0 ? num(c.preco) : null, categoria: categoriaAlmoxDe(c.produto), codigo: "", local: "", data: c.data || hojeISO(), nf: c.nf || "", fornecedor: "", origem: "compras", obs: "veio de Compras (estava no estoque da lavoura)", quem: (usuario && usuario.nomeUsuario) || "" }], setAlmox, almox)} usuario={usuario} notas={notas} entregas={entregas} onSalvarEntregas={(v) => gravar(kEnt(fazenda.id, safra), v, setEntregas, entregas)} onLancarBarter={veCustos ? (c) => gravar(kCusto(fazenda.id, safra), [...(custos || []), { id: idNovo(), ...c }], setCustos, custos) : null} abrirLeitura={abrirLerNota} prog={prog} talhoes={fazenda.talhoes} consultor={podePedidos} registrar={registrar} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores}
         produtosCatalogo={produtosCatalogo}
         rateio={(() => {
           // fazenda em grupo: dá para ratear a compra pelas irmãs, pela área
@@ -8221,7 +8221,9 @@ function AssistenteFazenda({ fazenda, safra, usuario, chuvas, colheitas, combust
         else if (onSalvarFornecedores) { const novo = { id: idNovo(), nome: v.meta.fornecedor, whats: "", categorias: ["insumo"] }; try { onSalvarFornecedores([...(fornecedores || []), novo]); fornecedorId = novo.id; } catch (e) {} }
       }
       const obs = [v.meta.numeroNota ? `NF ${v.meta.numeroNota}` : "", v.meta.fornecedor].filter(Boolean).join(" · ");
-      const novos = escolhidos.map((x) => ({ id: idNovo(), produto: String(x.produto || x.descricao).trim(), categoria: x.categoria || "Outro", qtd: num(x.qtd), unidade: x.unidade || "un", preco: num(x.preco) || null, data: v.meta.data, ciclo: v.ciclo || "Safra", cultura: v.cultura || "", fornecedorId, origem: "compra", barter: false, pagamento: "", vencimento: "", obs, quem }));
+      const foraAs = escolhidos.filter((x) => foraDaLavoura(x.produto || x.descricao));
+      if (foraAs.length) poe("app", "🚫 " + avisoForaDaLavoura(foraAs.map((x) => String(x.produto || x.descricao).trim())));
+      const novos = escolhidos.filter((x) => !foraDaLavoura(x.produto || x.descricao)).map((x) => ({ id: idNovo(), produto: String(x.produto || x.descricao).trim(), categoria: x.categoria || "Outro", qtd: num(x.qtd), unidade: x.unidade || "un", preco: num(x.preco) || null, data: v.meta.data, ciclo: v.ciclo || "Safra", cultura: v.cultura || "", fornecedorId, origem: "compra", barter: false, pagamento: "", vencimento: "", obs, quem }));
       // produto que já está na programação: pergunta antes (somar / separado / não adicionar) — evita o lançamento repetido
       const pares = paresRepetidos(prog, novos);
       if (pares.length) { setConferindo({ novos, pares, meta: v.meta, cultura: v.cultura }); setPendente(null); return; }
@@ -11910,7 +11912,7 @@ function ModalVerNota({ nota, compra, onFechar, onCobreTudo }) {
     </Modal>
   );
 }
-function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFornecedores, produtosCatalogo, onSalvar, rateio, abrirLeitura, talhoes, onLancarBarter, usuario, notas, entregas, onSalvarEntregas }) {
+function SecaoProgramacao({ onMoverParaAlmox, prog, consultor, registrar, fornecedores, onSalvarFornecedores, produtosCatalogo, onSalvar, rateio, abrirLeitura, talhoes, onLancarBarter, usuario, notas, entregas, onSalvarEntregas }) {
   const registrarChegada = (itens, info) => {
     if (!onSalvarEntregas || !info) return;
     const novas = entregasDaChegada(itens, info, (usuario && usuario.nomeUsuario) || "", fornecedores);
@@ -12042,7 +12044,9 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
         moeda: cabP.moeda, dolarTravado: cabP.moeda === "US$" && cabP.dolar > 0 ? cabP.dolar : null, valor: null, data: cabP.data || hojeISO(), ciclo: (importacao.itens[0] || {}).ciclo || "Safra", talhaoId: null, quem: (usuario && usuario.nomeUsuario) || "" });
       registrar && registrar("Barter lançado pela planilha do fornecedor", `${cabP.fornecedor || ""} · ${fmtN(cabP.sacas)} sacas de soja`);
     }
-    const novos = importacao.itens.map((it) => ({ id: idNovo(), ...(fornecedorId ? { fornecedorId } : {}), ...it, ...(importarComoAntigo ? { origem: "anterior", preco: num(it.preco) > 0 ? it.preco : null, pagamento: "", vencimento: "", barter: false, obs: [it.obs, "estoque já na fazenda"].filter(Boolean).join(" · ") } : {}) }));
+    const foraPl = importacao.itens.filter((it) => foraDaLavoura(it.produto));
+    if (foraPl.length) await perguntarOpcoes(avisoForaDaLavoura(foraPl.map((it) => it.produto)) + "\n\nOs outros itens da planilha entram normalmente.", [{ rotulo: "Entendi", valor: true }]);
+    const novos = importacao.itens.filter((it) => !foraDaLavoura(it.produto)).map((it) => ({ id: idNovo(), ...(fornecedorId ? { fornecedorId } : {}), ...it, ...(importarComoAntigo ? { origem: "anterior", preco: num(it.preco) > 0 ? it.preco : null, pagamento: "", vencimento: "", barter: false, obs: [it.obs, "estoque já na fazenda"].filter(Boolean).join(" · ") } : {}) }));
     const arquivoNome = importacao.arquivo; setImportacao(null);
     const listaFinal = await lancarConferindo(novos);
     if (!listaFinal) return;
@@ -12181,6 +12185,15 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: C.cinza }}>{i.obs || ""}</div>
+                {foraDaLavoura(i.produto) && (
+                  <div style={{ background: "#FDECEA", color: C.vermelho, borderRadius: 8, padding: "5px 9px", fontSize: 12, fontWeight: 700, marginTop: 4 }}>
+                    🚫 Não é da lavoura — {ONDE_LANCAR[foraDaLavoura(i.produto)]}.
+                    {consultor && onMoverParaAlmox && foraDaLavoura(i.produto) === "peca" && (
+                      <button onClick={async () => { if (await perguntaSimNao(`Mover ${i.produto} (${fmtN(num(i.qtd))} ${i.unidade}) para o Almoxarifado?\nSai das Compras e do estoque da lavoura e entra no estoque de peças.`, { sim: "Sim, mover" })) { onMoverParaAlmox(i); onSalvar(prog.filter((x) => x.id !== i.id)); registrar && registrar("Compra movida para o Almoxarifado", `${i.produto} · ${fmtN(num(i.qtd))} ${i.unidade}`); } }}
+                        style={{ marginLeft: 6, padding: "3px 9px", background: C.vermelho, color: "#fff", border: "none", borderRadius: 7, fontWeight: 800, fontSize: 11.5 }}>Mover para o Almoxarifado</button>
+                    )}
+                  </div>
+                )}
                 {notasDaCompra(i, notas).map((n) => (
                   <button key={n.id} onClick={() => setVerNota({ nota: n, compraId: i.id })} style={{ marginTop: 4, marginRight: 6, padding: "4px 10px", background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, fontWeight: 800, fontSize: 12 }}>
                     🧾 Abrir a NF {n.numero || "s/n"}
@@ -13216,6 +13229,23 @@ function alocarNotaEmPedidos(prog, item, nota) {
   return { baixas, sobra: Math.round((Math.max(0, falta) / fator) * 1000) / 1000, base };
 }
 // palpite de destino pelo nome do item (a pessoa sempre pode trocar)
+// Estoque da LAVOURA (defensivo, adubo, semente, foliar…) NUNCA mistura com peça, óleo de motor, filtro, Arla ou
+// diesel (Daniel 28/12/2026: "cada um é uma coisa diferente"). Cada um tem o seu: Almoxarifado e Diesel, em Máquinas
+// e diesel. Devolve "peca" | "diesel" | null. Produto conhecido do catálogo de defensivos nunca é barrado.
+function foraDaLavoura(nome) {
+  const d = String(nome || "").trim(); if (!d) return null;
+  try { if (ativoDoProduto(d)) return null; } catch (e) {}
+  if (/[óo]leo (de |p\/ ?)?motor|[óo]leo hidr[áa]ul|[óo]leo (de )?transmiss|\b(0|5|10|15|20)w-?\d0\b|\barla\b|\bfiltro/i.test(d)) return "peca";
+  const dest = destinoSugerido(d);
+  if (dest === DESTINO_ALMOX) return "peca";
+  if (dest === "Combustível") return "diesel";
+  return null;
+}
+const ONDE_LANCAR = { peca: "peça / óleo / filtro / Arla: lance no Almoxarifado (Máquinas e diesel)", diesel: "combustível: lance em Diesel (Máquinas e diesel)" };
+function avisoForaDaLavoura(nomes) {
+  const l = (nomes || []).filter(Boolean);
+  return l.length ? `Não entra no estoque da lavoura (defensivos, adubos, sementes):\n\n${l.map((n) => `• ${n} — ${ONDE_LANCAR[foraDaLavoura(n)] || ""}`).join("\n")}` : "";
+}
 function destinoSugerido(descricao, tipo) {
   const d = String(descricao || "").toLowerCase();
   if (/diesel|s-?10|s-?500|gasolina|etanol|arla/.test(d)) return "Combustível";
@@ -14505,7 +14535,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                 {!dest && (n.itens || []).length > 0 && (
                   <div className="nao-imprimir" style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 6 }}>
                     <div style={{ flex: 1 }}><label style={{ marginTop: 0 }}>Todos os itens vão para</label>
-                      <select value="" onChange={(e) => { if (e.target.value) mudarNota(n.id, { itens: n.itens.map((it) => ({ ...it, destino: e.target.value })) }); }}>
+                      <select value="" onChange={(e) => { if (e.target.value) mudarNota(n.id, { itens: n.itens.map((it) => ({ ...it, destino: e.target.value === DESTINO_INSUMO && foraDaLavoura(it.descricao) ? destinoSugerido(it.descricao, it.tipo) : e.target.value })) }); }}>
                         <option value="">escolher…</option>
                         {DESTINOS_NOTA.map((d) => <option key={d} value={d}>{d}</option>)}
                       </select></div>
@@ -14551,7 +14581,7 @@ function SecaoNotas({ fazenda, fazendas, naNuvem, safra, notas, usuario, registr
                       <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginTop: 4 }}>
                         <select value={it.destino || ""} onChange={(e) => mudarItem(n, ix, { destino: e.target.value })} style={{ flex: 1.4, padding: 7, fontSize: 12.5, fontWeight: 700, color: it.destino ? C.navyEscuro : C.vermelho }}>
                           <option value="">→ para onde vai este item…</option>
-                          {DESTINOS_NOTA.map((d) => <option key={d} value={d}>{d}</option>)}
+                          {DESTINOS_NOTA.map((d) => <option key={d} value={d} disabled={d === DESTINO_INSUMO && !!foraDaLavoura(it.descricao)}>{d}{d === DESTINO_INSUMO && foraDaLavoura(it.descricao) ? " (não: é peça/diesel)" : ""}</option>)}
                         </select>
                         {DESTINOS_COM_MAQUINA.includes(it.destino) && (maquinas || []).length > 0 && (
                           <select value={it.maquinaId || ""} onChange={(e) => mudarItem(n, ix, { maquinaId: e.target.value || null })} style={{ flex: 1, padding: 7, fontSize: 12.5, fontWeight: it.maquinaId ? 700 : 400, color: it.maquinaId ? C.navyEscuro : C.cinza }}>
@@ -35556,8 +35586,8 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
       setItens((r.itens || []).map((i) => {
         const doCat = produtoDoCatalogo(produtosCatalogo, i.descricao || "");
         return {
-          incluir: i.tipo === "insumo" || i.tipo === "outro",
-          tipo: i.tipo || "outro",
+          incluir: (i.tipo === "insumo" || i.tipo === "outro") && !foraDaLavoura(i.descricao),
+          tipo: foraDaLavoura(i.descricao) || i.tipo || "outro",
           produto: (doCat && doCat.nome) || i.descricao || "",
           categoria: (doCat && doCat.categoria) || "Outro",
           qtd: i.quantidade != null ? String(i.quantidade) : "",
@@ -35571,7 +35601,7 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
     setLendo(false);
   }
   const mudar = (ix, campo, valor) => setItens(itens.map((it, i) => (i === ix ? { ...it, [campo]: valor } : it)));
-  const escolhidos = itens.filter((i) => i.incluir && i.produto.trim());
+  const escolhidos = itens.filter((i) => i.incluir && i.produto.trim() && i.tipo !== "peca" && i.tipo !== "diesel" && !foraDaLavoura(i.produto));
   const chipP = (ativo) => ({
     padding: "10px 12px", borderRadius: 10, fontWeight: 800, fontSize: 13, border: `1.5px solid ${ativo ? C.navy : C.borda}`,
     background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navyEscuro,
@@ -35718,7 +35748,7 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
           {itens.map((it, ix) => (
             <div key={ix} style={{ background: it.incluir ? "#fff" : C.fundo, border: `1.5px solid ${it.incluir ? C.verde : C.borda}`, borderRadius: 10, padding: "8px 10px", marginBottom: 6, opacity: it.incluir ? 1 : 0.6 }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <input type="checkbox" checked={it.incluir} onChange={(e) => mudar(ix, "incluir", e.target.checked)} style={{ width: "auto", flex: "none" }} />
+                <input type="checkbox" checked={it.incluir && it.tipo !== "peca" && it.tipo !== "diesel"} disabled={it.tipo === "peca" || it.tipo === "diesel"} onChange={(e) => mudar(ix, "incluir", e.target.checked)} style={{ width: "auto", flex: "none" }} />
                 <input value={it.produto} onChange={(e) => mudar(ix, "produto", e.target.value)} style={{ marginTop: 0, fontWeight: 700 }} />
               </div>
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
@@ -35731,7 +35761,7 @@ function ModalLerNota({ produtosCatalogo, fornecedores, onSalvarFornecedores, ra
               </div>
               {(it.tipo === "diesel" || it.tipo === "peca") && (
                 <div style={{ fontSize: 11, color: "#7A5C00", marginTop: 4 }}>
-                  {it.tipo === "diesel" ? "⛽ Diesel: melhor lançar em Diesel e manutenção → Entrada (entra no tanque e no custo)." : "🔧 Peça: melhor lançar em Diesel e manutenção → Manutenção da máquina."}
+                  {it.tipo === "diesel" ? "⛽ Diesel não entra no estoque da lavoura: lance em Máquinas e diesel → Diesel." : "🔧 Peça/óleo/filtro não entra no estoque da lavoura: lance em Máquinas e diesel → Almoxarifado."}
                 </div>
               )}
             </div>
@@ -36412,7 +36442,8 @@ function ModalCompra({ inicial, fornecedores, onSalvarFornecedores, produtosCata
           </span>
         </label>
       )}
-      <BotaoSalvar disabled={!produto || !num(qtd) || (!barter && moeda === "US$" && num(preco) > 0 && !(num(dolarCompra) > 0))} onClick={() => onSalvar({
+      {foraDaLavoura(produto) && <div style={{ background: "#FDECEA", color: C.vermelho, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontWeight: 700, marginTop: 8 }}>🚫 {produto} não entra no estoque da lavoura — {ONDE_LANCAR[foraDaLavoura(produto)]}.</div>}
+      <BotaoSalvar disabled={!produto || !num(qtd) || !!foraDaLavoura(produto) || (!barter && moeda === "US$" && num(preco) > 0 && !(num(dolarCompra) > 0))} onClick={() => onSalvar({
         produto, categoria, qtd: num(qtd), unidade, preco: barter ? "" : precoEmReais, obs, data, ciclo, cultura, fornecedorId, origem, barter,
         moeda: barter ? "R$" : moeda, precoMoeda: !barter && moeda === "US$" ? num(preco) : null, dolar: !barter && moeda === "US$" ? num(dolarCompra) : null,
         pagamento: barter ? "Barter (soja)" : pagamento,
