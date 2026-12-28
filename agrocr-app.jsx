@@ -7771,7 +7771,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       )}
       {secao === "apl" && modulo && modulo !== "programa" && (
         <SecaoAplicacoes maquinas={maquinas} podeApagar={podeApagar} kml={kml} destacar={destacarRec} programas={programas} fazenda={fazenda} apls={apls} modulo={modulo} estoque={calcularEstoque()}
-          consultor={podeRec} usuario={usuario} historico={historico} registrar={registrar}
+          consultor={podeRec} usuario={usuario} historico={historico} registrar={registrar} naNuvem={naNuvem} irmas={(fazendas || []).filter((f) => saoIrmas(fazenda, f))}
           lavoura={lavoura} equipe={equipe} onSalvar={(v) => gravar(kApl(fazenda.id, safra), v, setApls, apls)} onAtualizarLavoura={(v) => gravar(kLavoura(fazenda.id, safra), v, setLavoura, lavoura)} />
       )}
       {secao === "rel" && (
@@ -34567,7 +34567,7 @@ function recomendacaoSoDoTalhao(apl, tid) {
   return so;
 }
 
-function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque, consultor, usuario, historico, registrar, lavoura, equipe, onSalvar, programas, destacar, kml, onAtualizarLavoura }) {
+function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque, consultor, usuario, historico, registrar, lavoura, equipe, onSalvar, programas, destacar, kml, onAtualizarLavoura, irmas, naNuvem }) {
   // grava a execução de um talhão (pela janela de confirmação)
   const gravarExecucao = (apl, tid, dadosEx) => {
     const t = (fazenda.talhoes || []).find((x) => x.id === tid);
@@ -34605,6 +34605,22 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
   const feitoHoje = (apl, tid) => setConfirmar({ apl, talhaoId: tid });
   const lavouraDe = (tid) => (lavoura || []).find((l) => l.talhaoId === tid);
   const [modal, setModal] = useState(false);
+  // Recomendações das fazendas IRMÃS (mesmo grupo), lidas só enquanto a janela de recomendação está aberta:
+  // a mais nova de cada uma vira "repetir a última da outra fazenda" (Daniel 28/12/2026: fazendas do mesmo
+  // grupo usam praticamente a mesma aplicação — não ficar digitando de novo)
+  const [aplsIrmas, setAplsIrmas] = useState({});
+  const chaveIrmas = (irmas || []).map((f) => f.id).join(",");
+  useEffect(() => {
+    if (!modal || !chaveIrmas) return;
+    let vivo = true; const soltar = [];
+    for (const f of irmas) {
+      const safraF = safraAtualDe(f);
+      const poe = (lista) => { if (vivo) setAplsIrmas((d) => ({ ...d, [f.id]: lista || [] })); };
+      if (naNuvem) soltar.push(NuvemDados.observarRecomendacoes(f.id, safraF, poe));
+      else sGetSafra(kApl(f.id, safraF), null, []).then(poe).catch(() => {});
+    }
+    return () => { vivo = false; soltar.forEach((x) => { try { x && x(); } catch (e) {} }); };
+  }, [!!modal, chaveIrmas, naNuvem]);
   const [confirmar, setConfirmar] = useState(null); // {apl, talhaoId}
   const [imprimir, setImprimir] = useState(false);
   const [logistica, setLogistica] = useState(false);   // 🚚 plano de descarga (adubação)
@@ -34962,7 +34978,7 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
       })}
 
       {modal && (
-        <ModalRecomendacao fazenda={fazenda} kml={kml} maquinas={maquinas} talhoes={talhoes} estoque={estoque} mod={mod} usuario={usuario} lavoura={lavoura} equipe={equipe} apls={apls} anteriores={recomendacoesAnteriores(apls, modulo)}
+        <ModalRecomendacao fazenda={fazenda} kml={kml} maquinas={maquinas} talhoes={talhoes} estoque={estoque} mod={mod} usuario={usuario} lavoura={lavoura} equipe={equipe} apls={apls} anteriores={recomendacoesAnteriores(apls, modulo)} dasIrmas={ultimasDasIrmas(irmas, aplsIrmas, modulo)}
           passosPrograma={(() => {
             // passos do programa prévio desta operação, de todas as culturas da fazenda (guardados no aparelho)
             const culturas = [...new Set(talhoes.flatMap((t) => [t.cultura, t.culturaSafrinha]).filter(Boolean))];
@@ -36490,6 +36506,11 @@ function ModalVisita({ onFechar, onSalvar }) {
 }
 
 // recomendações anteriores da mesma operação, a mais nova primeiro (data; no mesmo dia, a lançada por último)
+// a recomendação mais nova da mesma operação em cada fazenda irmã: [{ fazenda, a }], a mais recente primeiro
+function ultimasDasIrmas(irmas, aplsPorFazenda, modulo) {
+  return (irmas || []).map((f) => ({ fazenda: f, a: recomendacoesAnteriores((aplsPorFazenda || {})[f.id], modulo)[0] }))
+    .filter((x) => x.a).sort((x, y) => String(y.a.dataRecomendada || "").localeCompare(String(x.a.dataRecomendada || "")));
+}
 function recomendacoesAnteriores(apls, modulo) {
   return (apls || []).map((a, i) => ({ a, i })).filter(({ a }) => moduloDe(a) === modulo && (a.produtos || []).some((p) => p && p.nome))
     .sort((x, y) => String(y.a.dataRecomendada || "").localeCompare(String(x.a.dataRecomendada || "")) || y.i - x.i).map(({ a }) => a);
@@ -36511,7 +36532,7 @@ function resumoAlteracao(antes, depois, nomeTalhao) {
   for (const id of ta) if (!td.has(id)) out.push(`− talhão ${nt(id)}`);
   return out;
 }
-function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, lavoura, equipe, onFechar, onSalvar, passosPrograma, apls, maquinas, kml, anteriores }) {
+function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, lavoura, equipe, onFechar, onSalvar, passosPrograma, apls, maquinas, kml, anteriores, dasIrmas }) {
   // pulverizadores cadastrados em Máquinas: escolher um preenche o tanque e oferece os bicos dele (opcional)
   const pulverizadores = (maquinas || []).filter(ehPulverizador);
   const distribuidores = (maquinas || []).filter(ehDistribuidor);
@@ -36655,25 +36676,27 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
 
   // 🔁 repetir uma recomendação anterior (sequência de dessecação…): vem tudo, menos talhões e data
   const [repetida, setRepetida] = useState(null);
-  function repetirDe(a) {
+  // deFazenda = veio de uma fazenda irmã: máquina de lá (pulverizador, distribuidor) só vem se existir aqui
+  function repetirDe(a, deFazenda) {
     if (!a) return;
+    const maqAqui = (id, lista) => (id && lista.some((m) => m.id === id) ? id : "");
     if (a.tipo) setTipo(a.tipo);
     setAlvo(a.alvo || "");
     if (mod.extra && a.extra) setExtra(a.extra);
     if (a.ciclo) setCiclo(a.ciclo);
-    if (mod.usaCalda) { setVazao(a.vazao || ""); setBico(a.bico || ""); setCapacidadeTanque(a.capacidadeTanque || ""); setPulverizadorId(a.pulverizadorId || ""); setFecharPorTalhao(!!a.fecharPorTalhao); setHaTanqueTxt(haDeVazao(a.capacidadeTanque, a.vazao)); }
-    if (mod.usaCarga) { setCargaKg(a.cargaKg || ""); setDistribuidorId(a.distribuidorId || ""); }
+    if (mod.usaCalda) { setVazao(a.vazao || ""); setBico(a.bico || ""); setCapacidadeTanque(a.capacidadeTanque || ""); setPulverizadorId(maqAqui(a.pulverizadorId, pulverizadores)); setFecharPorTalhao(!!a.fecharPorTalhao); setHaTanqueTxt(haDeVazao(a.capacidadeTanque, a.vazao)); }
+    if (mod.usaCarga) { setCargaKg(a.cargaKg || ""); setDistribuidorId(maqAqui(a.distribuidorId, distribuidores)); }
     if (mod.usaSemeadura) {
       setEspacamento(a.espacamento || ""); setPopulacao(a.populacao || "");
       setProdutosSulco((a.produtos || []).filter((p) => p.uso === "sulco").map((p) => ({ ...p, dose: String(p.dose) })));
-      setVazaoSulco((a.sulco && a.sulco.vazao) || ""); setTanqueSulco((a.sulco && a.sulco.tanque) || ""); setPulverizadorSulcoId((a.sulco && a.sulco.pulverizadorId) || "");
+      setVazaoSulco((a.sulco && a.sulco.vazao) || ""); setTanqueSulco((a.sulco && a.sulco.tanque) || ""); setPulverizadorSulcoId(maqAqui(a.sulco && a.sulco.pulverizadorId, pulverizadoresSulco));
     }
     const ps = (a.produtos || []).filter((p) => p && p.nome && p.uso !== "sulco").map((p) => ({ nome: p.nome, dose: String(p.dose == null ? "" : p.dose), unidade: p.unidade || "L", ...(p.uso ? { uso: p.uso } : {}), ...(num(p.mlPorDose) > 0 ? { mlPorDose: num(p.mlPorDose) } : {}) }));
     setProdutos(ps.length ? ps : [{ nome: "", dose: "", unidade: "L" }]);
     setObservacao(a.observacao || "");
     setRepetida(a);
     const semEstoque = ps.filter((p) => !(estoque || []).some((l) => chaveProduto(l.produto) === chaveProduto(p.nome))).map((p) => p.nome);
-    setMsgIA(`🔁 Copiado da recomendação de ${fmtD(a.dataRecomendada || "")}. Agora escolha os talhões desta vez e mude o que for diferente.` + (semEstoque.length ? ` ⚠ Sem compra no estoque: ${semEstoque.join(", ")}.` : ""));
+    setMsgIA(`🔁 Copiado da recomendação de ${fmtD(a.dataRecomendada || "")}${deFazenda ? ` da ${deFazenda}` : ""}. Agora escolha os talhões desta vez e mude o que for diferente.` + (semEstoque.length ? ` ⚠ Sem compra no estoque: ${semEstoque.join(", ")}.` : ""));
   }
   function aplicarLeitura(r, origem) {
     const rotulo = origem === "programa" ? "Passo do programa puxado" : "Receita lida";
@@ -36836,13 +36859,19 @@ function ModalRecomendacao({ fazenda, talhoes, estoque, mod, inicial, usuario, l
 
   return (
     <Modal titulo={`${inicial && !inicial.__novaDe ? "Editar" : "Nova"} recomendação — ${mod.nome}`} onFechar={onFechar}>
-      {!inicial && (anteriores || []).length > 0 && (
+      {!inicial && ((anteriores || []).length > 0 || (dasIrmas || []).length > 0) && (
         <div style={{ background: C.verdeBg, borderRadius: 12, padding: "8px 10px", marginBottom: 8 }}>
-          <button onClick={() => repetirDe(anteriores[0])} style={{ width: "100%", padding: "11px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14.5, textAlign: "left" }}>
+          {(anteriores || []).length > 0 && <button onClick={() => repetirDe(anteriores[0])} style={{ width: "100%", padding: "11px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 900, fontSize: 14.5, textAlign: "left" }}>
             🔁 Repetir a última recomendação
             <span style={{ display: "block", fontWeight: 600, fontSize: 12, opacity: 0.95, marginTop: 2 }}>{resumoRecomendacao(anteriores[0], talhoes)}</span>
-          </button>
-          {anteriores.length > 1 && (
+          </button>}
+          {(dasIrmas || []).map(({ fazenda: fz, a }) => (
+            <button key={fz.id} onClick={() => repetirDe(a, fz.nome)} style={{ width: "100%", padding: "9px 12px", background: "#fff", color: C.navy, border: `1.5px solid ${C.verde}`, borderRadius: 10, fontWeight: 900, fontSize: 13.5, textAlign: "left", marginTop: (anteriores || []).length ? 6 : 0 }}>
+              🔁 Repetir a última da {fz.nome}
+              <span style={{ display: "block", fontWeight: 600, fontSize: 12, color: C.cinza, marginTop: 2 }}>{resumoRecomendacao(a, fz.talhoes || [])}</span>
+            </button>
+          ))}
+          {(anteriores || []).length > 1 && (
             <select value="" onChange={(e) => repetirDe(anteriores[Number(e.target.value)])} style={{ marginTop: 6 }}>
               <option value="">ou repetir outra anterior…</option>
               {anteriores.slice(0, 25).map((a, i) => <option key={a.id || i} value={i}>{resumoRecomendacao(a, talhoes)}</option>)}
