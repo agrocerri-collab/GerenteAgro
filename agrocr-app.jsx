@@ -7155,6 +7155,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ...(mostrar("estoque") ? [["estoque", "📦", "Estoque atualizado", "Desconta o que foi aplicado"]] : []),
     ...(mostrar("ndvi") ? [["mapa", "🛰️", "Mapa NDVI", kml ? `${kml.poligonos.length} talhões · vigor da lavoura` : "Talhões e satélite"]] : []),
     ...(!MARCA_VENDA && mostrar("ndvi") && kml && (kml.poligonos || []).length ? [["mapa3d", "🏔️", "Fazenda em 3D", "Relevo, altitude e declividade dos talhões"]] : []),
+    ...(!MARCA_VENDA && mostrar("ndvi") && kml && (kml.poligonos || []).length ? [["ambiental", "🌳", "Situação ambiental", "CAR, PRODES, embargos, SIGEF"]] : []),
     // Lançar chuva direto do menu (Daniel 08/12/2026): o operador não precisa entrar na Pluviometria
     ...(mostrar("pluviometria") ? [["lancarchuva", "🌧️", "Lançar chuva", "Leitura do pluviômetro · dá para falar no 🎤"]] : []),
     ...(mostrar("pluviometria") ? [["chuva", "📊", "Pluviometria", (() => {
@@ -7393,6 +7394,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           registrar={registrar} onSalvar={(v) => gravar(kSolo(fazenda.id), v, setSolo, solo)} />
       )}
       {secao === "mapa3d" && !MARCA_VENDA && <SecaoMapa3D fazenda={fazenda} kml={kml} />}
+      {secao === "ambiental" && !MARCA_VENDA && <SecaoAmbiental fazenda={fazenda} kml={kml} />}
       {secao === "mapa" && (
         <SecaoMapa fazenda={fazenda} kml={kml} apls={apls} consultor={consultor} registrar={registrar} chuvas={chuvas}
           fotosMapa={fotosMapa} onSalvarFotos={(v) => gravar(kFotoMapa(fazenda.id), v, setFotosMapa, fotosMapa)}
@@ -9626,7 +9628,7 @@ function ModalConfiguracoes({ perfil, naNuvem, onSalvar, onFechar }) {
 
 // =========================== USO DO APP ===========================
 // Cada aparelho conta as telas que abre (por fazenda e mês) e, de tempos em tempos, soma na nuvem só os números.
-const NOMES_TELA_USO = { mapa3d: "Fazenda em 3D", inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
+const NOMES_TELA_USO = { mapa3d: "Fazenda em 3D", ambiental: "Situação ambiental", inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
   fungicidas: "Fungicidas", estoque: "Estoque", mapa: "Mapa NDVI", lancarchuva: "Lançar chuva", chuva: "Pluviometria", previsao: "Previsão do tempo", colheita: "Colheita",
   visitas: "Visitas técnicas", cotacoes: "Cotações", rh: "RH", diesel: "Máquinas e diesel", checklist: "Pegar/devolver máquina", ponto: "Ponto", rel: "Relatórios",
   comunidade: "Comunidade", suporte: "Suporte", guia: "Guia de campo", doc: "Documentos", passos: "Primeiros passos", fin_painel: "Financeiro" };
@@ -10467,6 +10469,229 @@ function centrosDosTalhoes(fazenda, kml) {
   return out;
 }
 
+// =========================== SITUAÇÃO AMBIENTAL ===========================
+// Daniel 27/12/2026: "faz uma pesquisa do CAR também, vem todos os documentos da fazenda. Inclusive se tem algum
+// PRODES". Tudo de bases públicas, que respondem direto do navegador (testadas em 27/12/2026):
+//  CAR (SICAR GeoServer, por estado) · PRODES Cerrado e Amazônia (INPE TerraBrasilis) · embargos IBAMA e ICMBio,
+//  SIGEF, terra indígena, unidades de conservação e assentamentos (PAMGIA do IBAMA).
+// O CAR que encosta nos talhões vira o contorno do imóvel; as outras camadas são cruzadas com ele.
+// Guarda só o resumo no aparelho (sem os desenhos) para mostrar a última pesquisa sem internet.
+// Nomes de pessoas e CPF/CNPJ dos embargos NÃO são mostrados nem guardados.
+const PAMGIA = "https://pamgia.ibama.gov.br/server/rest/services/01_Publicacoes_Bases/";
+const STATUS_CAR = { AT: "Ativo", PE: "Pendente", SU: "Suspenso", CA: "Cancelado" };
+const TIPO_CAR = { IRU: "Imóvel rural", AST: "Assentamento", PCT: "Povos e comunidades tradicionais" };
+const kAmbiental = (fid) => "agrocr:ambiental:" + fid;
+// anéis externos de uma geometria GeoJSON (Polygon / MultiPolygon), como [[lon, lat], …]
+function aneisDaGeometria(g) {
+  if (!g) return [];
+  if (g.type === "Polygon") return g.coordinates && g.coordinates[0] ? [g.coordinates[0]] : [];
+  if (g.type === "MultiPolygon") return (g.coordinates || []).map((p) => p && p[0]).filter(Boolean);
+  return [];
+}
+const caixaDoAnel = (a) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const [x, y] of a) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; };
+const caixasCruzam = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+// Área (ha) em comum entre dois conjuntos de anéis, por amostragem numa grade sobre a caixa em comum.
+// Precisão de uns poucos %: serve para dizer "12 ha do PRODES caem dentro do imóvel".
+function areaEmComumHa(aneisA, aneisB, lado) {
+  lado = lado || 70;
+  const ca = aneisA.map(caixaDoAnel), cb = aneisB.map(caixaDoAnel);
+  let total = 0;
+  for (let i = 0; i < aneisA.length; i++) for (let j = 0; j < aneisB.length; j++) {
+    if (!caixasCruzam(ca[i], cb[j])) continue;
+    const x0 = Math.max(ca[i][0], cb[j][0]), x1 = Math.min(ca[i][2], cb[j][2]), y0 = Math.max(ca[i][1], cb[j][1]), y1 = Math.min(ca[i][3], cb[j][3]);
+    if (x1 <= x0 || y1 <= y0) continue;
+    const dx = (x1 - x0) / lado, dy = (y1 - y0) / lado;
+    let dentro = 0;
+    for (let a = 0; a < lado; a++) for (let b = 0; b < lado; b++) {
+      const x = x0 + (a + 0.5) * dx, y = y0 + (b + 0.5) * dy;
+      if (pontoNoAnel(x, y, aneisA[i]) && pontoNoAnel(x, y, aneisB[j])) dentro++;
+    }
+    const { kx, ky } = escalasLocais((y0 + y1) / 2);
+    total += (dentro / (lado * lado)) * ((x1 - x0) * kx) * ((y1 - y0) * ky) / 10000;
+  }
+  return total;
+}
+// toca? (área em comum, ou um vértice de um dentro do outro — pega também faixa estreita)
+function aneisSeTocam(aneisA, aneisB) {
+  for (const a of aneisA) for (const b of aneisB) {
+    if (!caixasCruzam(caixaDoAnel(a), caixaDoAnel(b))) continue;
+    const passoA = Math.max(1, Math.floor(a.length / 400)), passoB = Math.max(1, Math.floor(b.length / 400));
+    for (let i = 0; i < a.length; i += passoA) if (pontoNoAnel(a[i][0], a[i][1], b)) return true;
+    for (let i = 0; i < b.length; i += passoB) if (pontoNoAnel(b[i][0], b[i][1], a)) return true;
+  }
+  return areaEmComumHa(aneisA, aneisB, 30) > 0;
+}
+const caixaDeTodos = (aneis) => { const cs = aneis.map(caixaDoAnel); return [Math.min(...cs.map((c) => c[0])), Math.min(...cs.map((c) => c[1])), Math.max(...cs.map((c) => c[2])), Math.max(...cs.map((c) => c[3]))]; };
+async function buscarJson(url) {
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const t = ctl ? setTimeout(() => ctl.abort(), 30000) : null;
+  try {
+    const r = await fetch(url, ctl ? { signal: ctl.signal } : {});
+    if (!r.ok) throw new Error("o serviço respondeu " + r.status);
+    const j = await r.json();
+    if (j && j.error) throw new Error((j.error && j.error.message) || "erro no serviço");
+    return j;
+  } catch (e) { throw new Error(e && e.name === "AbortError" ? "o serviço do governo não respondeu (tente mais tarde)" : (e && e.message) || "falhou"); }
+  finally { if (t) clearTimeout(t); }
+}
+const wfs = (base, camada, cx, max) => base + "?service=WFS&version=1.0.0&request=GetFeature&typeName=" + camada + "&outputFormat=application/json&maxFeatures=" + (max || 500) + "&bbox=" + cx.map((v) => v.toFixed(6)).join(",");
+const arcgis = (camada, cx) => PAMGIA + camada + "/query?geometry=" + cx.map((v) => v.toFixed(6)).join(",") + "&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&outSR=4326&resultRecordCount=500&f=geojson";
+const dataBr = (v) => { if (v == null || v === "") return ""; const d = typeof v === "number" ? new Date(v) : new Date(String(v).slice(0, 10) + "T12:00:00"); return isNaN(d) ? String(v) : d.toLocaleDateString("pt-BR"); };
+// Uma camada: busca na caixa, fica só com o que toca o imóvel, calcula a área em comum e resume os campos
+// Vizinho que só encosta na divisa (diferença de GPS entre os mapas) não conta: precisa ter pelo menos 0,1 ha
+// e 2% da própria área dentro (ou 1 ha). Embargo é diferente: mesmo só na divisa aparece, marcado "na divisa".
+const soNaDivisa = (haDentro, haTotal) => !(haDentro >= 0.1 && (haDentro >= 1 || haDentro >= 0.02 * haTotal));
+async function camadaAmbiental(url, imovel, resumir, manterDivisa) {
+  const j = await buscarJson(url);
+  const out = [];
+  for (const f of (j && j.features) || []) {
+    const an = aneisDaGeometria(f.geometry);
+    if (!an.length || !aneisSeTocam(an, imovel)) continue;
+    const haDentro = Math.round(areaEmComumHa(an, imovel) * 100) / 100;
+    const divisa = soNaDivisa(haDentro, an.reduce((s2, a) => s2 + areaPoligonoHa([a]), 0));
+    if (divisa && !manterDivisa) continue;
+    out.push({ ...resumir(f.properties || {}), haDentro, ...(divisa ? { divisa: true } : {}) });
+  }
+  return out;
+}
+// Resumo do que foi achado → avisos em linguagem simples (vermelho = olhar já; amarelo = conferir)
+function avisosAmbientais(r) {
+  const av = [];
+  if (!r) return av;
+  if (r.car && !r.car.erro) {
+    if (!r.car.itens.length) av.push({ nivel: "amarelo", txt: "Nenhum CAR encontrado em cima dos talhões. Confira se o imóvel tem CAR e se o mapa (KML) está no lugar certo." });
+    for (const c of r.car.itens) {
+      if (c.status === "SU" || c.status === "CA") av.push({ nivel: "vermelho", txt: "CAR " + c.cod + " está " + (STATUS_CAR[c.status] || c.status).toLowerCase() + "." });
+      else if (c.status === "PE") av.push({ nivel: "amarelo", txt: "CAR " + c.cod + " está pendente." });
+    }
+  }
+  const emb = [...((r.ibama && r.ibama.itens) || []), ...((r.icmbio && r.icmbio.itens) || [])];
+  const embDentro = emb.filter((e) => !e.divisa), embDivisa = emb.filter((e) => e.divisa);
+  if (embDentro.length) av.push({ nivel: "vermelho", txt: embDentro.length + (embDentro.length === 1 ? " área embargada dentro" : " áreas embargadas dentro") + " do imóvel." });
+  if (embDivisa.length) av.push({ nivel: "amarelo", txt: embDivisa.length + (embDivisa.length === 1 ? " embargo encosta" : " embargos encostam") + " na divisa do imóvel (vizinho). Confira." });
+  const prodes = [...((r.prodesCerrado && r.prodesCerrado.itens) || []), ...((r.prodesAmz && r.prodesAmz.itens) || [])].filter((p) => p.haDentro > 0);
+  const depois2008 = prodes.filter((p) => num(p.ano) >= 2009);
+  if (depois2008.length) av.push({ nivel: "amarelo", txt: "PRODES: " + fmtN(Math.round(depois2008.reduce((s2, p) => s2 + p.haDentro, 0) * 10) / 10) + " ha de abertura depois de 2008 dentro do imóvel (anos " + [...new Set(depois2008.map((p) => p.ano))].sort().join(", ") + "). Confira se houve autorização (ASV)." });
+  if ((r.ti && r.ti.itens.length) || (r.uc && r.uc.itens.length) || (r.ucEst && r.ucEst.itens.length)) av.push({ nivel: "amarelo", txt: "O imóvel encosta em terra indígena ou unidade de conservação — veja abaixo." });
+  if (!av.length) av.push({ nivel: "verde", txt: "Nada encontrado de embargo, PRODES depois de 2008, terra indígena ou unidade de conservação no imóvel." });
+  return av;
+}
+async function pesquisarAmbiental(fazenda, kml, aoAndar) {
+  const talhoes = ((kml && kml.poligonos) || []).filter((p) => p && p.aneis && p.aneis[0] && p.aneis[0].length >= 3).map((p) => p.aneis[0]);
+  if (!talhoes.length) throw new Error("a fazenda precisa do mapa dos talhões (KML)");
+  const uf = (ufDaFazenda(fazenda) || "TO").toLowerCase();
+  const r = { data: new Date().toISOString(), uf: uf.toUpperCase() };
+  const tentar = async (chave, fn) => { aoAndar && aoAndar(chave); try { r[chave] = { itens: await fn() }; } catch (e) { r[chave] = { erro: e.message || "falhou", itens: [] }; } };
+  // 1) CAR: o que encosta nos talhões
+  let carAneis = [];
+  await tentar("car", async () => {
+    const cx = caixaDeTodos(talhoes);
+    const j = await buscarJson(wfs("https://geoserver.car.gov.br/geoserver/sicar/ows", "sicar:sicar_imoveis_" + uf, cx, 200));
+    const itens = [];
+    for (const f of (j && j.features) || []) {
+      const an = aneisDaGeometria(f.geometry); const p = f.properties || {};
+      if (!an.length || !aneisSeTocam(an, talhoes)) continue;
+      if (p.status_imovel === "CA") continue;   // cancelado não é o imóvel de hoje (aparece em histórico)
+      const haTal = areaEmComumHa(an, talhoes);
+      if (haTal < 0.5) continue;   // CAR vizinho que só encosta na beira do talhão
+      carAneis.push(...an);
+      itens.push({ cod: p.cod_imovel || "", status: p.status_imovel || "", condicao: p.condicao || "", areaHa: num(p.area), municipio: p.municipio || "", modulos: num(p.m_fiscal), tipo: p.tipo_imovel || "", criado: dataBr(p.dat_criacao), haTalhoes: Math.round(haTal * 10) / 10 });
+    }
+    return itens;
+  });
+  const imovel = carAneis.length ? carAneis : talhoes;
+  r.base = carAneis.length ? "car" : "talhoes";
+  const cx = caixaDeTodos(imovel);
+  // 2) o resto, cruzado com o imóvel
+  await tentar("prodesCerrado", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-cerrado-nb:yearly_deforestation", cx), imovel,
+    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 })));
+  await tentar("prodesAmz", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-legal-amz:yearly_deforestation", cx), imovel,
+    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 })));
+  await tentar("ibama", () => camadaAmbiental(arcgis("adm_embargos_ibama_a/FeatureServer/0", cx), imovel,
+    (p) => ({ tad: [p.num_tad, p.serie_tad].filter(Boolean).join("-"), data: dataBr(p.dat_embargo), areaEmbargadaHa: num(p.qtd_area_embargada), imovel: p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.des_tad || "").slice(0, 300), processo: p.num_processo || "" }), true));
+  await tentar("icmbio", () => camadaAmbiental(arcgis("adm_embargo_icmbio_a/FeatureServer/0", cx), imovel,
+    (p) => ({ tad: p.numero_emb || p.num_tad || p.numero || "", data: dataBr(p.data_embar || p.dat_embargo || p.data), areaEmbargadaHa: num(p.area_ha || p.qtd_area_embargada), imovel: p.nome_imove || p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.infracao || p.des_tad || "").slice(0, 300), processo: p.processo || p.num_processo || "" }), true));
+  await tentar("sigef", () => camadaAmbiental(arcgis("lim_imovel_sigef_privado_a/FeatureServer/9", cx), imovel,
+    (p) => ({ nome: p.nome_area || "", codigo: p.codigo_imo || "", status: p.status || p.situacao_i || "", aprovado: dataBr(p.data_aprov), art: p.art || "" })));
+  await tentar("ti", () => camadaAmbiental(arcgis("lim_terra_indigena_a/FeatureServer/12", cx), imovel,
+    (p) => ({ nome: p.terrai_nom || p.terrai_nome || "", etnia: p.etnia_nome || "", fase: p.fase_ti || "" })));
+  await tentar("uc", () => camadaAmbiental(arcgis("lim_unidade_conservacao_a/FeatureServer/13", cx), imovel,
+    (p) => ({ nome: p.nome || p.nome_uc || "", tipo: p.sigla || p.categoria || "", gestor: p.administra || "Federal", grupo: p.siglagrupo === "PI" ? "Proteção integral" : p.siglagrupo === "US" ? "Uso sustentável" : "" })));
+  await tentar("ucEst", () => camadaAmbiental(arcgis("lim_unidade_conservacao_est_a/FeatureServer/14", cx), imovel,
+    (p) => ({ nome: p.nome || "", tipo: p.classe || "", gestor: p.orgao || p.governo || "Estadual", grupo: p.protecao ? String(p.protecao).toLowerCase() : "" })));
+  await tentar("assent", () => camadaAmbiental(arcgis("assentamentos_incra/FeatureServer/1", cx), imovel,
+    (p) => ({ nome: p.nome_proje || p.nome_projeto || p.nome || "", municipio: p.municipio || "", familias: num(p.capacidade || p.num_famili) })));
+  aoAndar && aoAndar("");
+  return r;
+}
+const NOMES_CAMADA_AMB = { car: "CAR", prodesCerrado: "PRODES Cerrado", prodesAmz: "PRODES Amazônia", ibama: "Embargos IBAMA", icmbio: "Embargos ICMBio", sigef: "SIGEF (INCRA)", ti: "Terra indígena", uc: "Unidade de conservação federal", ucEst: "Unidade de conservação estadual", assent: "Assentamento do INCRA" };
+function SecaoAmbiental({ fazenda, kml }) {
+  const [res, setRes] = useState(() => { try { return JSON.parse(localStorage.getItem(kAmbiental(fazenda.id)) || "null"); } catch (e) { return null; } });
+  const [andando, setAndando] = useState("");
+  const [buscando, setBuscando] = useState(false);
+  const [erro, setErro] = useState("");
+  async function pesquisar() {
+    if (navigator.onLine === false) { setErro("A pesquisa precisa de internet."); return; }
+    setErro(""); setBuscando(true);
+    try {
+      const r = await pesquisarAmbiental(fazenda, kml, setAndando);
+      setRes(r); try { localStorage.setItem(kAmbiental(fazenda.id), JSON.stringify(r)); } catch (e) {}
+    } catch (e) { setErro(e.message || "não deu para pesquisar"); }
+    setBuscando(false); setAndando("");
+  }
+  useEffect(() => { if (!res && navigator.onLine !== false) pesquisar(); }, []);
+  const avisos = avisosAmbientais(res);
+  const cor = { vermelho: ["#FDECEC", C.vermelho], amarelo: [C.amareloBg, "#7A5C00"], verde: [C.okBg, C.ok] };
+  const bloco = (chave, titulo, linhas, vazio) => {
+    const c = res && res[chave];
+    if (!c) return null;
+    return (
+      <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px" }}>
+        <b style={{ color: C.navy }}>{titulo}</b>
+        {c.erro ? <div style={{ fontSize: 12.5, color: C.vermelho, marginTop: 4 }}>Não consultado: {c.erro}</div>
+          : !c.itens.length ? <div style={{ fontSize: 13, color: C.cinza, marginTop: 4 }}>{vazio}</div>
+          : <div style={{ display: "grid", gap: 6, marginTop: 6 }}>{c.itens.map((it, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.5, borderTop: i ? `1px solid ${C.borda}` : "none", paddingTop: i ? 6 : 0 }}>{linhas(it)}</div>)}</div>}
+      </div>
+    );
+  };
+  const prodesLinhas = (it) => <><b>{it.ano}</b> · {fmtN(it.haDentro)} ha dentro do imóvel{it.areaTotalHa ? ` (polígono de ${fmtN(it.areaTotalHa)} ha)` : ""} · imagem de {it.data}{num(it.ano) >= 2009 && <span style={{ color: "#7A5C00", fontWeight: 800 }}> · depois de 2008</span>}</>;
+  const embLinhas = (it) => <><b>Embargo {it.tad}</b> de {it.data}{it.areaEmbargadaHa ? ` · ${fmtN(it.areaEmbargadaHa)} ha embargados` : ""} · {it.divisa ? "encosta na divisa do imóvel" : `${fmtN(it.haDentro)} ha dentro do imóvel`}{it.imovel && <div>Imóvel: {it.imovel}{it.municipio ? ` · ${it.municipio}` : ""}</div>}{it.motivo && <div style={{ color: C.cinza, fontSize: 12 }}>{it.motivo}</div>}{it.processo && <div style={{ color: C.cinza, fontSize: 12 }}>Processo {it.processo}</div>}</>;
+  const ucLinhas = (it) => <><b>{it.nome}</b>{it.tipo ? ` · ${it.tipo}` : ""}{it.grupo ? ` · ${it.grupo}` : ""} · {it.gestor} · {fmtN(it.haDentro)} ha em comum</>;
+  return (
+    <div className="imprimivel">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>Situação ambiental · {fazenda.nome}</div>
+          <div style={{ fontSize: 12.5, color: C.cinza }}>{res ? `Pesquisado em ${new Date(res.data).toLocaleString("pt-BR")} · ${res.base === "car" ? "cruzado com o contorno do CAR" : "cruzado com os talhões (CAR não achado)"}` : "Bases públicas do governo, cruzadas com o mapa da fazenda"}</div>
+        </div>
+        <button onClick={pesquisar} disabled={buscando} style={{ padding: "10px 14px", borderRadius: 10, fontWeight: 800, border: "none", background: C.navy, color: "#fff" }}>{buscando ? "Pesquisando…" : res ? "🔄 Pesquisar de novo" : "Pesquisar"}</button>
+        {res && !buscando && <BotaoPdfWhats compacto nome={`situacao-ambiental-${fazenda.nome}`} titulo={`Situação ambiental — ${fazenda.nome}`} />}
+      </div>
+      {buscando && <div style={{ background: C.fundo, borderRadius: 12, padding: 12, fontWeight: 700, color: C.navy }}>Consultando {NOMES_CAMADA_AMB[andando] || "…"}</div>}
+      {erro && <div style={{ background: "#FDECEC", color: C.vermelho, borderRadius: 12, padding: 12, fontWeight: 700 }}>{erro}</div>}
+      {res && !buscando && (
+        <div style={{ display: "grid", gap: 8 }}>
+          <div style={{ display: "grid", gap: 6 }}>{avisos.map((a, i) => <div key={i} style={{ background: cor[a.nivel][0], color: cor[a.nivel][1], borderRadius: 10, padding: "8px 12px", fontWeight: 800, fontSize: 13.5 }}>{a.nivel === "vermelho" ? "⚠️ " : a.nivel === "amarelo" ? "🔎 " : "✅ "}{a.txt}</div>)}</div>
+          {bloco("car", "📋 CAR — Cadastro Ambiental Rural", (it) => <><b>{it.cod}</b><div>{STATUS_CAR[it.status] || it.status}{it.condicao ? ` · ${it.condicao}` : ""}</div><div>{fmtArea(it.areaHa)} · {fmtN(it.modulos)} módulos fiscais · {TIPO_CAR[it.tipo] || it.tipo} · {it.municipio}{it.criado ? ` · cadastrado em ${it.criado}` : ""}</div><div style={{ color: C.cinza, fontSize: 12 }}>{fmtArea(it.haTalhoes)} dos talhões caem dentro deste CAR</div></>, "Nenhum CAR achado em cima dos talhões.")}
+          {bloco("prodesCerrado", "🛰️ PRODES Cerrado (INPE)", prodesLinhas, "Nenhuma abertura de área detectada pelo PRODES no imóvel.")}
+          {res.prodesAmz && (res.prodesAmz.erro || res.prodesAmz.itens.length > 0) && bloco("prodesAmz", "🛰️ PRODES Amazônia (INPE)", prodesLinhas, "")}
+          {bloco("ibama", "🚫 Embargos do IBAMA", embLinhas, "Nenhum embargo do IBAMA no imóvel.")}
+          {bloco("icmbio", "🚫 Embargos do ICMBio", embLinhas, "Nenhum embargo do ICMBio no imóvel.")}
+          {bloco("sigef", "📐 SIGEF — certificação no INCRA", (it) => <><b>{it.nome || "Parcela"}</b> · {it.status}{it.aprovado ? ` em ${it.aprovado}` : ""}<div style={{ color: C.cinza, fontSize: 12 }}>Código do imóvel {it.codigo}{it.art ? ` · ART ${it.art}` : ""} · {fmtN(it.haDentro)} ha em comum</div></>, "Nenhuma parcela certificada no SIGEF encontrada no imóvel.")}
+          {bloco("ti", "🪶 Terra indígena (FUNAI)", (it) => <><b>{it.nome}</b> · {it.etnia} · {it.fase} · {fmtN(it.haDentro)} ha em comum</>, "Não encosta em terra indígena.")}
+          {bloco("uc", "🌳 Unidade de conservação federal", ucLinhas, "Não encosta em unidade de conservação federal.")}
+          {bloco("ucEst", "🌳 Unidade de conservação estadual", ucLinhas, "Não encosta em unidade de conservação estadual.")}
+          {bloco("assent", "🏘️ Assentamento do INCRA", (it) => <><b>{it.nome}</b>{it.municipio ? ` · ${it.municipio}` : ""} · {fmtN(it.haDentro)} ha em comum</>, "Não encosta em assentamento.")}
+          <div style={{ fontSize: 11.5, color: C.cinza, lineHeight: 1.5 }}>
+            Fontes públicas: SICAR (CAR), INPE/TerraBrasilis (PRODES), IBAMA/PAMGIA (embargos, SIGEF, terras indígenas da FUNAI, unidades de conservação, assentamentos do INCRA).
+            O PRODES mostra onde a vegetação nativa foi aberta, mas não diz se foi com autorização. Áreas calculadas pelo mapa, aproximadas.
+            Os documentos em si (recibo do CAR, CCIR, ITR, matrícula, licenças) não saem dessas bases: guarde os PDFs em Documentos da fazenda.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 // =========================== FAZENDA EM 3D ===========================
 // Daniel 27/12/2026 (visto num site de imóvel rural): a fazenda em 3D, com o relevo realçado e a ficha de
 // altitude e declividade de cada talhão. Só no AgroCR por enquanto ("se der certo, a gente joga pro GerenteAgro").
