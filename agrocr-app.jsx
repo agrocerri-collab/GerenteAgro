@@ -7842,7 +7842,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
@@ -24778,18 +24778,63 @@ function FormChecklist({ tipo, maquinas, situacao, saida, usuario, funcionarios,
 }
 
 // QR Code desenhado em SVG (gerador em vendor/qrcode.min.js — funciona sem internet)
-function QRCodeSvg({ texto, tam, classe }) {
+// centro = { logo, texto }: selo branco pequeno no meio (logo da fazenda e/ou nº da frota)
+function QRCodeSvg({ texto, tam, classe, centro }) {
   const g = window.QRGerador;
+  const comSelo = !!(centro && (centro.logo || centro.texto));
   if (!g || !texto) return <div style={{ width: tam || 160, height: tam || 160, background: C.fundo, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.cinza, textAlign: "center" }}>QR indisponível — atualize o app</div>;
-  const q = new g.QRCode(-1, g.NIVEL.M); q.addData(String(texto)); q.make();
+  const q = new g.QRCode(-1, comSelo ? g.NIVEL.H : g.NIVEL.M); q.addData(String(texto)); q.make();
   const n = q.getModuleCount(), b = 4, total = n + b * 2;
   let d = "";
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + b},${r + b}h1v1h-1z`;
-  return <svg className={classe} width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" /></svg>;
+  let selo = null;
+  if (comSelo) {
+    const lado = Math.round(n * 0.3), x = (total - lado) / 2, so = !centro.logo, txt = String(centro.texto || "");
+    const hLogo = centro.texto ? lado * 0.62 : lado * 0.86, fonte = so ? Math.min(lado * 0.55, (lado * 1.5) / Math.max(1, txt.length)) : lado * 0.24;
+    selo = (
+      <g>
+        <rect x={x - 0.6} y={x - 0.6} width={lado + 1.2} height={lado + 1.2} rx={lado * 0.14} fill="#fff" />
+        {centro.logo && <image href={centro.logo} x={x + lado * 0.07} y={x + (centro.texto ? lado * 0.04 : lado * 0.07)} width={lado * 0.86} height={hLogo} preserveAspectRatio="xMidYMid meet" />}
+        {centro.texto && <text x={total / 2} y={so ? x + lado / 2 : x + lado * 0.92} textAnchor="middle" dominantBaseline={so ? "central" : "auto"} fontFamily="Arial, sans-serif" fontWeight="900" fontSize={fonte} fill="#0B2545" style={{ shapeRendering: "auto" }}>{txt}</text>}
+      </g>
+    );
+  }
+  return <svg className={classe} width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" />{selo}</svg>;
 }
 const linkDaMaquina = (fazendaId, maquinaId) => `${URL_APP}/#f=${encodeURIComponent(fazendaId)}&s=checklist&q=${encodeURIComponent(maquinaId)}`;
-function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
+// logo para etiqueta: fundo branco (PNG transparente não fica preto), no máximo 320 px, JPEG leve para ir junto da fazenda
+function logoParaEtiqueta(file) {
+  return new Promise((ok, erro) => {
+    const le = new FileReader();
+    le.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 320 / Math.max(img.width, img.height));
+        const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+        ok(cv.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = erro; img.src = e.target.result;
+    };
+    le.onerror = erro; le.readAsDataURL(file);
+  });
+}
+function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) {
   const folha = useRef(null);
+  const chaveOp = `agrocr:etiquetas:${fazenda.id}`;
+  const [op, setOp] = useState(() => { try { return { ondeLogo: "qr", frotaNoQr: false, ...(JSON.parse(localStorage.getItem(chaveOp) || "{}")) }; } catch (e) { return { ondeLogo: "qr", frotaNoQr: false }; } });
+  const mudaOp = (m) => setOp((o) => { const n = { ...o, ...m }; try { localStorage.setItem(chaveOp, JSON.stringify(n)); } catch (e) {} return n; });
+  const [erroLogo, setErroLogo] = useState("");
+  const logo = fazenda.logoEtiqueta || "";
+  const escolherLogo = async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+    setErroLogo("");
+    try { const url = await logoParaEtiqueta(f); onAtualizarFazenda && onAtualizarFazenda({ ...fazenda, logoEtiqueta: url }); if (op.ondeLogo === "nao") mudaOp({ ondeLogo: "qr" }); }
+    catch (err) { setErroLogo("Não consegui abrir essa imagem. Tente uma foto ou um arquivo PNG/JPG."); }
+  };
+  const logoQr = logo && op.ondeLogo === "qr" ? logo : "";
+  const logoCanto = logo && op.ondeLogo === "canto" ? logo : "";
+  const chip = (ativo) => ({ padding: "7px 12px", borderRadius: 9, border: `1.5px solid ${ativo ? C.navy : C.borda}`, background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navy, fontWeight: 800, fontSize: 12.5 });
   return (
     <div>
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
@@ -24798,6 +24843,33 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
         <BotaoPdfWhats compacto nome={`etiquetas-qr-${fazenda.nome}`} titulo={`Etiquetas QR das máquinas · ${fazenda.nome}`} alvo={() => folha.current} />
       </div>
       <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Sai 2 etiquetas por folha A4. Imprima, recorte na linha tracejada e cole no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
+      <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginBottom: 10, display: "grid", gap: 8 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 13.5 }}>Opcional</div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          {logo ? <img src={logo} alt="logo da fazenda" style={{ height: 44, maxWidth: 110, objectFit: "contain", background: "#fff", borderRadius: 8, border: `1px solid ${C.borda}`, padding: 3 }} /> : null}
+          {onAtualizarFazenda && (
+            <label style={{ margin: 0, ...chip(false), cursor: "pointer" }}>
+              {logo ? "Trocar a logo" : "🖼️ Pôr a logo da fazenda"}
+              <input type="file" accept="image/*" onChange={escolherLogo} style={{ display: "none" }} />
+            </label>
+          )}
+          {logo && onAtualizarFazenda && <button onClick={async () => { if (await perguntaSimNao("Tirar a logo das etiquetas?")) onAtualizarFazenda({ ...fazenda, logoEtiqueta: null }); }} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12.5, fontWeight: 700 }}>tirar a logo</button>}
+        </div>
+        {erroLogo && <div style={{ color: C.vermelho, fontSize: 12.5 }}>{erroLogo}</div>}
+        {logo && (
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 12.5 }}>
+            <span style={{ color: C.navyEscuro, fontWeight: 700 }}>Logo:</span>
+            <button onClick={() => mudaOp({ ondeLogo: "qr" })} style={chip(op.ondeLogo === "qr")}>pequena no meio do QR</button>
+            <button onClick={() => mudaOp({ ondeLogo: "canto" })} style={chip(op.ondeLogo === "canto")}>no canto da etiqueta</button>
+            <button onClick={() => mudaOp({ ondeLogo: "nao" })} style={chip(op.ondeLogo === "nao")}>não usar</button>
+          </div>
+        )}
+        <label style={{ margin: 0, display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: C.navyEscuro, fontWeight: 700 }}>
+          <input type="checkbox" checked={!!op.frotaNoQr} onChange={(e) => mudaOp({ frotaNoQr: e.target.checked })} style={{ width: 20, height: 20 }} />
+          Nº da frota pequeno no meio do QR
+        </label>
+        {(logoQr || op.frotaNoQr) && <div style={{ fontSize: 11.5, color: C.cinza }}>O QR continua lendo normal com o selo no meio. Teste com a câmera antes de imprimir todas.</div>}
+      </div>
       {/* 2 etiquetas por folha A4 (Daniel 23/12/2026): cada uma meia folha, QR grande à esquerda e a frota em destaque */}
       <style>{`
         .etq-maq { aspect-ratio: 190 / 132; width: 100%; max-width: 620px; }
@@ -24808,13 +24880,15 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
           .etq-maq .etq-qr { width: 92mm !important; height: 92mm !important; }
           .etq-maq .etq-frota { font-size: 30pt !important; }
           .etq-maq .etq-nome { font-size: 20pt !important; }
+          .etq-maq .etq-logo { height: 16mm !important; }
         }
       `}</style>
       <div ref={folha} className="imprimivel" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, background: "#fff", padding: 8 }}>
         {(maquinas || []).map((m) => (
           <div key={m.id} className="etq-maq" style={{ border: "2px dashed #9AA7B4", borderRadius: 14, padding: 14, background: "#fff", display: "flex", alignItems: "center", gap: 16, boxSizing: "border-box", breakInside: "avoid" }}>
-            <QRCodeSvg classe="etq-qr" texto={linkDaMaquina(fazenda.id, m.id)} tam={260} />
-            <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+            <QRCodeSvg classe="etq-qr" texto={linkDaMaquina(fazenda.id, m.id)} tam={260} centro={{ logo: logoQr, texto: op.frotaNoQr ? String(m.frota == null ? "" : m.frota).trim() : "" }} />
+            <div style={{ flex: 1, minWidth: 0, textAlign: "left", position: "relative" }}>
+              {logoCanto && <img className="etq-logo" src={logoCanto} alt="" style={{ position: "absolute", top: 0, right: 0, height: 42, maxWidth: "34%", objectFit: "contain" }} />}
               {String(m.frota == null ? "" : m.frota).trim() && <div className="etq-frota" style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 28, borderRadius: 10, padding: "4px 16px", marginBottom: 8 }}>FROTA {String(m.frota).trim()}</div>}
               <div className="etq-nome" style={{ fontWeight: 900, color: C.navy, fontSize: 20, lineHeight: 1.15 }}>{m.nome}</div>
               <div style={{ fontSize: 13, color: C.cinza, margin: "4px 0 10px" }}>{[m.tipo, m.marca, fazenda.nome].filter(Boolean).join(" · ")}</div>
@@ -24829,7 +24903,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar }) {
   );
 }
 
-function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut }) {
+function SecaoChecklist({ onAtualizarFazenda, fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut }) {
   const acoes = acoesDiesel || ["abast", "saida", "manut"];
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
   const [etiquetas, setEtiquetas] = useState(false);
@@ -24882,7 +24956,7 @@ function SecaoChecklist({ fazenda, maquinas, checklists, usuario, funcionarios, 
     registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · ${medidaDo(rec).nome} ${fmtN(medidaDo(rec).v)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : rec.tipo === "devolver" && rec.kmRodados != null ? ` · rodou ${fmtN(rec.kmRodados)} km` : ` · ${rec.operacao}`}${rec.gasolinaL ? ` · ${fmtN(rec.gasolinaL)} L de gasolina` : ""}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}${Object.values(rec.itens || {}).includes("nao_observei") ? ` · 👁 itens não observados (responsável: ${rec.quem})` : ""}`);
     setForm(null);
   };
-  if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} />;
+  if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} onAtualizarFazenda={onAtualizarFazenda} />;
   if (menuMaq && !form) {
     const m = (maquinas || []).find((x) => x.id === menuMaq);
     const uso = (situacaoMaquinas(checklists)[menuMaq] || {}).emUso;
