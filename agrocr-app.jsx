@@ -3836,6 +3836,24 @@ function TelaGrupoGeral({ grupo, fazendas, onFechar, usuario, podeMover = true, 
 // lançamento. Grava a compra de cada fazenda (na safra atual dela) sem precisar abrir uma por uma.
 const MANTER = "__manter";
 // aplica a edição num lançamento de compra. comum: campos para todos (MANTER/"" = não mexe); linha: {qtd, preco} deste lançamento
+// Quanto da compra já veio em nota, depois de editar a quantidade/unidade (Daniel 28/12/2026: lançou 21 pacotes
+// de 5 kg, corrigiu para 105 kg e o app dizia "faturado 21 de 105 kg"). Se estava TODO faturado, continua todo
+// faturado quando a pessoa confirma (cobreTudo) ou quando a unidade mudou (troca de embalagem); unidade mudou
+// sem cobrir tudo: converte; mesma unidade e só a quantidade mudou: a nota cobriu o mesmo tanto de antes.
+function faturadoAposEdicao(antes, depois, cobreTudo) {
+  const fat = num(antes && antes.faturadoQtd);
+  if (!(fat > 0)) return antes ? antes.faturadoQtd : undefined;
+  const q0 = num(antes.qtd), q1 = num(depois.qtd), u0 = antes.unidade || "", u1 = depois.unidade || u0;
+  if (cobreTudo === true) return q1;
+  if (Math.abs(q1 - q0) < 1e-9 && u1 === u0) return fat;
+  if (cobreTudo === undefined && u1 !== u0 && q0 > 0 && fat >= q0 - 1e-9) return q1;
+  if (u1 !== u0) {
+    const a = normalizar(1, u0), b = normalizar(1, u1);
+    if (a.base && a.base === b.base && num(b.v) > 0) return Math.round((fat * num(a.v)) / num(b.v) * 1000) / 1000;
+    if (q0 > 0) return Math.round(fat * (q1 / q0) * 1000) / 1000;
+  }
+  return fat;
+}
 function aplicarEdicaoCompra(p, comum, linha) {
   const o = { ...p };
   const c = comum || {};
@@ -3850,6 +3868,7 @@ function aplicarEdicaoCompra(p, comum, linha) {
     if (linha.qtd !== undefined && String(linha.qtd).trim() !== "" && num(linha.qtd) >= 0) o.qtd = num(linha.qtd);
     if (linha.preco !== undefined && String(linha.preco).trim() !== "" && !p.barter && p.moeda !== "US$") o.preco = num(linha.preco);
   }
+  if (num(p.faturadoQtd) > 0) o.faturadoQtd = faturadoAposEdicao(p, o);
   return o;
 }
 // O estoque liga compra, entrega, ajuste e recomendação PELO NOME do produto: trocar o nome ou a unidade
@@ -11843,6 +11862,54 @@ function entregasDaChegada(itens, info, quem, fornecedores) {
   });
 }
 
+// notas fiscais ligadas a uma compra: pelo id gravado na compra (notasIds/deNota) ou, nas antigas, pelo número da NF
+function notasDaCompra(compra, notas) {
+  const ids = new Set([...((compra && compra.notasIds) || []), ...(compra && compra.deNota ? [compra.deNota] : [])]);
+  const porId = (notas || []).filter((n) => ids.has(n.id));
+  if (porId.length) return porId;
+  const nf = (compra && compra.nf) || (String((compra && compra.obs) || "").match(/NF\s*(\d+)/) || [])[1] || "";
+  return nf ? (notas || []).filter((n) => mesmaNf(n.numero, nf)) : [];
+}
+function ModalVerNota({ nota, compra, onFechar, onCobreTudo }) {
+  const itens = nota.itens || [];
+  const casa = (it) => !!casarItemNota(it.descricao, [{ produto: compra.produto }]);
+  const origem = { xml: "XML", foto: "foto (lida por IA)", pdf: "PDF (lido por IA)", manual: "digitada à mão", sefaz: "SEFAZ" }[nota.origem] || "";
+  const falta = num(compra.qtd) - num(compra.faturadoQtd);
+  return (
+    <Modal titulo={`Nota fiscal ${nota.numero || "s/n"}${nota.serie ? "/" + nota.serie : ""}`} onFechar={onFechar}>
+      <div style={{ fontSize: 14, lineHeight: 1.6 }}>
+        <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>{nota.emitente || "Emitente não informado"}</div>
+        {nota.cnpjEmitente && <div style={{ fontSize: 12.5, color: C.cinza }}>CNPJ {nota.cnpjEmitente}</div>}
+        <div>Emitida em <b>{nota.data ? fmtD(String(nota.data).slice(0, 10)) : "—"}</b> · total <b>{fmtMoeda(nota.valorTotal)}</b>{origem ? ` · ${origem}` : ""}</div>
+        {(nota.formaPagamento || nota.vencimento) && <div>{nota.formaPagamento || ""}{nota.vencimento ? ` · vence ${fmtD(nota.vencimento)}` : ""}{nota.pago ? " · ✓ paga" : ""}</div>}
+        {nota.chave && <div style={{ fontSize: 11.5, color: C.cinza, wordBreak: "break-all" }}>Chave {nota.chave}</div>}
+      </div>
+      <div style={{ fontWeight: 800, color: C.navy, marginTop: 12, marginBottom: 4 }}>Itens da nota</div>
+      <div style={{ display: "grid", gap: 6 }}>
+        {itens.length === 0 && <div style={{ fontSize: 13, color: C.cinza }}>Esta nota não tem itens lançados.</div>}
+        {itens.map((it, i) => {
+          const dele = casa(it);
+          return (
+            <div key={i} style={{ border: `1.5px solid ${dele ? C.verde : C.borda}`, background: dele ? C.verdeBg : "#fff", borderRadius: 10, padding: "7px 10px", fontSize: 13 }}>
+              <div style={{ fontWeight: 800, color: C.navyEscuro }}>{it.descricao || "Item " + (i + 1)}</div>
+              <div><b>{fmtN(num(it.qtd))} {it.unidade || ""}</b> × {fmtMoeda(it.valorUnit)} = {fmtMoeda(it.valorTotal)}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 12px", marginTop: 12, fontSize: 13 }}>
+        <b>Esta compra:</b> {compra.produto} · {fmtN(num(compra.qtd))} {compra.unidade}
+        {num(compra.faturadoQtd) > 0 && <> · faturado {fmtN(num(compra.faturadoQtd))} {compra.unidade}</>}
+        {falta > 1e-9 && num(compra.faturadoQtd) > 0 && <div style={{ color: "#7A5C00", marginTop: 4 }}>Se a nota acima já é a compra inteira (por exemplo, veio em pacote e a compra está em kg), marque abaixo.</div>}
+      </div>
+      {onCobreTudo && falta > 1e-9 && (
+        <button onClick={onCobreTudo} style={{ width: "100%", marginTop: 8, padding: 12, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>
+          ✓ Esta nota cobre a compra toda ({fmtN(num(compra.qtd))} {compra.unidade} faturados)
+        </button>
+      )}
+    </Modal>
+  );
+}
 function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFornecedores, produtosCatalogo, onSalvar, rateio, abrirLeitura, talhoes, onLancarBarter, usuario, notas, entregas, onSalvarEntregas }) {
   const registrarChegada = (itens, info) => {
     if (!onSalvarEntregas || !info) return;
@@ -11854,6 +11921,7 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
   const [modal, setModal] = useState(false);
   const [dividindo, setDividindo] = useState(null);   // compra a dividir entre safra e safrinha
   const [modalNota, setModalNota] = useState(false); // leitura de nota com IA
+  const [verNota, setVerNota] = useState(null);      // { nota, compraId } — abrir a nota fiscal ligada à compra
   useEffect(() => { if (abrirLeitura) setModalNota(true); }, [abrirLeitura]);
 
   // Rateio pelo grupo: divide a quantidade pela ÁREA de cada fazenda.
@@ -12113,6 +12181,11 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
                   )}
                 </div>
                 <div style={{ fontSize: 12, color: C.cinza }}>{i.obs || ""}</div>
+                {notasDaCompra(i, notas).map((n) => (
+                  <button key={n.id} onClick={() => setVerNota({ nota: n, compraId: i.id })} style={{ marginTop: 4, marginRight: 6, padding: "4px 10px", background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 8, fontWeight: 800, fontSize: 12 }}>
+                    🧾 Abrir a NF {n.numero || "s/n"}
+                  </button>
+                ))}
               </div>
               <div style={{ textAlign: "right" }}>
                 <b>{i.qtd} {i.unidade}</b>
@@ -12303,6 +12376,16 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
           registrar && registrar("Compra dividida", `${dividindo.produto}: ${fmtN(num(a.qtd))} ${a.unidade} ${a.ciclo}${a.cultura ? " (" + a.cultura + ")" : ""} + ${fmtN(num(b.qtd))} ${b.unidade} ${b.ciclo}${b.cultura ? " (" + b.cultura + ")" : ""}`);
           setDividindo(null);
         }} />}
+      {verNota && (() => {
+        const compra = prog.find((x) => x.id === verNota.compraId);
+        if (!compra) return null;
+        return <ModalVerNota nota={verNota.nota} compra={compra} onFechar={() => setVerNota(null)}
+          onCobreTudo={consultor ? () => {
+            onSalvar(prog.map((x) => (x.id === compra.id ? { ...x, faturadoQtd: num(x.qtd) } : x)));
+            registrar && registrar("Compra faturada pela nota", `${compra.produto} · ${fmtN(num(compra.qtd))} ${compra.unidade} · NF ${verNota.nota.numero || "s/n"}`);
+            setVerNota(null);
+          } : null} />;
+      })()}
       {modal && (
         <ModalCompra inicial={modal === true ? null : modal} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores} produtosCatalogo={produtosCatalogo} rateio={modal === true ? rateio : null} onFechar={() => setModal(false)}
           onSalvar={async (itemBruto) => {
@@ -12312,7 +12395,12 @@ function SecaoProgramacao({ prog, consultor, registrar, fornecedores, onSalvarFo
             if (novo && __ratear) { setModal(false); itensAqui = await ratearPeloGrupo(itensAqui); }
             let listaFinal = null;
             if (novo) { setModal(false); listaFinal = await lancarConferindo(itensAqui); if (!listaFinal) return; }
-            onSalvar(novo ? listaFinal : prog.map((x) => (x.id === modal.id ? { ...x, ...item } : x)));
+            // compra que já veio em nota e mudou quantidade/unidade: pergunta se a nota cobre a quantidade nova
+            // (ex.: lançou 21 pacotes de 5 kg e corrigiu para 105 kg — é a mesma compra, toda faturada)
+            let cobreTudo;
+            if (!novo && num(modal.faturadoQtd) > 0 && (Math.abs(num(modal.qtd) - num(item.qtd)) > 1e-9 || (item.unidade || modal.unidade) !== modal.unidade))
+              cobreTudo = await perguntaSimNao(`A nota fiscal já cobre os ${fmtN(num(item.qtd))} ${item.unidade || modal.unidade} de ${item.produto || modal.produto}?\n\nToque Sim se só mudou a embalagem (ex.: 21 pacotes de 5 kg = 105 kg). Toque Não se aumentou a compra e o resto ainda vai ser faturado.`, { sim: "Sim, a nota cobre tudo", nao: "Não, falta faturar" });
+            onSalvar(novo ? listaFinal : prog.map((x) => (x.id === modal.id ? { ...x, ...item, ...(num(x.faturadoQtd) > 0 ? { faturadoQtd: faturadoAposEdicao(x, { ...x, ...item }, cobreTudo) } : {}) } : x)));
             if (novo && __jaChegou) registrarChegada(itensAqui, __jaChegou);
             registrar && registrar(novo ? "Compra lançada" : "Compra editada",
               !novo && Math.abs(num(modal.qtd) - num(item.qtd)) > 1e-9
