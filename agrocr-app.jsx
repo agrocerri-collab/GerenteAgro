@@ -24208,17 +24208,21 @@ function TelaSoPontoBater({ perfil, fazenda, naNuvem, onSair }) {
   const doDia = minhas.filter((b) => b.dia === hoje).sort((a, b) => (minDaHora(a.hora) || 0) - (minDaHora(b.hora) || 0));
   const proximo = tipo || proximoTipo(doDia);
   const t = TIPOS_PONTO.find((x) => x[0] === proximo) || TIPOS_PONTO[0];
+  const [selfie, setSelfie] = useState(null);
   async function bater() {
     if (!meu) { setMsg("Seu acesso está sem o cadastro do ponto — peça ao produtor para refazer em RH → Funcionários."); return; }
+    if (!selfie) { setMsg("Primeiro tire a foto do seu rosto."); return; }
     setEstado("gps"); setMsg("📍 Pegando o local…");
-    const g = await pegarGps();
-    const loc = g ? localDaBatida(kml, g.lat, g.lng) : { dentro: null, distM: null };
+    const g = await gpsDaBatida();
+    if (!g) { setEstado("semgps"); setMsg("📍 " + SEM_GPS_PONTO); return; }
+    const loc = localDaBatida(kml, g.lat, g.lng);
     const agora = new Date();
-    const rec = { id: idNovo(), pessoaId: meu, pessoaNome: perfil.nomeUsuario || "", tipo: proximo, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: null, aparelho: "app", quem: perfil.nomeUsuario || "" };
+    const fotoCarimbada = await carimbarFoto(selfie, [`${fmtD(diaLocal(agora))} ${horaLocal(agora)} · ${perfil.nomeUsuario || ""}`, `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)} ±${g.prec || "?"} m`]);
+    const rec = { id: idNovo(), pessoaId: meu, pessoaNome: perfil.nomeUsuario || "", tipo: proximo, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: fotoCarimbada || null, aparelho: "app", quem: perfil.nomeUsuario || "" };
     const antes = batRef.current, depois = [...antes, rec];
     setBatidas(depois); sSet(chave, depois);
     if (naNuvem) NuvemDados.gravarColecao(fazenda.id, "ponto", safra, antes, depois).catch(() => {});
-    setEstado("ok"); setTipo("");
+    setEstado("ok"); setTipo(""); setSelfie(null);
     setMsg(`✓ ${tipoNome(rec.tipo)} às ${rec.hora}${loc.dentro === true ? " · na fazenda" : loc.dentro === false ? ` · fora da fazenda (${fmtN(loc.distM)} m)` : g ? "" : " · sem GPS"}${navigator.onLine ? "" : " · guardado no celular, sobe quando tiver sinal"}`);
   }
   // últimos 7 dias com batida
@@ -24238,14 +24242,16 @@ function TelaSoPontoBater({ perfil, fazenda, naNuvem, onSair }) {
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
           {doDia.map((b) => <span key={b.id} style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 8, padding: "5px 9px", fontWeight: 800, fontSize: 13 }}>{(TIPOS_PONTO.find((x) => x[0] === b.tipo) || [])[2]} {tipoNome(b.tipo)} {b.hora}{b.ajuste ? "*" : ""}</span>)}
         </div>
-        <button onClick={bater} disabled={estado === "gps"} style={{ width: "100%", marginTop: 14, padding: "24px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 16, fontWeight: 900, fontSize: 23 }}>
+        <div style={{ fontSize: 14, fontWeight: 800, color: C.navyEscuro, margin: "12px 0 6px" }}>{selfie ? "✓ Foto tirada" : "Primeiro, a foto do seu rosto:"}</div>
+        <CameraRosto foto={selfie} onFoto={(f) => { setSelfie(f); if (estado === "semgps") { setEstado(""); setMsg(""); } }} />
+        <button onClick={bater} disabled={estado === "gps" || !selfie} style={{ opacity: selfie ? 1 : 0.5, width: "100%", marginTop: 14, padding: "24px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 16, fontWeight: 900, fontSize: 23 }}>
           {estado === "gps" ? "📍 Registrando…" : `${t[2]} ${t[1]}`}
         </button>
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
           <span style={{ fontSize: 11.5, color: C.cinza, fontWeight: 700 }}>Não é esta?</span>
           {TIPOS_PONTO.filter((x) => x[0] !== proximo).map(([id, nome, ic]) => <button key={id} onClick={() => setTipo(id)} style={{ background: C.fundo, border: "none", borderRadius: 8, padding: "5px 9px", fontWeight: 800, fontSize: 12, color: C.navyEscuro }}>{ic} {nome}</button>)}
         </div>
-        {msg && <div style={{ marginTop: 10, fontSize: 13.5, fontWeight: 800, color: estado === "ok" ? C.verdeEscuro : C.navyEscuro }}>{msg}</div>}
+        {msg && <div style={{ marginTop: 10, fontSize: 13.5, fontWeight: 800, color: estado === "ok" ? C.verdeEscuro : estado === "semgps" ? C.vermelho : C.navyEscuro }}>{msg}</div>}
       </div>
       {dias.length > 0 && (
         <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 16, padding: "10px 14px", marginTop: 12 }}>
@@ -25181,6 +25187,87 @@ function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir
   );
 }
 
+// ---------- foto do rosto + local exato em toda batida (Daniel 28/12/2026) ----------
+// A foto é tirada AO VIVO pela câmera da frente (não dá para escolher foto da galeria); só se o celular não deixar
+// abrir a câmera aqui dentro é que cai no botão de foto comum. Depois do GPS, a foto ganha um carimbo com dia, hora e
+// coordenadas — quem olha a foto sabe quando e onde foi.
+function CameraRosto({ foto, onFoto }) {
+  const video = useRef(null);
+  const [fluxo, setFluxo] = useState(null);
+  const [semCamera, setSemCamera] = useState(false);
+  const parar = () => { try { const st = fluxo || (video.current && video.current.srcObject); if (st) st.getTracks().forEach((t) => t.stop()); } catch (e) {} setFluxo(null); };
+  useEffect(() => () => { try { video.current && video.current.srcObject && video.current.srcObject.getTracks().forEach((t) => t.stop()); } catch (e) {} }, []);
+  async function abrir() {
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 } }, audio: false });
+      setFluxo(st);
+      setTimeout(() => { if (video.current) { video.current.srcObject = st; video.current.play().catch(() => {}); } }, 30);
+    } catch (e) { setSemCamera(true); }
+  }
+  function tirar() {
+    const v = video.current; if (!v || !v.videoWidth) return;
+    const lado = Math.min(v.videoWidth, v.videoHeight), k = 320 / lado;
+    const cv = document.createElement("canvas"); cv.width = 320; cv.height = 320;
+    const cx = cv.getContext("2d");   // a tela mostra como espelho; a foto guardada sai do jeito certo (texto legível)
+    cx.drawImage(v, (v.videoWidth - lado) / 2, (v.videoHeight - lado) / 2, lado, lado, 0, 0, 320, 320);
+    onFoto(cv.toDataURL("image/jpeg", 0.7)); parar();
+  }
+  if (fluxo) return (
+    <div style={{ textAlign: "center" }}>
+      <video ref={video} playsInline muted style={{ width: 220, height: 220, objectFit: "cover", borderRadius: 16, transform: "scaleX(-1)", background: "#000" }} />
+      <button onClick={tirar} style={{ display: "block", width: "100%", marginTop: 8, padding: 14, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 16 }}>📸 Tirar a foto</button>
+    </div>
+  );
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      {semCamera ? (
+        <label style={{ margin: 0, flex: 1, padding: 13, background: foto ? C.verdeBg : C.navy, color: foto ? C.verdeEscuro : "#fff", borderRadius: 12, fontWeight: 800, textAlign: "center", cursor: "pointer" }}>
+          {foto ? "✓ Foto tirada · tirar outra" : "🤳 Tirar a foto do rosto"}
+          <input type="file" accept="image/*" capture="user" style={{ display: "none" }} onChange={async (e) => { const f = (e.target.files || [])[0]; e.target.value = ""; if (!f) return; try { onFoto(await comprimirFoto(f, 320, 0.7)); } catch (err) {} }} />
+        </label>
+      ) : (
+        <button onClick={abrir} style={{ flex: 1, padding: 13, background: foto ? C.verdeBg : C.navy, color: foto ? C.verdeEscuro : "#fff", border: "none", borderRadius: 12, fontWeight: 800, fontSize: 15 }}>{foto ? "✓ Foto tirada · tirar outra" : "🤳 Tirar a foto do rosto"}</button>
+      )}
+      {foto && <img src={foto} alt="" style={{ width: 60, height: 60, objectFit: "cover", borderRadius: 10 }} />}
+    </div>
+  );
+}
+function carimbarFoto(url, linhas) {
+  return new Promise((ok) => {
+    if (!url) { ok(url); return; }
+    const img = new Image();
+    img.onload = () => {
+      const w = img.width, h = img.height, faixa = Math.round(h * 0.17);
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
+      cx.fillStyle = "rgba(0,0,0,.62)"; cx.fillRect(0, h - faixa, w, faixa);
+      cx.fillStyle = "#fff"; cx.font = `bold ${Math.round(faixa * 0.36)}px Arial, sans-serif`;
+      linhas.slice(0, 2).forEach((t, i) => cx.fillText(String(t), 6, h - faixa + Math.round(faixa * (i === 0 ? 0.42 : 0.86))));
+      ok(cv.toDataURL("image/jpeg", 0.72));
+    };
+    img.onerror = () => ok(url); img.src = url;
+  });
+}
+const linkMapa = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`;
+function DetalheBatida({ b, onFechar }) {
+  if (!b) return null;
+  return (
+    <Modal titulo={`${tipoNome(b.tipo)} · ${b.hora}`} onFechar={onFechar}>
+      <div style={{ fontSize: 14, color: C.navyEscuro }}><b>{b.pessoaNome}</b> · {fmtD(b.dia)}{b.ajuste ? " · ajuste feito à mão" : ""}</div>
+      {b.foto ? <img src={b.foto} alt="foto da batida" style={{ display: "block", width: "100%", maxWidth: 320, margin: "10px auto", borderRadius: 12 }} /> : <div style={{ background: C.fundo, borderRadius: 10, padding: 10, margin: "10px 0", fontSize: 13, color: C.cinza }}>Batida sem foto (feita antes da foto ser obrigatória ou ajuste).</div>}
+      {b.lat != null ? (
+        <div style={{ background: b.dentro === false ? "#FDECEA" : C.verdeBg, borderRadius: 12, padding: "10px 12px", fontSize: 14 }}>
+          <div style={{ fontWeight: 900, color: b.dentro === false ? C.vermelho : C.verdeEscuro }}>{b.dentro === true ? "📍 Dentro da fazenda" : b.dentro === false ? `⚠ Fora da fazenda · ${fmtN(Math.round((b.distM || 0) / 100) / 10)} km do talhão mais perto` : "📍 Local registrado"}</div>
+          <div style={{ marginTop: 2 }}>{Number(b.lat).toFixed(6)}, {Number(b.lng).toFixed(6)}{b.prec ? ` · precisão ±${b.prec} m` : ""}</div>
+          <a href={linkMapa(b.lat, b.lng)} target="_blank" rel="noopener noreferrer" style={{ display: "block", marginTop: 8, padding: 12, background: C.navy, color: "#fff", borderRadius: 10, fontWeight: 900, textAlign: "center", textDecoration: "none" }}>🗺️ Ver o local exato no mapa</a>
+        </div>
+      ) : <div style={{ background: C.amareloBg, borderRadius: 10, padding: 10, fontSize: 13, color: "#7A5C00", fontWeight: 700 }}>Batida sem local (feita antes do local ser obrigatório ou ajuste).</div>}
+    </Modal>
+  );
+}
+// pega o GPS; se não vier, tenta mais uma vez antes de desistir
+async function gpsDaBatida() { return (await pegarGps()) || (await pegarGps()); }
+const SEM_GPS_PONTO = "Não consegui pegar a sua localização. Ligue a localização (GPS) do celular, deixe o app usar a localização e toque de novo. Sem o local o ponto não é gravado.";
 function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, podeGerir, irPessoas }) {
   const kEu = "agrocr:ponto-eu:" + fazenda.id;
   const [eu, setEu] = useState(() => { try { return localStorage.getItem(kEu) || ""; } catch (e) { return ""; } });
@@ -25200,12 +25287,14 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
   const escolher = (id) => { const x = pessoas.find((y) => y.id === id); setPessoaId(id); setPin(""); setLiberado(!(x && x.pin)); setTipo(""); setSelfie(null); setEstado(""); };
   const conferirPin = (v) => { setPin(v); if (p && v.length >= 4) { if (String(v) === String(p.pin)) setLiberado(true); else setEstado("pin"); } };
   async function bater() {
-    if (cfg.selfie && !selfie) return;
+    if (!selfie) return;
     setEstado("gps");
-    const g = await pegarGps();
+    const g = await gpsDaBatida();
+    if (!g) { setEstado("semgps"); return; }
     const agora = new Date();
-    const loc = g ? localDaBatida(kml, g.lat, g.lng) : { dentro: null, distM: null };
-    const rec = { id: idNovo(), pessoaId: p.id, pessoaNome: p.nome, tipo: escolhido, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: selfie || null, aparelho: eu === p.id ? "proprio" : "sede", quem: (usuario && usuario.nomeUsuario) || "" };
+    const loc = localDaBatida(kml, g.lat, g.lng);
+    const fotoCarimbada = await carimbarFoto(selfie, [`${fmtD(diaLocal(agora))} ${horaLocal(agora)} · ${p.nome}`, `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)} ±${g.prec || "?"} m`]);
+    const rec = { id: idNovo(), pessoaId: p.id, pessoaNome: p.nome, tipo: escolhido, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: fotoCarimbada || null, aparelho: eu === p.id ? "proprio" : "sede", quem: (usuario && usuario.nomeUsuario) || "" };
     onBater(rec);
     setUltima(rec); setEstado("pronto"); setSelfie(null); setTipo("");
   }
@@ -25267,7 +25356,7 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
         <div style={{ flex: 1 }}><div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>{p.nome}</div><div style={{ fontSize: 12.5, color: C.cinza }}>{fmtD(hoje)} · agora {horaLocal()}</div></div>
         <button onClick={sair} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "8px 12px", fontWeight: 800, color: C.navy }}>Trocar</button>
       </div>
-      <div style={{ fontSize: 15, fontWeight: 800, color: C.navyEscuro, marginBottom: 6 }}>3. Aperte o botão verde</div>
+      <div style={{ fontSize: 15, fontWeight: 800, color: C.navyEscuro, marginBottom: 6 }}>3. Tire a foto do rosto e aperte o botão verde</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4, marginBottom: 10 }}>
         {TIPOS_PONTO.map(([id, nome, ico]) => {
           const feita = doDia.filter((b) => b.tipo === id).pop();
@@ -25287,14 +25376,17 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
           <div style={{ borderTop: `1px dashed ${C.borda}`, marginTop: 4, paddingTop: 4, fontWeight: 800, color: C.navy }}>Hoje: {fmtHM(horasDoDia(doDia).trabalhadoMin)}</div>
         </div>
       )}
-      <button onClick={bater} disabled={estado === "gps" || (cfg.selfie && !selfie)} style={{ width: "100%", padding: "22px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 16, fontWeight: 900, fontSize: 22, opacity: cfg.selfie && !selfie ? 0.5 : 1 }}>
+      {estado === "semgps" && <div style={{ background: "#FDECEA", color: C.vermelho, borderRadius: 12, padding: "10px 12px", fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>📍 {SEM_GPS_PONTO}</div>}
+      <div style={{ fontSize: 15, fontWeight: 800, color: C.navyEscuro, margin: "4px 0 6px" }}>{selfie ? "✓ Foto tirada" : "Primeiro, a foto do seu rosto:"}</div>
+      <div style={{ marginBottom: 10 }}><CameraRosto foto={selfie} onFoto={(f) => { setSelfie(f); if (estado === "semgps") setEstado(""); }} /></div>
+      <button onClick={bater} disabled={estado === "gps" || !selfie} style={{ width: "100%", padding: "22px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 16, fontWeight: 900, fontSize: 22, opacity: !selfie ? 0.5 : 1 }}>
         {estado === "gps" ? "📍 Pegando o local…" : `${(TIPOS_PONTO.find((x) => x[0] === escolhido) || [])[2] || ""} ${tipoNome(escolhido)}`}
       </button>
       <div style={{ fontSize: 12, color: C.cinza, marginTop: 10 }}>Não é essa? Escolha a certa:</div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
         {TIPOS_PONTO.filter(([id]) => id !== escolhido).map(([id, r]) => <button key={id} onClick={() => setTipo(id)} style={{ flex: "1 1 30%", padding: "8px 6px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 700, fontSize: 12, color: C.navy }}>{r}</button>)}
       </div>
-      {cfg.selfie && (
+      {false && (
         <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}>
           <label style={{ margin: 0, flex: 1, padding: 12, background: selfie ? C.verdeBg : C.navy, color: selfie ? C.verdeEscuro : "#fff", borderRadius: 12, fontWeight: 800, textAlign: "center", cursor: "pointer" }}>
             {selfie ? "✓ Foto tirada · tirar outra" : "🤳 Tirar a foto (obrigatória)"}
@@ -25313,7 +25405,7 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
 
 function PontoHoje({ pessoas, batidas }) {
   const hoje = diaLocal();
-  const [foto, setFoto] = useState(null);
+  const [foto, setFoto] = useState(null);   // batida aberta (foto + local)
   return (
     <div>
       {pessoas.map((p) => {
@@ -25327,18 +25419,19 @@ function PontoHoje({ pessoas, batidas }) {
               <span style={{ fontSize: 12, fontWeight: 800, color: st[1], background: st[2], borderRadius: 8, padding: "3px 8px" }}>{st[0]}</span>
             </div>
             {doDia.length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, fontSize: 12.5 }}>
-              {doDia.map((b) => <span key={b.id} onClick={() => b.foto && setFoto(b.foto)} style={{ background: b.dentro === false ? "#FDECEA" : C.fundo, borderRadius: 8, padding: "3px 7px", cursor: b.foto ? "pointer" : "default" }}>{tipoNome(b.tipo)} <b>{b.hora}</b>{b.dentro === false ? " ⚠ fora" : ""}{b.foto ? " 🤳" : ""}{b.ajuste ? " *" : ""}</span>)}
+              {doDia.map((b) => <span key={b.id} onClick={() => setFoto(b)} style={{ background: b.dentro === false ? "#FDECEA" : C.fundo, borderRadius: 8, padding: "3px 7px", cursor: "pointer" }}>{b.foto ? "🤳" : ""}{b.lat != null ? "📍" : ""} {tipoNome(b.tipo)} <b>{b.hora}</b>{b.dentro === false ? " ⚠ fora" : ""}{b.foto ? " 🤳" : ""}{b.ajuste ? " *" : ""}</span>)}
               <span style={{ fontWeight: 800, color: C.navy, padding: "3px 4px" }}>= {fmtHM(horasDoDia(doDia).trabalhadoMin)}</span>
             </div>}
           </div>
         );
       })}
-      {foto && <div onClick={() => setFoto(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.9)", zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center" }}><img src={foto} alt="" style={{ maxWidth: "90%", maxHeight: "80vh", borderRadius: 10 }} /></div>}
+      {foto && <DetalheBatida b={foto} onFechar={() => setFoto(null)} />}
     </div>
   );
 }
 
 function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
+  const [vendo, setVendo] = useState(null);   // batida aberta (foto + local exato)
   const [pessoaId, setPessoaId] = useState((pessoas.find((p) => !p.inativa) || pessoas[0] || {}).id || "");
   const [mes, setMes] = useState(diaLocal().slice(0, 7));
   const [ajuste, setAjuste] = useState(null);   // {dia, substitui, tipo, hora, motivo, anula}
@@ -25395,6 +25488,12 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
       )}
       {ajuste && (
         <Modal titulo={`Corrigir ${fmtD(ajuste.dia)} · ${p.nome}`} onFechar={() => setAjuste(null)}>
+          {(ajuste.batidas || []).length > 0 && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+              {ajuste.batidas.map((b) => <button key={"v" + b.id} onClick={() => setVendo(b)} style={{ padding: "6px 10px", background: b.dentro === false ? "#FDECEA" : C.fundo, border: `1.5px solid ${C.borda}`, borderRadius: 9, fontWeight: 800, fontSize: 12.5, color: C.navy }}>{b.foto ? "🤳" : ""}{b.lat != null ? "📍" : ""} {tipoNome(b.tipo)} {b.hora} · ver</button>)}
+            </div>
+          )}
+          {vendo && <DetalheBatida b={vendo} onFechar={() => setVendo(null)} />}
           <div style={{ fontSize: 12.5, color: C.cinza }}>A batida original não é apagada: o ajuste fica registrado com o motivo e quem fez.</div>
           <label>O que fazer</label>
           <select value={ajuste.substitui ? (ajuste.anula ? "anular:" + ajuste.substitui : "trocar:" + ajuste.substitui) : "novo"} onChange={(e) => { const v = e.target.value; if (v === "novo") setAjuste({ ...ajuste, substitui: "", anula: false }); else { const [acao, id] = v.split(":"); const b = ajuste.batidas.find((x) => x.id === id); setAjuste({ ...ajuste, substitui: id, anula: acao === "anular", tipo: b ? b.tipo : ajuste.tipo, hora: b ? b.hora.replace("*", "") : ajuste.hora }); } }}>
@@ -25499,11 +25598,7 @@ function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
 
       {/* ---- foto ---- */}
       <div style={card}>
-        {tituloBloco("🤳 Foto na hora de bater", "Ligado, a pessoa tira uma selfie em cada batida. Evita um bater pelo outro.")}
-        <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontWeight: 800, color: C.navy, marginTop: 0 }}>
-          <input type="checkbox" checked={!!cfg.selfie} onChange={(e) => salvar({ selfie: e.target.checked })} style={{ width: 22, height: 22, margin: 0 }} />
-          Exigir a foto em cada batida
-        </label>
+        {tituloBloco("🤳📍 Foto e local em toda batida", "Em toda batida o funcionário tira a foto do rosto na hora (pela câmera, não pela galeria) e o celular grava o local exato pelo GPS. Sem GPS o ponto não é gravado. A foto sai com dia, hora e coordenadas. Toque numa batida em \"Hoje\" ou no espelho para ver a foto e o local no mapa.")}
       </div>
     </div>
   );
