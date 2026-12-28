@@ -7843,7 +7843,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
       {secao === "checklist" && mostrar("diesel") && <SecaoChecklist onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
-      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
+      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
 
@@ -25132,10 +25132,26 @@ function SecaoChecklist({ onAtualizarFazenda, fazenda, maquinas, checklists, usu
   );
 }
 
-function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios }) {
+// quem está logado no app (não consultoria) bate o próprio ponto: acha a pessoa do cadastro pelo login ou pelo nome;
+// se não está no cadastro, entra como "u-<uid>" com o nome do login. Quem entrou assim aparece no Hoje e no espelho pelas batidas.
+function pessoaDoLogin(usuario, pessoas, souConsultoria) {
+  const uid = usuario && usuario.uid, nome = String((usuario && usuario.nomeUsuario) || "").trim();
+  if (!uid || !nome || souConsultoria) return null;
+  const igual = (a) => semAcento(String(a || "")).trim() === semAcento(nome);
+  const doCadastro = (pessoas || []).find((p) => p.usuarioUid === uid) || (pessoas || []).find((p) => igual(p.nome));
+  return doCadastro ? { ...doCadastro, viaLogin: true } : { id: "u-" + uid, nome, funcao: "", pin: "", viaLogin: true };
+}
+function pessoasPelasBatidas(batidas, pessoas) {
+  const out = [];
+  for (const b of batidas || []) if (String(b.pessoaId || "").startsWith("u-") && !(pessoas || []).some((p) => p.id === b.pessoaId) && !out.some((p) => p.id === b.pessoaId)) out.push({ id: b.pessoaId, nome: b.pessoaNome || "?", funcao: "pelo login do app", pin: "" });
+  return out;
+}
+function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios, souConsultoria }) {
   const cfg = { ...PONTO_PADRAO, ...(config || {}), jornada: { ...PONTO_PADRAO.jornada, ...((config || {}).jornada || {}) } };
   const pessoas = (cfg.pessoas || []).filter((p) => !p.inativa);
-  const [aba, setAba] = useState(podeGerir && !pessoas.length ? "pessoas" : "bater");
+  const euPessoa = pessoaDoLogin(usuario, pessoas, souConsultoria);
+  const deLogin = pessoasPelasBatidas(batidas, cfg.pessoas || []);
+  const [aba, setAba] = useState(podeGerir && !pessoas.length && !euPessoa ? "pessoas" : "bater");
   const [comoFunciona, setComoFunciona] = useState(false);
   const ABAS = [
     ["bater", "⏰", "Bater ponto", "Chegada, almoço e saída"],
@@ -25179,9 +25195,9 @@ function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir
           </div>
         </>
       )}
-      {aba === "bater" && <BaterPonto fazenda={fazenda} kml={kml} usuario={usuario} pessoas={pessoas} cfg={cfg} batidas={batidas} onBater={onBater} podeGerir={podeGerir} irPessoas={() => setAba("pessoas")} />}
-      {aba === "hoje" && podeGerir && <PontoHoje pessoas={pessoas} batidas={batidas} />}
-      {aba === "espelho" && podeGerir && <EspelhoPonto fazenda={fazenda} pessoas={cfg.pessoas || []} cfg={cfg} batidas={batidas} usuario={usuario} onBater={onBater} />}
+      {aba === "bater" && <BaterPonto euPessoa={euPessoa} fazenda={fazenda} kml={kml} usuario={usuario} pessoas={pessoas} cfg={cfg} batidas={batidas} onBater={onBater} podeGerir={podeGerir} irPessoas={() => setAba("pessoas")} />}
+      {aba === "hoje" && podeGerir && <PontoHoje pessoas={[...pessoas, ...deLogin]} batidas={batidas} />}
+      {aba === "espelho" && podeGerir && <EspelhoPonto fazenda={fazenda} pessoas={[...(cfg.pessoas || []), ...deLogin]} cfg={cfg} batidas={batidas} usuario={usuario} onBater={onBater} />}
       {aba === "pessoas" && podeGerir && <PessoasPonto cfg={cfg} config={config} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
     </div>
   );
@@ -25268,7 +25284,8 @@ function DetalheBatida({ b, onFechar }) {
 // pega o GPS; se não vier, tenta mais uma vez antes de desistir
 async function gpsDaBatida() { return (await pegarGps()) || (await pegarGps()); }
 const SEM_GPS_PONTO = "Não consegui pegar a sua localização. Ligue a localização (GPS) do celular, deixe o app usar a localização e toque de novo. Sem o local o ponto não é gravado.";
-function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, podeGerir, irPessoas }) {
+function BaterPonto({ euPessoa, fazenda, kml, usuario, pessoas: pessoasCadastro, cfg, batidas, onBater, podeGerir, irPessoas }) {
+  const pessoas = euPessoa ? [euPessoa, ...pessoasCadastro.filter((x) => x.id !== euPessoa.id)] : pessoasCadastro;
   const kEu = "agrocr:ponto-eu:" + fazenda.id;
   const [eu, setEu] = useState(() => { try { return localStorage.getItem(kEu) || ""; } catch (e) { return ""; } });
   const [pessoaId, setPessoaId] = useState("");
@@ -25284,7 +25301,7 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
   const sugerido = proximoTipo(doDia);
   const escolhido = tipo || sugerido;
   const sair = () => { setPessoaId(""); setPin(""); setLiberado(false); setTipo(""); setSelfie(null); setEstado(""); };
-  const escolher = (id) => { const x = pessoas.find((y) => y.id === id); setPessoaId(id); setPin(""); setLiberado(!(x && x.pin)); setTipo(""); setSelfie(null); setEstado(""); };
+  const escolher = (id) => { const x = pessoas.find((y) => y.id === id); setPessoaId(id); setPin(""); setLiberado(!(x && x.pin) || !!(x && x.viaLogin)); setTipo(""); setSelfie(null); setEstado(""); };
   const conferirPin = (v) => { setPin(v); if (p && v.length >= 4) { if (String(v) === String(p.pin)) setLiberado(true); else setEstado("pin"); } };
   async function bater() {
     if (!selfie) return;
@@ -25294,7 +25311,7 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
     const agora = new Date();
     const loc = localDaBatida(kml, g.lat, g.lng);
     const fotoCarimbada = await carimbarFoto(selfie, [`${fmtD(diaLocal(agora))} ${horaLocal(agora)} · ${p.nome}`, `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)} ±${g.prec || "?"} m`]);
-    const rec = { id: idNovo(), pessoaId: p.id, pessoaNome: p.nome, tipo: escolhido, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: fotoCarimbada || null, aparelho: eu === p.id ? "proprio" : "sede", quem: (usuario && usuario.nomeUsuario) || "" };
+    const rec = { id: idNovo(), pessoaId: p.id, pessoaNome: p.nome, tipo: escolhido, dia: diaLocal(agora), hora: horaLocal(agora), em: agora.toISOString(), lat: g ? g.lat : null, lng: g ? g.lng : null, prec: g ? g.prec : null, dentro: loc.dentro, distM: loc.distM, foto: fotoCarimbada || null, aparelho: p.viaLogin ? "login" : eu === p.id ? "proprio" : "sede", usuarioUid: p.viaLogin && usuario ? usuario.uid || null : null, quem: (usuario && usuario.nomeUsuario) || "" };
     onBater(rec);
     setUltima(rec); setEstado("pronto"); setSelfie(null); setTipo("");
   }
@@ -25314,10 +25331,15 @@ function BaterPonto({ fazenda, kml, usuario, pessoas, cfg, batidas, onBater, pod
     const ordenadas = pessoas.slice().sort((a, b) => (a.id === eu ? -1 : b.id === eu ? 1 : String(a.nome).localeCompare(String(b.nome))));
     return (
       <div>
-        <div style={{ fontSize: 16, fontWeight: 900, color: C.navy }}>1. Toque no seu nome</div>
-        <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Depois você digita a senha e aperta o botão verde.</div>
+        {euPessoa && (
+          <button onClick={() => escolher(euPessoa.id)} style={{ width: "100%", marginBottom: 12, padding: "16px 12px", background: C.verde, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 18 }}>
+            ⏰ Bater o meu ponto — {euPessoa.nome}
+          </button>
+        )}
+        {pessoas.length > (euPessoa ? 1 : 0) && <div style={{ fontSize: 16, fontWeight: 900, color: C.navy }}>{euPessoa ? "Ou toque no nome de outra pessoa" : "1. Toque no seu nome"}</div>}
+        {pessoas.length > (euPessoa ? 1 : 0) && <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Depois você digita a senha e aperta o botão verde.</div>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          {ordenadas.map((x) => {
+          {ordenadas.filter((x) => !(euPessoa && x.id === euPessoa.id)).map((x) => {
             const ult = batidasValidas((batidas || []).filter((b) => b.pessoaId === x.id && b.dia === hoje)).sort((a, b) => (minDaHora(a.hora) || 0) - (minDaHora(b.hora) || 0)).pop();
             return (
               <button key={x.id} onClick={() => escolher(x.id)} style={{ background: x.id === eu ? C.verdeBg : "#fff", border: `1.5px solid ${x.id === eu ? C.verde : C.borda}`, borderRadius: 14, padding: "16px 12px", textAlign: "left", minHeight: 86 }}>
@@ -25419,7 +25441,7 @@ function PontoHoje({ pessoas, batidas }) {
               <span style={{ fontSize: 12, fontWeight: 800, color: st[1], background: st[2], borderRadius: 8, padding: "3px 8px" }}>{st[0]}</span>
             </div>
             {doDia.length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6, fontSize: 12.5 }}>
-              {doDia.map((b) => <span key={b.id} onClick={() => setFoto(b)} style={{ background: b.dentro === false ? "#FDECEA" : C.fundo, borderRadius: 8, padding: "3px 7px", cursor: "pointer" }}>{b.foto ? "🤳" : ""}{b.lat != null ? "📍" : ""} {tipoNome(b.tipo)} <b>{b.hora}</b>{b.dentro === false ? " ⚠ fora" : ""}{b.foto ? " 🤳" : ""}{b.ajuste ? " *" : ""}</span>)}
+              {doDia.map((b) => <span key={b.id} onClick={() => setFoto(b)} style={{ background: b.dentro === false ? "#FDECEA" : C.fundo, borderRadius: 8, padding: "3px 7px", cursor: "pointer" }}>{b.lat != null ? "📍" : ""} {tipoNome(b.tipo)} <b>{b.hora}</b>{b.dentro === false ? " ⚠ fora" : ""}{b.foto ? " 🤳" : ""}{b.ajuste ? " *" : ""}</span>)}
               <span style={{ fontWeight: 800, color: C.navy, padding: "3px 4px" }}>= {fmtHM(horasDoDia(doDia).trabalhadoMin)}</span>
             </div>}
           </div>
