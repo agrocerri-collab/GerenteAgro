@@ -332,7 +332,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 if ($Publicar) {
   # tudo o que a pagina publicada usa vai junto na pasta
   New-Item -ItemType Directory -Path (Join-Path $pastaPublicar "vendor") -Force | Out-Null
-  foreach ($v in @("react.js", "react-dom.js", "firebase-app-compat.js", "firebase-auth-compat.js", "firebase-firestore-compat.js", "firebase-messaging-compat.js", "firebase-app-check-compat.js", "html2canvas.min.js", "jspdf.umd.min.js", "qrcode.min.js", "maplibre-gl.js", "maplibre-gl.css")) {
+  foreach ($v in @("react.js", "react-dom.js", "firebase-app-compat.js", "firebase-auth-compat.js", "firebase-firestore-compat.js", "firebase-messaging-compat.js", "firebase-app-check-compat.js", "html2canvas.min.js", "jspdf.umd.min.js", "qrcode.min.js")) {
     Copy-Item (Join-Path $vendor $v) (Join-Path $pastaPublicar "vendor\$v") -Force
   }
   foreach ($a in @("app-compilado.js", "firebase-config.js", "nuvem.js", "icone-192.png", "icone-512.png", "icone-maskable.png", "socorro.html", "insumos-agrofit.json", "entrada.jpg", "pedido-fornecedor.xlsx")) {

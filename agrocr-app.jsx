@@ -7154,8 +7154,6 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ...(mostrar("fungicidas") ? [["fungicidas", "🛡️", "Fungicidas", (() => { const f = resumoFungicidas(fazenda, apls, lavoura, hojeISO()).filter((x) => !x.encerrado); const v = f.filter((x) => x.status === "vencida").length, p = f.filter((x) => x.status === "proxima").length; return v ? `${v} ${v > 1 ? "talhões" : "talhão"} com fungicida vencida` : p ? `${p} vence${p > 1 ? "m" : ""} em até 3 dias` : f.length ? "1ª aos 25 DAE · depois a cada 15 dias" : "Por talhão: última e próxima aplicação"; })()]] : []),
     ...(mostrar("estoque") ? [["estoque", "📦", "Estoque atualizado", "Desconta o que foi aplicado"]] : []),
     ...(mostrar("ndvi") ? [["mapa", "🛰️", "Mapa NDVI", kml ? `${kml.poligonos.length} talhões · vigor da lavoura` : "Talhões e satélite"]] : []),
-    ...(!MARCA_VENDA && mostrar("ndvi") && kml && (kml.poligonos || []).length ? [["mapa3d", "🏔️", "Fazenda em 3D", "Relevo, altitude e declividade dos talhões"]] : []),
-    ...(!MARCA_VENDA && mostrar("ndvi") && kml && (kml.poligonos || []).length ? [["ambiental", "🌳", "Situação ambiental", "CAR, PRODES, embargos, SIGEF"]] : []),
     // Lançar chuva direto do menu (Daniel 08/12/2026): o operador não precisa entrar na Pluviometria
     ...(mostrar("pluviometria") ? [["lancarchuva", "🌧️", "Lançar chuva", "Leitura do pluviômetro · dá para falar no 🎤"]] : []),
     ...(mostrar("pluviometria") ? [["chuva", "📊", "Pluviometria", (() => {
@@ -7393,8 +7391,6 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           onSalvarKml={salvarKml} onAtualizarFazenda={consultor || podeCad ? onAtualizarFazenda : null}
           registrar={registrar} onSalvar={(v) => gravar(kSolo(fazenda.id), v, setSolo, solo)} />
       )}
-      {secao === "mapa3d" && !MARCA_VENDA && <SecaoMapa3D fazenda={fazenda} kml={kml} />}
-      {secao === "ambiental" && !MARCA_VENDA && <SecaoAmbiental fazenda={fazenda} kml={kml} />}
       {secao === "mapa" && (
         <SecaoMapa fazenda={fazenda} kml={kml} apls={apls} consultor={consultor} registrar={registrar} chuvas={chuvas}
           fotosMapa={fotosMapa} onSalvarFotos={(v) => gravar(kFotoMapa(fazenda.id), v, setFotosMapa, fotosMapa)}
@@ -9628,7 +9624,7 @@ function ModalConfiguracoes({ perfil, naNuvem, onSalvar, onFechar }) {
 
 // =========================== USO DO APP ===========================
 // Cada aparelho conta as telas que abre (por fazenda e mês) e, de tempos em tempos, soma na nuvem só os números.
-const NOMES_TELA_USO = { mapa3d: "Fazenda em 3D", ambiental: "Situação ambiental", inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
+const NOMES_TELA_USO = { ambiental: "Situação ambiental", inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
   fungicidas: "Fungicidas", estoque: "Estoque", mapa: "Mapa NDVI", lancarchuva: "Lançar chuva", chuva: "Pluviometria", previsao: "Previsão do tempo", colheita: "Colheita",
   visitas: "Visitas técnicas", cotacoes: "Cotações", rh: "RH", diesel: "Máquinas e diesel", checklist: "Pegar/devolver máquina", ponto: "Ponto", rel: "Relatórios",
   comunidade: "Comunidade", suporte: "Suporte", guia: "Guia de campo", doc: "Documentos", passos: "Primeiros passos", fin_painel: "Financeiro" };
@@ -10524,7 +10520,7 @@ function aneisSeTocam(aneisA, aneisB) {
 const caixaDeTodos = (aneis) => { const cs = aneis.map(caixaDoAnel); return [Math.min(...cs.map((c) => c[0])), Math.min(...cs.map((c) => c[1])), Math.max(...cs.map((c) => c[2])), Math.max(...cs.map((c) => c[3]))]; };
 async function buscarJson(url) {
   const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const t = ctl ? setTimeout(() => ctl.abort(), 30000) : null;
+  const t = ctl ? setTimeout(() => ctl.abort(), 40000) : null;
   try {
     const r = await fetch(url, ctl ? { signal: ctl.signal } : {});
     if (!r.ok) throw new Error("o serviço respondeu " + r.status);
@@ -10573,15 +10569,27 @@ function avisosAmbientais(r) {
   const depois2008 = prodes.filter((p) => num(p.ano) >= 2009);
   if (depois2008.length) av.push({ nivel: "amarelo", txt: "PRODES: " + fmtN(Math.round(depois2008.reduce((s2, p) => s2 + p.haDentro, 0) * 10) / 10) + " ha de abertura depois de 2008 dentro do imóvel (anos " + [...new Set(depois2008.map((p) => p.ano))].sort().join(", ") + "). Confira se houve autorização (ASV)." });
   if ((r.ti && r.ti.itens.length) || (r.uc && r.uc.itens.length) || (r.ucEst && r.ucEst.itens.length)) av.push({ nivel: "amarelo", txt: "O imóvel encosta em terra indígena ou unidade de conservação — veja abaixo." });
+  // base que não respondeu (e sem resultado anterior guardado): a pesquisa ficou incompleta — nunca dá o verde
+  const faltou = ["car", "prodesCerrado", "ibama", "icmbio", "ti", "uc", "ucEst"].filter((k) => r[k] && r[k].erro).map((k) => NOMES_CAMADA_AMB[k]);
+  if (faltou.length) av.push({ nivel: "amarelo", txt: "Pesquisa incompleta: " + faltou.join(", ") + (faltou.length === 1 ? " não respondeu" : " não responderam") + " agora (servidor do governo fora do ar ou lento). Toque em Pesquisar de novo mais tarde." });
   if (!av.length) av.push({ nivel: "verde", txt: "Nada encontrado de embargo, PRODES depois de 2008, terra indígena ou unidade de conservação no imóvel." });
   return av;
+}
+// Base que não respondeu agora mantém o resultado da pesquisa anterior (com a data), em vez de sumir
+function juntarComAnterior(novo, antigo) {
+  if (!antigo) return novo;
+  const r = { ...novo };
+  for (const k of Object.keys(NOMES_CAMADA_AMB)) {
+    if (r[k] && r[k].erro && antigo[k] && !antigo[k].erro) r[k] = { ...antigo[k], antigo: antigo[k].antigo || antigo.data };
+  }
+  return r;
 }
 async function pesquisarAmbiental(fazenda, kml, aoAndar) {
   const talhoes = ((kml && kml.poligonos) || []).filter((p) => p && p.aneis && p.aneis[0] && p.aneis[0].length >= 3).map((p) => p.aneis[0]);
   if (!talhoes.length) throw new Error("a fazenda precisa do mapa dos talhões (KML)");
   const uf = (ufDaFazenda(fazenda) || "TO").toLowerCase();
   const r = { data: new Date().toISOString(), uf: uf.toUpperCase() };
-  const tentar = async (chave, fn) => { aoAndar && aoAndar(chave); try { r[chave] = { itens: await fn() }; } catch (e) { r[chave] = { erro: e.message || "falhou", itens: [] }; } };
+  const tentar = async (chave, fn) => { if (chave === "car") aoAndar && aoAndar(chave); try { r[chave] = { itens: await fn() }; } catch (e) { r[chave] = { erro: e.message || "falhou", itens: [] }; } };
   // 1) CAR: o que encosta nos talhões
   let carAneis = [];
   await tentar("car", async () => {
@@ -10603,29 +10611,34 @@ async function pesquisarAmbiental(fazenda, kml, aoAndar) {
   r.base = carAneis.length ? "car" : "talhoes";
   const cx = caixaDeTodos(imovel);
   // 2) o resto, cruzado com o imóvel
-  await tentar("prodesCerrado", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-cerrado-nb:yearly_deforestation", cx), imovel,
-    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 })));
-  await tentar("prodesAmz", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-legal-amz:yearly_deforestation", cx), imovel,
-    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 })));
-  await tentar("ibama", () => camadaAmbiental(arcgis("adm_embargos_ibama_a/FeatureServer/0", cx), imovel,
-    (p) => ({ tad: [p.num_tad, p.serie_tad].filter(Boolean).join("-"), data: dataBr(p.dat_embargo), areaEmbargadaHa: num(p.qtd_area_embargada), imovel: p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.des_tad || "").slice(0, 300), processo: p.num_processo || "" }), true));
-  await tentar("icmbio", () => camadaAmbiental(arcgis("adm_embargo_icmbio_a/FeatureServer/0", cx), imovel,
-    (p) => ({ tad: p.numero_emb || p.num_tad || p.numero || "", data: dataBr(p.data_embar || p.dat_embargo || p.data), areaEmbargadaHa: num(p.area_ha || p.qtd_area_embargada), imovel: p.nome_imove || p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.infracao || p.des_tad || "").slice(0, 300), processo: p.processo || p.num_processo || "" }), true));
-  await tentar("sigef", () => camadaAmbiental(arcgis("lim_imovel_sigef_privado_a/FeatureServer/9", cx), imovel,
-    (p) => ({ nome: p.nome_area || "", codigo: p.codigo_imo || "", status: p.status || p.situacao_i || "", aprovado: dataBr(p.data_aprov), art: p.art || "" })));
-  await tentar("ti", () => camadaAmbiental(arcgis("lim_terra_indigena_a/FeatureServer/12", cx), imovel,
-    (p) => ({ nome: p.terrai_nom || p.terrai_nome || "", etnia: p.etnia_nome || "", fase: p.fase_ti || "" })));
-  await tentar("uc", () => camadaAmbiental(arcgis("lim_unidade_conservacao_a/FeatureServer/13", cx), imovel,
-    (p) => ({ nome: p.nome || p.nome_uc || "", tipo: p.sigla || p.categoria || "", gestor: p.administra || "Federal", grupo: p.siglagrupo === "PI" ? "Proteção integral" : p.siglagrupo === "US" ? "Uso sustentável" : "" })));
-  await tentar("ucEst", () => camadaAmbiental(arcgis("lim_unidade_conservacao_est_a/FeatureServer/14", cx), imovel,
-    (p) => ({ nome: p.nome || "", tipo: p.classe || "", gestor: p.orgao || p.governo || "Estadual", grupo: p.protecao ? String(p.protecao).toLowerCase() : "" })));
-  await tentar("assent", () => camadaAmbiental(arcgis("assentamentos_incra/FeatureServer/1", cx), imovel,
-    (p) => ({ nome: p.nome_proje || p.nome_projeto || p.nome || "", municipio: p.municipio || "", familias: num(p.capacidade || p.num_famili) })));
+  // o resto ao mesmo tempo (um servidor lento não segura os outros)
+  aoAndar && aoAndar("outras");
+  await Promise.all([
+    tentar("prodesCerrado", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-cerrado-nb:yearly_deforestation", cx), imovel,
+    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 }))),
+    tentar("prodesAmz", () => camadaAmbiental(wfs("https://terrabrasilis.dpi.inpe.br/geoserver/ows", "prodes-legal-amz:yearly_deforestation", cx), imovel,
+    (p) => ({ ano: p.year || "", data: dataBr(p.image_date), satelite: p.satellite || "", areaTotalHa: Math.round(num(p.area_km) * 100 * 10) / 10 }))),
+    tentar("ibama", () => camadaAmbiental(arcgis("adm_embargos_ibama_a/FeatureServer/0", cx), imovel,
+    (p) => ({ tad: [p.num_tad, p.serie_tad].filter(Boolean).join("-"), data: dataBr(p.dat_embargo), areaEmbargadaHa: num(p.qtd_area_embargada), imovel: p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.des_tad || "").slice(0, 300), processo: p.num_processo || "" }), true)),
+    tentar("icmbio", () => camadaAmbiental(arcgis("adm_embargo_icmbio_a/FeatureServer/0", cx), imovel,
+    (p) => ({ tad: p.numero_emb || p.num_tad || p.numero || "", data: dataBr(p.data_embar || p.dat_embargo || p.data), areaEmbargadaHa: num(p.area_ha || p.qtd_area_embargada), imovel: p.nome_imove || p.nome_imovel || "", municipio: p.municipio || "", motivo: String(p.infracao || p.des_tad || "").slice(0, 300), processo: p.processo || p.num_processo || "" }), true)),
+    tentar("sigef", () => camadaAmbiental(arcgis("lim_imovel_sigef_privado_a/FeatureServer/9", cx), imovel,
+    (p) => ({ nome: p.nome_area || "", codigo: p.codigo_imo || "", status: p.status || p.situacao_i || "", aprovado: dataBr(p.data_aprov), art: p.art || "" }))),
+    tentar("ti", () => camadaAmbiental(arcgis("lim_terra_indigena_a/FeatureServer/12", cx), imovel,
+    (p) => ({ nome: p.terrai_nom || p.terrai_nome || "", etnia: p.etnia_nome || "", fase: p.fase_ti || "" }))),
+    tentar("uc", () => camadaAmbiental(arcgis("lim_unidade_conservacao_a/FeatureServer/13", cx), imovel,
+    (p) => ({ nome: p.nome || p.nome_uc || "", tipo: p.sigla || p.categoria || "", gestor: p.administra || "Federal", grupo: p.siglagrupo === "PI" ? "Proteção integral" : p.siglagrupo === "US" ? "Uso sustentável" : "" }))),
+    tentar("ucEst", () => camadaAmbiental(arcgis("lim_unidade_conservacao_est_a/FeatureServer/14", cx), imovel,
+    (p) => ({ nome: p.nome || "", tipo: p.classe || "", gestor: p.orgao || p.governo || "Estadual", grupo: p.protecao ? String(p.protecao).toLowerCase() : "" }))),
+    tentar("assent", () => camadaAmbiental(arcgis("assentamentos_incra/FeatureServer/1", cx), imovel,
+    (p) => ({ nome: p.nome_proje || p.nome_projeto || p.nome || "", municipio: p.municipio || "", familias: num(p.capacidade || p.num_famili) }))),
+  ]);
   aoAndar && aoAndar("");
   return r;
 }
-const NOMES_CAMADA_AMB = { car: "CAR", prodesCerrado: "PRODES Cerrado", prodesAmz: "PRODES Amazônia", ibama: "Embargos IBAMA", icmbio: "Embargos ICMBio", sigef: "SIGEF (INCRA)", ti: "Terra indígena", uc: "Unidade de conservação federal", ucEst: "Unidade de conservação estadual", assent: "Assentamento do INCRA" };
-function SecaoAmbiental({ fazenda, kml }) {
+const NOMES_CAMADA_AMB = { outras: "PRODES, embargos, SIGEF e áreas protegidas", car: "CAR", prodesCerrado: "PRODES Cerrado", prodesAmz: "PRODES Amazônia", ibama: "Embargos IBAMA", icmbio: "Embargos ICMBio", sigef: "SIGEF (INCRA)", ti: "Terra indígena", uc: "Unidade de conservação federal", ucEst: "Unidade de conservação estadual", assent: "Assentamento do INCRA" };
+// Fica em Relatórios (Daniel 28/12/2026: "sobre ambiental deixa ele nos relatorios"), dentro da Folha
+function SecaoAmbiental({ fazenda, kml, naFolha }) {
   const [res, setRes] = useState(() => { try { return JSON.parse(localStorage.getItem(kAmbiental(fazenda.id)) || "null"); } catch (e) { return null; } });
   const [andando, setAndando] = useState("");
   const [buscando, setBuscando] = useState(false);
@@ -10634,7 +10647,7 @@ function SecaoAmbiental({ fazenda, kml }) {
     if (navigator.onLine === false) { setErro("A pesquisa precisa de internet."); return; }
     setErro(""); setBuscando(true);
     try {
-      const r = await pesquisarAmbiental(fazenda, kml, setAndando);
+      const r = juntarComAnterior(await pesquisarAmbiental(fazenda, kml, setAndando), res);
       setRes(r); try { localStorage.setItem(kAmbiental(fazenda.id), JSON.stringify(r)); } catch (e) {}
     } catch (e) { setErro(e.message || "não deu para pesquisar"); }
     setBuscando(false); setAndando("");
@@ -10648,6 +10661,7 @@ function SecaoAmbiental({ fazenda, kml }) {
     return (
       <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px" }}>
         <b style={{ color: C.navy }}>{titulo}</b>
+        {c.antigo && <div style={{ fontSize: 12, color: "#7A5C00", marginTop: 2 }}>Resultado da pesquisa de {new Date(c.antigo).toLocaleDateString("pt-BR")} — o serviço não respondeu agora.</div>}
         {c.erro ? <div style={{ fontSize: 12.5, color: C.vermelho, marginTop: 4 }}>Não consultado: {c.erro}</div>
           : !c.itens.length ? <div style={{ fontSize: 13, color: C.cinza, marginTop: 4 }}>{vazio}</div>
           : <div style={{ display: "grid", gap: 6, marginTop: 6 }}>{c.itens.map((it, i) => <div key={i} style={{ fontSize: 13, lineHeight: 1.5, borderTop: i ? `1px solid ${C.borda}` : "none", paddingTop: i ? 6 : 0 }}>{linhas(it)}</div>)}</div>}
@@ -10658,14 +10672,14 @@ function SecaoAmbiental({ fazenda, kml }) {
   const embLinhas = (it) => <><b>Embargo {it.tad}</b> de {it.data}{it.areaEmbargadaHa ? ` · ${fmtN(it.areaEmbargadaHa)} ha embargados` : ""} · {it.divisa ? "encosta na divisa do imóvel" : `${fmtN(it.haDentro)} ha dentro do imóvel`}{it.imovel && <div>Imóvel: {it.imovel}{it.municipio ? ` · ${it.municipio}` : ""}</div>}{it.motivo && <div style={{ color: C.cinza, fontSize: 12 }}>{it.motivo}</div>}{it.processo && <div style={{ color: C.cinza, fontSize: 12 }}>Processo {it.processo}</div>}</>;
   const ucLinhas = (it) => <><b>{it.nome}</b>{it.tipo ? ` · ${it.tipo}` : ""}{it.grupo ? ` · ${it.grupo}` : ""} · {it.gestor} · {fmtN(it.haDentro)} ha em comum</>;
   return (
-    <div className="imprimivel">
+    <div className={naFolha ? "" : "imprimivel"}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>Situação ambiental · {fazenda.nome}</div>
+          {!naFolha && <div style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>Situação ambiental · {fazenda.nome}</div>}
           <div style={{ fontSize: 12.5, color: C.cinza }}>{res ? `Pesquisado em ${new Date(res.data).toLocaleString("pt-BR")} · ${res.base === "car" ? "cruzado com o contorno do CAR" : "cruzado com os talhões (CAR não achado)"}` : "Bases públicas do governo, cruzadas com o mapa da fazenda"}</div>
         </div>
-        <button onClick={pesquisar} disabled={buscando} style={{ padding: "10px 14px", borderRadius: 10, fontWeight: 800, border: "none", background: C.navy, color: "#fff" }}>{buscando ? "Pesquisando…" : res ? "🔄 Pesquisar de novo" : "Pesquisar"}</button>
-        {res && !buscando && <BotaoPdfWhats compacto nome={`situacao-ambiental-${fazenda.nome}`} titulo={`Situação ambiental — ${fazenda.nome}`} />}
+        <button className="nao-imprimir" onClick={pesquisar} disabled={buscando} style={{ padding: "10px 14px", borderRadius: 10, fontWeight: 800, border: "none", background: C.navy, color: "#fff" }}>{buscando ? "Pesquisando…" : res ? "🔄 Pesquisar de novo" : "Pesquisar"}</button>
+        {res && !buscando && !naFolha && <BotaoPdfWhats compacto nome={`situacao-ambiental-${fazenda.nome}`} titulo={`Situação ambiental — ${fazenda.nome}`} />}
       </div>
       {buscando && <div style={{ background: C.fundo, borderRadius: 12, padding: 12, fontWeight: 700, color: C.navy }}>Consultando {NOMES_CAMADA_AMB[andando] || "…"}</div>}
       {erro && <div style={{ background: "#FDECEC", color: C.vermelho, borderRadius: 12, padding: 12, fontWeight: 700 }}>{erro}</div>}
@@ -10689,256 +10703,6 @@ function SecaoAmbiental({ fazenda, kml }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-// =========================== FAZENDA EM 3D ===========================
-// Daniel 27/12/2026 (visto num site de imóvel rural): a fazenda em 3D, com o relevo realçado e a ficha de
-// altitude e declividade de cada talhão. Só no AgroCR por enquanto ("se der certo, a gente joga pro GerenteAgro").
-// Relevo: Terrain Tiles da AWS (SRTM ~30 m, grátis, formato Terrarium). Imagem: a mesma de satélite do app.
-// Precisa de internet; a biblioteca do mapa (MapLibre, ~1 MB) só carrega quando a tela abre.
-const TERRENO_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-const SATELITE_3D_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-// Terrarium: altitude (m) = R × 256 + G + B / 256 − 32768
-const elevDeTerrarium = (r, g, b) => r * 256 + g + b / 256 - 32768;
-// classes de relevo da Embrapa pela declividade (%)
-const CLASSES_RELEVO = [
-  { ate: 3, nome: "Plano" }, { ate: 8, nome: "Suave ondulado" }, { ate: 20, nome: "Ondulado" },
-  { ate: 45, nome: "Forte ondulado" }, { ate: 75, nome: "Montanhoso" }, { ate: Infinity, nome: "Escarpado" },
-];
-const classeRelevo = (declPct) => (CLASSES_RELEVO.find((c) => num(declPct) < c.ate) || CLASSES_RELEVO[CLASSES_RELEVO.length - 1]).nome;
-// pontos = [{ z (m), decl (%), lon, lat }] dentro do talhão → altitude mínima/máxima/média, declividade média,
-// quanto da área cai em cada classe e a classe que mais aparece
-function resumoRelevo(pontos) {
-  const ps = (pontos || []).filter((p) => p && isFinite(p.z));
-  if (!ps.length) return null;
-  let min = ps[0], max = ps[0], somaZ = 0, somaD = 0;
-  const cont = {};
-  for (const p of ps) {
-    if (p.z < min.z) min = p; if (p.z > max.z) max = p;
-    somaZ += p.z; somaD += num(p.decl);
-    const c = classeRelevo(p.decl); cont[c] = (cont[c] || 0) + 1;
-  }
-  const classes = CLASSES_RELEVO.map((c) => ({ nome: c.nome, pct: Math.round(((cont[c.nome] || 0) / ps.length) * 100) })).filter((c) => c.pct > 0);
-  const predominante = [...classes].sort((a, b) => b.pct - a.pct)[0];
-  return {
-    min: Math.round(min.z), max: Math.round(max.z), media: Math.round(somaZ / ps.length), desnivel: Math.round(max.z - min.z),
-    declMedia: Math.round((somaD / ps.length) * 10) / 10, classes, relevo: predominante ? predominante.nome : "",
-    pontoAlto: [max.lon, max.lat], pontoBaixo: [min.lon, min.lat], n: ps.length,
-  };
-}
-// tile (x, y) com fração, no zoom z, de um ponto
-const tileDoPonto = (lon, lat, z) => {
-  const n2 = 2 ** z, rad = (lat * Math.PI) / 180;
-  return [((lon + 180) / 360) * n2, ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n2];
-};
-const _tilesRelevo = {};
-function tileDeRelevo(z, x, y) {
-  const k = z + "/" + x + "/" + y;
-  if (!_tilesRelevo[k]) _tilesRelevo[k] = new Promise((ok, falha) => {
-    const img = new Image(); img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const c = document.createElement("canvas"); c.width = 256; c.height = 256;
-      const cx = c.getContext("2d"); cx.drawImage(img, 0, 0);
-      const d = cx.getImageData(0, 0, 256, 256).data, alt = new Float32Array(256 * 256);
-      for (let i = 0; i < alt.length; i++) alt[i] = elevDeTerrarium(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
-      ok(alt);
-    };
-    img.onerror = () => { delete _tilesRelevo[k]; falha(new Error("relevo não carregou — confira a internet")); };
-    img.src = TERRENO_URL.replace("{z}", z).replace("{x}", x).replace("{y}", y);
-  });
-  return _tilesRelevo[k];
-}
-// Relevo de um talhão: grade de pontos a cada ~30 m dentro do contorno; declividade pela diferença de altitude
-// com os vizinhos (norte/sul, leste/oeste). Zoom 14 (~9 m por pixel) ou menos se o talhão for muito grande.
-async function relevoDoAnel(anel) {
-  const a = (anel || []).filter((p) => p && isFinite(p[0]) && isFinite(p[1]));
-  if (a.length < 3) return null;
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const [lon, lat] of a) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
-  let z = 14;
-  const tilesNo = (zz) => { const [ax, ay] = tileDoPonto(x0, y1, zz), [bx, by] = tileDoPonto(x1, y0, zz); return (Math.floor(bx) - Math.floor(ax) + 1) * (Math.floor(by) - Math.floor(ay) + 1); };
-  while (z > 10 && tilesNo(z) > 16) z--;
-  const [ax, ay] = tileDoPonto(x0, y1, z), [bx, by] = tileDoPonto(x1, y0, z);
-  const tiles = {};
-  const pedidos = [];
-  for (let tx = Math.floor(ax); tx <= Math.floor(bx); tx++) for (let ty = Math.floor(ay); ty <= Math.floor(by); ty++) pedidos.push(tileDeRelevo(z, tx, ty).then((alt) => { tiles[tx + "/" + ty] = alt; }));
-  await Promise.all(pedidos);
-  const altEm = (lon, lat) => {
-    const [fx, fy] = tileDoPonto(lon, lat, z);
-    const tx = Math.floor(fx), ty = Math.floor(fy), t = tiles[tx + "/" + ty];
-    if (!t) return NaN;
-    const px = Math.min(255, Math.max(0, Math.floor((fx - tx) * 256))), py = Math.min(255, Math.max(0, Math.floor((fy - ty) * 256)));
-    return t[py * 256 + px];
-  };
-  const { kx, ky } = escalasLocais((y0 + y1) / 2);
-  const areaM2 = (x1 - x0) * kx * (y1 - y0) * ky;
-  const passo = Math.max(30, Math.sqrt(areaM2 / 4000));   // no máximo ~4.000 pontos por talhão
-  const dLon = passo / kx, dLat = passo / ky;
-  const pontos = [];
-  for (let lat = y0 + dLat / 2; lat < y1; lat += dLat) for (let lon = x0 + dLon / 2; lon < x1; lon += dLon) {
-    if (!pontoNoAnel(lon, lat, a)) continue;
-    const zc = altEm(lon, lat);
-    if (!isFinite(zc)) continue;
-    const dzx = (altEm(lon + dLon, lat) - altEm(lon - dLon, lat)) / (2 * passo);
-    const dzy = (altEm(lon, lat + dLat) - altEm(lon, lat - dLat)) / (2 * passo);
-    const decl = isFinite(dzx) && isFinite(dzy) ? Math.hypot(dzx, dzy) * 100 : 0;
-    pontos.push({ z: zc, decl, lon, lat });
-  }
-  return resumoRelevo(pontos);
-}
-async function garantirMapa3D() {
-  if (!document.getElementById("css-maplibre")) {
-    const l = document.createElement("link"); l.id = "css-maplibre"; l.rel = "stylesheet"; l.href = "vendor/maplibre-gl.css"; document.head.appendChild(l);
-  }
-  if (!window.maplibregl) await carregarScript("vendor/maplibre-gl.js");
-  if (!window.maplibregl) throw new Error("o mapa 3D não carregou — atualize o app");
-  return window.maplibregl;
-}
-function SecaoMapa3D({ fazenda, kml }) {
-  const caixa = useRef(null), mapa = useRef(null), marcas = useRef([]);
-  const [erro, setErro] = useState(navigator.onLine === false ? "O 3D precisa de internet. Abra de novo quando tiver sinal." : "");
-  const [pronto, setPronto] = useState(false);
-  const [realce, setRealce] = useState(2);
-  const [deitado, setDeitado] = useState(true);
-  const [sel, setSel] = useState(null);          // índice do polígono escolhido
-  const [relevos, setRelevos] = useState({});    // índice → resumo do relevo (ou {erro})
-  const poligonos = ((kml && kml.poligonos) || []).filter((p) => p && p.aneis && p.aneis[0] && p.aneis[0].length >= 3);
-  const nomeDe = (pg) => { const t = (fazenda.talhoes || []).find((x) => x.id === pg.talhaoId); return (t && t.nome) || pg.nome || "Talhão"; };
-  const areaDe = (pg) => { const t = (fazenda.talhoes || []).find((x) => x.id === pg.talhaoId); return t && num(t.areaHa) > 0 ? num(t.areaHa) : num(pg.areaHa); };
-  // monta o mapa uma vez
-  useEffect(() => {
-    if (erro || !poligonos.length) return;
-    let vivo = true;
-    garantirMapa3D().then((ml) => {
-      if (!vivo || !caixa.current) return;
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const pg of poligonos) for (const [lon, lat] of pg.aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
-      const m = new ml.Map({
-        container: caixa.current, attributionControl: { compact: true }, maxPitch: 80,
-        style: {
-          version: 8,
-          sources: {
-            sat: { type: "raster", tiles: [SATELITE_3D_URL], tileSize: 256, maxzoom: 19, attribution: "Imagem Esri · relevo AWS Terrain Tiles" },
-            dem: { type: "raster-dem", tiles: [TERRENO_URL], encoding: "terrarium", tileSize: 256, maxzoom: 15 },
-          },
-          layers: [{ id: "sat", type: "raster", source: "sat" }],
-          terrain: { source: "dem", exaggeration: realce },
-        },
-        bounds: [[x0, y0], [x1, y1]], fitBoundsOptions: { padding: 40 }, pitch: 60, bearing: -20,
-      });
-      mapa.current = m;
-      m.on("error", () => {});
-      m.on("load", () => {
-        if (!vivo) return;
-        const feats = poligonos.map((pg, i) => ({ type: "Feature", id: i, properties: { i }, geometry: { type: "Polygon", coordinates: pg.aneis.map((an) => fecharAnel(an)) } }));
-        m.addSource("talhoes", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
-        m.addLayer({ id: "talhoes-fundo", type: "fill", source: "talhoes", paint: { "fill-color": "#FFD54F", "fill-opacity": ["case", ["boolean", ["feature-state", "sel"], false], 0.28, 0.04] } });
-        m.addLayer({ id: "talhoes-linha", type: "line", source: "talhoes", paint: { "line-color": ["case", ["boolean", ["feature-state", "sel"], false], "#FFD54F", "#FFFFFF"], "line-width": ["case", ["boolean", ["feature-state", "sel"], false], 3.5, 2] } });
-        m.on("click", "talhoes-fundo", (e) => { const f = e.features && e.features[0]; if (f) setSel(f.properties.i); });
-        // nome de cada talhão (marcador em HTML: não depende de fonte baixada da internet)
-        marcas.current = poligonos.map((pg, i) => {
-          const c = pontoDoRotulo(pg.aneis[0]); if (!c) return null;
-          const el = document.createElement("div");
-          el.textContent = nomeDe(pg);
-          el.style.cssText = "background:rgba(13,34,64,.82);color:#fff;font:800 11px sans-serif;padding:2px 6px;border-radius:6px;white-space:nowrap;cursor:pointer";
-          el.onclick = (ev) => { ev.stopPropagation(); setSel(i); };
-          return new ml.Marker({ element: el }).setLngLat(c).addTo(m);
-        }).filter(Boolean);
-        setPronto(true);
-      });
-    }).catch((e) => vivo && setErro(e.message || "o mapa 3D não carregou"));
-    return () => { vivo = false; marcas.current.forEach((mk) => mk.remove()); marcas.current = []; if (mapa.current) { mapa.current.remove(); mapa.current = null; } };
-  }, [erro, poligonos.length]);
-  // relevo de cada talhão (um de cada vez, para não travar celular fraco)
-  useEffect(() => {
-    if (erro || !poligonos.length) return;
-    let vivo = true;
-    (async () => {
-      for (let i = 0; i < poligonos.length && vivo; i++) {
-        try { const r = await relevoDoAnel(poligonos[i].aneis[0]); if (vivo) setRelevos((x) => ({ ...x, [i]: r || { erro: "sem dados" } })); }
-        catch (e) { if (vivo) setRelevos((x) => ({ ...x, [i]: { erro: e.message || "não carregou" } })); }
-      }
-    })();
-    return () => { vivo = false; };
-  }, [erro, poligonos.length]);
-  useEffect(() => { if (mapa.current && pronto) mapa.current.setTerrain({ source: "dem", exaggeration: realce }); }, [realce, pronto]);
-  useEffect(() => {
-    const m = mapa.current; if (!m || !pronto) return;
-    poligonos.forEach((_, i) => m.setFeatureState({ source: "talhoes", id: i }, { sel: i === sel }));
-    if (sel != null && poligonos[sel]) {
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const [lon, lat] of poligonos[sel].aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
-      m.fitBounds([[x0, y0], [x1, y1]], { padding: 60, pitch: m.getPitch(), bearing: m.getBearing(), duration: 1200 });
-    }
-  }, [sel, pronto]);
-  const girar = (g) => { const m = mapa.current; if (m) m.easeTo({ bearing: m.getBearing() + g, duration: 600 }); };
-  const inclinar = () => { const m = mapa.current; if (!m) return; m.easeTo({ pitch: deitado ? 0 : 60, duration: 700 }); setDeitado(!deitado); };
-  const fazendaToda = () => {
-    const m = mapa.current; if (!m) return; setSel(null);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const pg of poligonos) for (const [lon, lat] of pg.aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
-    m.fitBounds([[x0, y0], [x1, y1]], { padding: 40, pitch: deitado ? 60 : 0, duration: 1200 });
-  };
-  const irPara = (ponto) => { const m = mapa.current; if (m && ponto) m.flyTo({ center: ponto, zoom: Math.max(m.getZoom(), 15), pitch: 65, duration: 1500 }); };
-  // a fazenda inteira: junta os pontos de todos os talhões que já foram calculados
-  const prontos = Object.entries(relevos).filter(([, r]) => r && !r.erro);
-  const geral = prontos.length ? (() => {
-    const rs = prontos.map(([, r]) => r);
-    const alto = rs.reduce((a, b) => (b.max > a.max ? b : a)), baixo = rs.reduce((a, b) => (b.min < a.min ? b : a));
-    const peso = rs.reduce((s2, r) => s2 + r.n, 0) || 1;
-    const decl = Math.round((rs.reduce((s2, r) => s2 + r.declMedia * r.n, 0) / peso) * 10) / 10;
-    return { min: baixo.min, max: alto.max, decl, relevo: classeRelevo(decl), pontoAlto: alto.pontoAlto, pontoBaixo: baixo.pontoBaixo };
-  })() : null;
-  const botao = (ativo) => ({ padding: "8px 12px", borderRadius: 10, fontWeight: 800, fontSize: 13, border: `1.5px solid ${ativo ? C.navy : C.borda}`, background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navyEscuro });
-  const fichaDe = (i) => {
-    const pg = poligonos[i], r = relevos[i];
-    return (
-      <div key={i} onClick={() => setSel(i)} style={{ background: i === sel ? C.verdeBg : "#fff", border: `1.5px solid ${i === sel ? C.verde : C.borda}`, borderRadius: 12, padding: "10px 12px", cursor: "pointer" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b style={{ color: C.navy }}>{nomeDe(pg)}</b><span style={{ color: C.cinza, fontSize: 12.5 }}>{fmtArea(areaDe(pg))} · contorno {fmtN(Math.round(perimetroDoTalhao({ poligonos: [pg] }, pg.talhaoId)))} m</span></div>
-        {!r ? <div style={{ fontSize: 12.5, color: C.cinza, marginTop: 4 }}>calculando o relevo…</div>
-          : r.erro ? <div style={{ fontSize: 12.5, color: C.vermelho, marginTop: 4 }}>Relevo: {r.erro}</div>
-          : <div style={{ fontSize: 13, marginTop: 4, lineHeight: 1.5 }}>
-              <div>⛰️ Altitude <b>{fmtN(r.min)} a {fmtN(r.max)} m</b> (desnível de {fmtN(r.desnivel)} m)</div>
-              <div>📐 Declividade média <b>{fmtN(r.declMedia)}%</b> · relevo <b>{r.relevo.toLowerCase()}</b></div>
-              <div style={{ fontSize: 11.5, color: C.cinza }}>{r.classes.map((c) => `${c.nome} ${c.pct}%`).join(" · ")}</div>
-            </div>}
-      </div>
-    );
-  };
-  if (!poligonos.length) return <div style={{ padding: 16, color: C.cinza }}>Para ver em 3D, a fazenda precisa do mapa dos talhões (KML). Envie o KML em Mapa NDVI.</div>;
-  return (
-    <div>
-      <div style={{ fontSize: 13, color: C.cinza, marginBottom: 8 }}>Satélite sobre o relevo. Arraste com um dedo para mover, com dois para girar e inclinar. Toque num talhão para ver a ficha.</div>
-      {erro ? <div style={{ background: "#FFF4E5", color: "#7A5C00", borderRadius: 12, padding: 14, fontWeight: 700 }}>{erro}</div> : (
-        <div style={{ position: "relative" }}>
-          <div ref={caixa} style={{ width: "100%", height: "62vh", minHeight: 320, borderRadius: 14, overflow: "hidden", background: "#0D2240" }} />
-          {!pronto && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 800 }}>Abrindo o 3D…</div>}
-        </div>
-      )}
-      {!erro && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, alignItems: "center" }}>
-          <span style={{ fontWeight: 800, color: C.navy, fontSize: 13 }}>Relevo realçado</span>
-          {[1, 2, 3].map((x) => <button key={x} onClick={() => setRealce(x)} style={botao(realce === x)}>{x}×</button>)}
-          <span style={{ flex: 1 }} />
-          <button onClick={() => girar(-45)} style={botao(false)} title="girar para a esquerda">⟲</button>
-          <button onClick={() => girar(45)} style={botao(false)} title="girar para a direita">⟳</button>
-          <button onClick={inclinar} style={botao(false)}>{deitado ? "Ver de cima" : "Ver inclinado"}</button>
-          <button onClick={fazendaToda} style={botao(sel == null)}>Fazenda toda</button>
-        </div>
-      )}
-      {geral && (
-        <div style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginTop: 10, fontSize: 13, lineHeight: 1.6 }}>
-          <b style={{ color: C.navy }}>A fazenda</b> · altitude <b>{fmtN(geral.min)} a {fmtN(geral.max)} m</b> · declividade média <b>{fmtN(geral.decl)}%</b> · relevo <b>{geral.relevo.toLowerCase()}</b>
-          {prontos.length < poligonos.length && <span style={{ color: C.cinza }}> (calculando {poligonos.length - prontos.length} talhões…)</span>}
-          {!erro && <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-            <button onClick={() => irPara(geral.pontoAlto)} style={botao(false)}>▲ Ponto mais alto ({fmtN(geral.max)} m)</button>
-            <button onClick={() => irPara(geral.pontoBaixo)} style={botao(false)}>▼ Ponto mais baixo ({fmtN(geral.min)} m)</button>
-          </div>}
-        </div>
-      )}
-      <div style={{ display: "grid", gap: 8, marginTop: 10 }}>{poligonos.map((_, i) => fichaDe(i))}</div>
-      <div style={{ fontSize: 11, color: C.cinza, marginTop: 8 }}>Relevo pelo satélite SRTM (pontos a cada ~30 m): serve para comparar talhões e achar baixada e morro; não substitui levantamento topográfico. Classes de relevo da Embrapa: plano até 3%, suave ondulado 3–8%, ondulado 8–20%, forte ondulado 20–45%.</div>
     </div>
   );
 }
@@ -26250,6 +26014,7 @@ const RELATORIOS = [
   ["programa", "📝", "Programa de compra", "Manejo de cada talhão por cultura e o volume total"],
   ["historico", "🧾", "Registro de alterações", "Quem mexeu em quê e quando"],
   ["maquinas", "🚜", "Inventário de máquinas", "Tratores, implementos, frota"],
+  ["ambiental", "🌳", "Situação ambiental", "CAR, PRODES, embargos, SIGEF"],   // só AgroCR por enquanto
 ];
 
 // Moldura comum: cabeçalho AgroCR, nome da fazenda e botão de imprimir.
@@ -26324,7 +26089,7 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
           <b> "Relatório para o campo"</b> dentro de cada operação — lá saem as quantidades já calculadas.
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          {RELATORIOS.filter(([id]) => id !== "historico" || consultor).map(([id, ico, titulo, sub]) => (
+          {RELATORIOS.filter(([id]) => (id !== "historico" || consultor) && (id !== "ambiental" || !MARCA_VENDA)).map(([id, ico, titulo, sub]) => (
             <button key={id} onClick={() => setAberto(id)} style={{
               background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 16, padding: "16px 14px", textAlign: "left", minHeight: 104,
             }}>
@@ -26341,6 +26106,16 @@ function SecaoRelatorios({ fazenda, prog, apls, ajustes, chuvas, visitas, kml, e
   // ao sair, a escolha de talhões volta ao normal: senão um filtro feito na
   // pulverização apareceria depois na semeadura sem ninguém entender por quê
   const voltar = () => { setAberto(null); setSelRel(null); };
+
+  // ---------- situação ambiental: CAR, PRODES, embargos… pelas bases públicas ----------
+  if (aberto === "ambiental") {
+    return (
+      <Folha fazenda={fazenda} titulo="Situação ambiental" subtitulo="CAR, PRODES, embargos, SIGEF, terra indígena, unidade de conservação e assentamento" onVoltar={voltar}>
+        {(kml && (kml.poligonos || []).length) ? <SecaoAmbiental fazenda={fazenda} kml={kml} naFolha />
+          : <div style={{ fontSize: 13, color: C.cinza }}>Para a pesquisa, a fazenda precisa do mapa dos talhões (KML). Envie o KML em Mapa NDVI.</div>}
+      </Folha>
+    );
+  }
 
   // ---------- panorama da lavoura: o retrato de hoje, talhão por talhão ----------
   if (aberto === "lavoura") {
