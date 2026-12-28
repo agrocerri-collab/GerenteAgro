@@ -7154,6 +7154,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ...(mostrar("fungicidas") ? [["fungicidas", "🛡️", "Fungicidas", (() => { const f = resumoFungicidas(fazenda, apls, lavoura, hojeISO()).filter((x) => !x.encerrado); const v = f.filter((x) => x.status === "vencida").length, p = f.filter((x) => x.status === "proxima").length; return v ? `${v} ${v > 1 ? "talhões" : "talhão"} com fungicida vencida` : p ? `${p} vence${p > 1 ? "m" : ""} em até 3 dias` : f.length ? "1ª aos 25 DAE · depois a cada 15 dias" : "Por talhão: última e próxima aplicação"; })()]] : []),
     ...(mostrar("estoque") ? [["estoque", "📦", "Estoque atualizado", "Desconta o que foi aplicado"]] : []),
     ...(mostrar("ndvi") ? [["mapa", "🛰️", "Mapa NDVI", kml ? `${kml.poligonos.length} talhões · vigor da lavoura` : "Talhões e satélite"]] : []),
+    ...(!MARCA_VENDA && mostrar("ndvi") && kml && (kml.poligonos || []).length ? [["mapa3d", "🏔️", "Fazenda em 3D", "Relevo, altitude e declividade dos talhões"]] : []),
     // Lançar chuva direto do menu (Daniel 08/12/2026): o operador não precisa entrar na Pluviometria
     ...(mostrar("pluviometria") ? [["lancarchuva", "🌧️", "Lançar chuva", "Leitura do pluviômetro · dá para falar no 🎤"]] : []),
     ...(mostrar("pluviometria") ? [["chuva", "📊", "Pluviometria", (() => {
@@ -7391,6 +7392,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
           onSalvarKml={salvarKml} onAtualizarFazenda={consultor || podeCad ? onAtualizarFazenda : null}
           registrar={registrar} onSalvar={(v) => gravar(kSolo(fazenda.id), v, setSolo, solo)} />
       )}
+      {secao === "mapa3d" && !MARCA_VENDA && <SecaoMapa3D fazenda={fazenda} kml={kml} />}
       {secao === "mapa" && (
         <SecaoMapa fazenda={fazenda} kml={kml} apls={apls} consultor={consultor} registrar={registrar} chuvas={chuvas}
           fotosMapa={fotosMapa} onSalvarFotos={(v) => gravar(kFotoMapa(fazenda.id), v, setFotosMapa, fotosMapa)}
@@ -9624,7 +9626,7 @@ function ModalConfiguracoes({ perfil, naNuvem, onSalvar, onFechar }) {
 
 // =========================== USO DO APP ===========================
 // Cada aparelho conta as telas que abre (por fazenda e mês) e, de tempos em tempos, soma na nuvem só os números.
-const NOMES_TELA_USO = { inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
+const NOMES_TELA_USO = { mapa3d: "Fazenda em 3D", inicio: "Início (Hoje)", panorama: "Panorama", geral: "Resumo geral", dados: "Dados da fazenda", lavoura: "Dados da lavoura", solo: "Fertilidade do solo",
   fungicidas: "Fungicidas", estoque: "Estoque", mapa: "Mapa NDVI", lancarchuva: "Lançar chuva", chuva: "Pluviometria", previsao: "Previsão do tempo", colheita: "Colheita",
   visitas: "Visitas técnicas", cotacoes: "Cotações", rh: "RH", diesel: "Máquinas e diesel", checklist: "Pegar/devolver máquina", ponto: "Ponto", rel: "Relatórios",
   comunidade: "Comunidade", suporte: "Suporte", guia: "Guia de campo", doc: "Documentos", passos: "Primeiros passos", fin_painel: "Financeiro" };
@@ -10465,6 +10467,256 @@ function centrosDosTalhoes(fazenda, kml) {
   return out;
 }
 
+// =========================== FAZENDA EM 3D ===========================
+// Daniel 27/12/2026 (visto num site de imóvel rural): a fazenda em 3D, com o relevo realçado e a ficha de
+// altitude e declividade de cada talhão. Só no AgroCR por enquanto ("se der certo, a gente joga pro GerenteAgro").
+// Relevo: Terrain Tiles da AWS (SRTM ~30 m, grátis, formato Terrarium). Imagem: a mesma de satélite do app.
+// Precisa de internet; a biblioteca do mapa (MapLibre, ~1 MB) só carrega quando a tela abre.
+const TERRENO_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+const SATELITE_3D_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+// Terrarium: altitude (m) = R × 256 + G + B / 256 − 32768
+const elevDeTerrarium = (r, g, b) => r * 256 + g + b / 256 - 32768;
+// classes de relevo da Embrapa pela declividade (%)
+const CLASSES_RELEVO = [
+  { ate: 3, nome: "Plano" }, { ate: 8, nome: "Suave ondulado" }, { ate: 20, nome: "Ondulado" },
+  { ate: 45, nome: "Forte ondulado" }, { ate: 75, nome: "Montanhoso" }, { ate: Infinity, nome: "Escarpado" },
+];
+const classeRelevo = (declPct) => (CLASSES_RELEVO.find((c) => num(declPct) < c.ate) || CLASSES_RELEVO[CLASSES_RELEVO.length - 1]).nome;
+// pontos = [{ z (m), decl (%), lon, lat }] dentro do talhão → altitude mínima/máxima/média, declividade média,
+// quanto da área cai em cada classe e a classe que mais aparece
+function resumoRelevo(pontos) {
+  const ps = (pontos || []).filter((p) => p && isFinite(p.z));
+  if (!ps.length) return null;
+  let min = ps[0], max = ps[0], somaZ = 0, somaD = 0;
+  const cont = {};
+  for (const p of ps) {
+    if (p.z < min.z) min = p; if (p.z > max.z) max = p;
+    somaZ += p.z; somaD += num(p.decl);
+    const c = classeRelevo(p.decl); cont[c] = (cont[c] || 0) + 1;
+  }
+  const classes = CLASSES_RELEVO.map((c) => ({ nome: c.nome, pct: Math.round(((cont[c.nome] || 0) / ps.length) * 100) })).filter((c) => c.pct > 0);
+  const predominante = [...classes].sort((a, b) => b.pct - a.pct)[0];
+  return {
+    min: Math.round(min.z), max: Math.round(max.z), media: Math.round(somaZ / ps.length), desnivel: Math.round(max.z - min.z),
+    declMedia: Math.round((somaD / ps.length) * 10) / 10, classes, relevo: predominante ? predominante.nome : "",
+    pontoAlto: [max.lon, max.lat], pontoBaixo: [min.lon, min.lat], n: ps.length,
+  };
+}
+// tile (x, y) com fração, no zoom z, de um ponto
+const tileDoPonto = (lon, lat, z) => {
+  const n2 = 2 ** z, rad = (lat * Math.PI) / 180;
+  return [((lon + 180) / 360) * n2, ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n2];
+};
+const _tilesRelevo = {};
+function tileDeRelevo(z, x, y) {
+  const k = z + "/" + x + "/" + y;
+  if (!_tilesRelevo[k]) _tilesRelevo[k] = new Promise((ok, falha) => {
+    const img = new Image(); img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 256;
+      const cx = c.getContext("2d"); cx.drawImage(img, 0, 0);
+      const d = cx.getImageData(0, 0, 256, 256).data, alt = new Float32Array(256 * 256);
+      for (let i = 0; i < alt.length; i++) alt[i] = elevDeTerrarium(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+      ok(alt);
+    };
+    img.onerror = () => { delete _tilesRelevo[k]; falha(new Error("relevo não carregou — confira a internet")); };
+    img.src = TERRENO_URL.replace("{z}", z).replace("{x}", x).replace("{y}", y);
+  });
+  return _tilesRelevo[k];
+}
+// Relevo de um talhão: grade de pontos a cada ~30 m dentro do contorno; declividade pela diferença de altitude
+// com os vizinhos (norte/sul, leste/oeste). Zoom 14 (~9 m por pixel) ou menos se o talhão for muito grande.
+async function relevoDoAnel(anel) {
+  const a = (anel || []).filter((p) => p && isFinite(p[0]) && isFinite(p[1]));
+  if (a.length < 3) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [lon, lat] of a) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
+  let z = 14;
+  const tilesNo = (zz) => { const [ax, ay] = tileDoPonto(x0, y1, zz), [bx, by] = tileDoPonto(x1, y0, zz); return (Math.floor(bx) - Math.floor(ax) + 1) * (Math.floor(by) - Math.floor(ay) + 1); };
+  while (z > 10 && tilesNo(z) > 16) z--;
+  const [ax, ay] = tileDoPonto(x0, y1, z), [bx, by] = tileDoPonto(x1, y0, z);
+  const tiles = {};
+  const pedidos = [];
+  for (let tx = Math.floor(ax); tx <= Math.floor(bx); tx++) for (let ty = Math.floor(ay); ty <= Math.floor(by); ty++) pedidos.push(tileDeRelevo(z, tx, ty).then((alt) => { tiles[tx + "/" + ty] = alt; }));
+  await Promise.all(pedidos);
+  const altEm = (lon, lat) => {
+    const [fx, fy] = tileDoPonto(lon, lat, z);
+    const tx = Math.floor(fx), ty = Math.floor(fy), t = tiles[tx + "/" + ty];
+    if (!t) return NaN;
+    const px = Math.min(255, Math.max(0, Math.floor((fx - tx) * 256))), py = Math.min(255, Math.max(0, Math.floor((fy - ty) * 256)));
+    return t[py * 256 + px];
+  };
+  const { kx, ky } = escalasLocais((y0 + y1) / 2);
+  const areaM2 = (x1 - x0) * kx * (y1 - y0) * ky;
+  const passo = Math.max(30, Math.sqrt(areaM2 / 4000));   // no máximo ~4.000 pontos por talhão
+  const dLon = passo / kx, dLat = passo / ky;
+  const pontos = [];
+  for (let lat = y0 + dLat / 2; lat < y1; lat += dLat) for (let lon = x0 + dLon / 2; lon < x1; lon += dLon) {
+    if (!pontoNoAnel(lon, lat, a)) continue;
+    const zc = altEm(lon, lat);
+    if (!isFinite(zc)) continue;
+    const dzx = (altEm(lon + dLon, lat) - altEm(lon - dLon, lat)) / (2 * passo);
+    const dzy = (altEm(lon, lat + dLat) - altEm(lon, lat - dLat)) / (2 * passo);
+    const decl = isFinite(dzx) && isFinite(dzy) ? Math.hypot(dzx, dzy) * 100 : 0;
+    pontos.push({ z: zc, decl, lon, lat });
+  }
+  return resumoRelevo(pontos);
+}
+async function garantirMapa3D() {
+  if (!document.getElementById("css-maplibre")) {
+    const l = document.createElement("link"); l.id = "css-maplibre"; l.rel = "stylesheet"; l.href = "vendor/maplibre-gl.css"; document.head.appendChild(l);
+  }
+  if (!window.maplibregl) await carregarScript("vendor/maplibre-gl.js");
+  if (!window.maplibregl) throw new Error("o mapa 3D não carregou — atualize o app");
+  return window.maplibregl;
+}
+function SecaoMapa3D({ fazenda, kml }) {
+  const caixa = useRef(null), mapa = useRef(null), marcas = useRef([]);
+  const [erro, setErro] = useState(navigator.onLine === false ? "O 3D precisa de internet. Abra de novo quando tiver sinal." : "");
+  const [pronto, setPronto] = useState(false);
+  const [realce, setRealce] = useState(2);
+  const [deitado, setDeitado] = useState(true);
+  const [sel, setSel] = useState(null);          // índice do polígono escolhido
+  const [relevos, setRelevos] = useState({});    // índice → resumo do relevo (ou {erro})
+  const poligonos = ((kml && kml.poligonos) || []).filter((p) => p && p.aneis && p.aneis[0] && p.aneis[0].length >= 3);
+  const nomeDe = (pg) => { const t = (fazenda.talhoes || []).find((x) => x.id === pg.talhaoId); return (t && t.nome) || pg.nome || "Talhão"; };
+  const areaDe = (pg) => { const t = (fazenda.talhoes || []).find((x) => x.id === pg.talhaoId); return t && num(t.areaHa) > 0 ? num(t.areaHa) : num(pg.areaHa); };
+  // monta o mapa uma vez
+  useEffect(() => {
+    if (erro || !poligonos.length) return;
+    let vivo = true;
+    garantirMapa3D().then((ml) => {
+      if (!vivo || !caixa.current) return;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const pg of poligonos) for (const [lon, lat] of pg.aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
+      const m = new ml.Map({
+        container: caixa.current, attributionControl: { compact: true }, maxPitch: 80,
+        style: {
+          version: 8,
+          sources: {
+            sat: { type: "raster", tiles: [SATELITE_3D_URL], tileSize: 256, maxzoom: 19, attribution: "Imagem Esri · relevo AWS Terrain Tiles" },
+            dem: { type: "raster-dem", tiles: [TERRENO_URL], encoding: "terrarium", tileSize: 256, maxzoom: 15 },
+          },
+          layers: [{ id: "sat", type: "raster", source: "sat" }],
+          terrain: { source: "dem", exaggeration: realce },
+        },
+        bounds: [[x0, y0], [x1, y1]], fitBoundsOptions: { padding: 40 }, pitch: 60, bearing: -20,
+      });
+      mapa.current = m;
+      m.on("error", () => {});
+      m.on("load", () => {
+        if (!vivo) return;
+        const feats = poligonos.map((pg, i) => ({ type: "Feature", id: i, properties: { i }, geometry: { type: "Polygon", coordinates: pg.aneis.map((an) => fecharAnel(an)) } }));
+        m.addSource("talhoes", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
+        m.addLayer({ id: "talhoes-fundo", type: "fill", source: "talhoes", paint: { "fill-color": "#FFD54F", "fill-opacity": ["case", ["boolean", ["feature-state", "sel"], false], 0.28, 0.04] } });
+        m.addLayer({ id: "talhoes-linha", type: "line", source: "talhoes", paint: { "line-color": ["case", ["boolean", ["feature-state", "sel"], false], "#FFD54F", "#FFFFFF"], "line-width": ["case", ["boolean", ["feature-state", "sel"], false], 3.5, 2] } });
+        m.on("click", "talhoes-fundo", (e) => { const f = e.features && e.features[0]; if (f) setSel(f.properties.i); });
+        // nome de cada talhão (marcador em HTML: não depende de fonte baixada da internet)
+        marcas.current = poligonos.map((pg, i) => {
+          const c = pontoDoRotulo(pg.aneis[0]); if (!c) return null;
+          const el = document.createElement("div");
+          el.textContent = nomeDe(pg);
+          el.style.cssText = "background:rgba(13,34,64,.82);color:#fff;font:800 11px sans-serif;padding:2px 6px;border-radius:6px;white-space:nowrap;cursor:pointer";
+          el.onclick = (ev) => { ev.stopPropagation(); setSel(i); };
+          return new ml.Marker({ element: el }).setLngLat(c).addTo(m);
+        }).filter(Boolean);
+        setPronto(true);
+      });
+    }).catch((e) => vivo && setErro(e.message || "o mapa 3D não carregou"));
+    return () => { vivo = false; marcas.current.forEach((mk) => mk.remove()); marcas.current = []; if (mapa.current) { mapa.current.remove(); mapa.current = null; } };
+  }, [erro, poligonos.length]);
+  // relevo de cada talhão (um de cada vez, para não travar celular fraco)
+  useEffect(() => {
+    if (erro || !poligonos.length) return;
+    let vivo = true;
+    (async () => {
+      for (let i = 0; i < poligonos.length && vivo; i++) {
+        try { const r = await relevoDoAnel(poligonos[i].aneis[0]); if (vivo) setRelevos((x) => ({ ...x, [i]: r || { erro: "sem dados" } })); }
+        catch (e) { if (vivo) setRelevos((x) => ({ ...x, [i]: { erro: e.message || "não carregou" } })); }
+      }
+    })();
+    return () => { vivo = false; };
+  }, [erro, poligonos.length]);
+  useEffect(() => { if (mapa.current && pronto) mapa.current.setTerrain({ source: "dem", exaggeration: realce }); }, [realce, pronto]);
+  useEffect(() => {
+    const m = mapa.current; if (!m || !pronto) return;
+    poligonos.forEach((_, i) => m.setFeatureState({ source: "talhoes", id: i }, { sel: i === sel }));
+    if (sel != null && poligonos[sel]) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [lon, lat] of poligonos[sel].aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
+      m.fitBounds([[x0, y0], [x1, y1]], { padding: 60, pitch: m.getPitch(), bearing: m.getBearing(), duration: 1200 });
+    }
+  }, [sel, pronto]);
+  const girar = (g) => { const m = mapa.current; if (m) m.easeTo({ bearing: m.getBearing() + g, duration: 600 }); };
+  const inclinar = () => { const m = mapa.current; if (!m) return; m.easeTo({ pitch: deitado ? 0 : 60, duration: 700 }); setDeitado(!deitado); };
+  const fazendaToda = () => {
+    const m = mapa.current; if (!m) return; setSel(null);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const pg of poligonos) for (const [lon, lat] of pg.aneis[0]) { x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat); }
+    m.fitBounds([[x0, y0], [x1, y1]], { padding: 40, pitch: deitado ? 60 : 0, duration: 1200 });
+  };
+  const irPara = (ponto) => { const m = mapa.current; if (m && ponto) m.flyTo({ center: ponto, zoom: Math.max(m.getZoom(), 15), pitch: 65, duration: 1500 }); };
+  // a fazenda inteira: junta os pontos de todos os talhões que já foram calculados
+  const prontos = Object.entries(relevos).filter(([, r]) => r && !r.erro);
+  const geral = prontos.length ? (() => {
+    const rs = prontos.map(([, r]) => r);
+    const alto = rs.reduce((a, b) => (b.max > a.max ? b : a)), baixo = rs.reduce((a, b) => (b.min < a.min ? b : a));
+    const peso = rs.reduce((s2, r) => s2 + r.n, 0) || 1;
+    const decl = Math.round((rs.reduce((s2, r) => s2 + r.declMedia * r.n, 0) / peso) * 10) / 10;
+    return { min: baixo.min, max: alto.max, decl, relevo: classeRelevo(decl), pontoAlto: alto.pontoAlto, pontoBaixo: baixo.pontoBaixo };
+  })() : null;
+  const botao = (ativo) => ({ padding: "8px 12px", borderRadius: 10, fontWeight: 800, fontSize: 13, border: `1.5px solid ${ativo ? C.navy : C.borda}`, background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navyEscuro });
+  const fichaDe = (i) => {
+    const pg = poligonos[i], r = relevos[i];
+    return (
+      <div key={i} onClick={() => setSel(i)} style={{ background: i === sel ? C.verdeBg : "#fff", border: `1.5px solid ${i === sel ? C.verde : C.borda}`, borderRadius: 12, padding: "10px 12px", cursor: "pointer" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b style={{ color: C.navy }}>{nomeDe(pg)}</b><span style={{ color: C.cinza, fontSize: 12.5 }}>{fmtArea(areaDe(pg))} · contorno {fmtN(Math.round(perimetroDoTalhao({ poligonos: [pg] }, pg.talhaoId)))} m</span></div>
+        {!r ? <div style={{ fontSize: 12.5, color: C.cinza, marginTop: 4 }}>calculando o relevo…</div>
+          : r.erro ? <div style={{ fontSize: 12.5, color: C.vermelho, marginTop: 4 }}>Relevo: {r.erro}</div>
+          : <div style={{ fontSize: 13, marginTop: 4, lineHeight: 1.5 }}>
+              <div>⛰️ Altitude <b>{fmtN(r.min)} a {fmtN(r.max)} m</b> (desnível de {fmtN(r.desnivel)} m)</div>
+              <div>📐 Declividade média <b>{fmtN(r.declMedia)}%</b> · relevo <b>{r.relevo.toLowerCase()}</b></div>
+              <div style={{ fontSize: 11.5, color: C.cinza }}>{r.classes.map((c) => `${c.nome} ${c.pct}%`).join(" · ")}</div>
+            </div>}
+      </div>
+    );
+  };
+  if (!poligonos.length) return <div style={{ padding: 16, color: C.cinza }}>Para ver em 3D, a fazenda precisa do mapa dos talhões (KML). Envie o KML em Mapa NDVI.</div>;
+  return (
+    <div>
+      <div style={{ fontSize: 13, color: C.cinza, marginBottom: 8 }}>Satélite sobre o relevo. Arraste com um dedo para mover, com dois para girar e inclinar. Toque num talhão para ver a ficha.</div>
+      {erro ? <div style={{ background: "#FFF4E5", color: "#7A5C00", borderRadius: 12, padding: 14, fontWeight: 700 }}>{erro}</div> : (
+        <div style={{ position: "relative" }}>
+          <div ref={caixa} style={{ width: "100%", height: "62vh", minHeight: 320, borderRadius: 14, overflow: "hidden", background: "#0D2240" }} />
+          {!pronto && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 800 }}>Abrindo o 3D…</div>}
+        </div>
+      )}
+      {!erro && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, alignItems: "center" }}>
+          <span style={{ fontWeight: 800, color: C.navy, fontSize: 13 }}>Relevo realçado</span>
+          {[1, 2, 3].map((x) => <button key={x} onClick={() => setRealce(x)} style={botao(realce === x)}>{x}×</button>)}
+          <span style={{ flex: 1 }} />
+          <button onClick={() => girar(-45)} style={botao(false)} title="girar para a esquerda">⟲</button>
+          <button onClick={() => girar(45)} style={botao(false)} title="girar para a direita">⟳</button>
+          <button onClick={inclinar} style={botao(false)}>{deitado ? "Ver de cima" : "Ver inclinado"}</button>
+          <button onClick={fazendaToda} style={botao(sel == null)}>Fazenda toda</button>
+        </div>
+      )}
+      {geral && (
+        <div style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginTop: 10, fontSize: 13, lineHeight: 1.6 }}>
+          <b style={{ color: C.navy }}>A fazenda</b> · altitude <b>{fmtN(geral.min)} a {fmtN(geral.max)} m</b> · declividade média <b>{fmtN(geral.decl)}%</b> · relevo <b>{geral.relevo.toLowerCase()}</b>
+          {prontos.length < poligonos.length && <span style={{ color: C.cinza }}> (calculando {poligonos.length - prontos.length} talhões…)</span>}
+          {!erro && <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+            <button onClick={() => irPara(geral.pontoAlto)} style={botao(false)}>▲ Ponto mais alto ({fmtN(geral.max)} m)</button>
+            <button onClick={() => irPara(geral.pontoBaixo)} style={botao(false)}>▼ Ponto mais baixo ({fmtN(geral.min)} m)</button>
+          </div>}
+        </div>
+      )}
+      <div style={{ display: "grid", gap: 8, marginTop: 10 }}>{poligonos.map((_, i) => fichaDe(i))}</div>
+      <div style={{ fontSize: 11, color: C.cinza, marginTop: 8 }}>Relevo pelo satélite SRTM (pontos a cada ~30 m): serve para comparar talhões e achar baixada e morro; não substitui levantamento topográfico. Classes de relevo da Embrapa: plano até 3%, suave ondulado 3–8%, ondulado 8–20%, forte ondulado 20–45%.</div>
+    </div>
+  );
+}
 function SecaoMapa({ fazenda, kml, apls, consultor, registrar, fotosMapa, onSalvarFotos, onSalvar, onAtualizarFazenda, chuvas }) {
   const [selecionado, setSelecionado] = useState(null);
   const [editarMapa, setEditarMapa] = useState(null);   // {idx} abre a edição do mapa aqui mesmo (idx = desenho a corrigir, ou null)
