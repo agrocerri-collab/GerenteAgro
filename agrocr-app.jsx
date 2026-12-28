@@ -24837,6 +24837,86 @@ function QRCodeSvg({ texto, tam, classe, centro }) {
   }
   return <svg className={classe} width={tam || 160} height={tam || 160} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block", background: "#fff" }}><rect width={total} height={total} fill="#fff" /><path d={d} fill="#000" />{selo}</svg>;
 }
+// QR desenhado num canvas (para o PDF): mesmo código e mesmo selo do QRCodeSvg
+function qrNoCanvas(texto, centro, px) {
+  return new Promise((ok) => {
+    const g = window.QRGerador; if (!g) { ok(null); return; }
+    const comSelo = !!(centro && (centro.logo || centro.texto));
+    const q = new g.QRCode(-1, comSelo ? g.NIVEL.H : g.NIVEL.M); q.addData(String(texto)); q.make();
+    const n = q.getModuleCount(), b = 4, total = n + b * 2, m = Math.max(4, Math.floor(px / total)), W = m * total;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = W;
+    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, W); cx.fillStyle = "#000";
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) cx.fillRect((c + b) * m, (r + b) * m, m, m);
+    if (!comSelo) { ok(cv); return; }
+    const lado = Math.round(n * 0.3) * m, x = (W - lado) / 2, txt = String(centro.texto || ""), so = !centro.logo;
+    cx.fillStyle = "#fff"; cx.beginPath(); const rr = lado * 0.14, x0 = x - 0.6 * m, l0 = lado + 1.2 * m;
+    cx.moveTo(x0 + rr, x0); cx.arcTo(x0 + l0, x0, x0 + l0, x0 + l0, rr); cx.arcTo(x0 + l0, x0 + l0, x0, x0 + l0, rr); cx.arcTo(x0, x0 + l0, x0, x0, rr); cx.arcTo(x0, x0, x0 + l0, x0, rr); cx.fill();
+    const escreve = () => {
+      if (!txt) return;
+      const fonte = so ? Math.min(lado * 0.55, (lado * 1.5) / Math.max(1, txt.length)) : lado * 0.24;
+      cx.fillStyle = "#0B2545"; cx.font = `900 ${Math.round(fonte)}px Arial, sans-serif`; cx.textAlign = "center"; cx.textBaseline = so ? "middle" : "alphabetic";
+      cx.fillText(txt, W / 2, so ? x + lado / 2 : x + lado * 0.92);
+    };
+    if (!centro.logo) { escreve(); ok(cv); return; }
+    const img = new Image();
+    img.onload = () => {
+      const caixaW = lado * 0.86, caixaH = centro.texto ? lado * 0.62 : lado * 0.86, k = Math.min(caixaW / img.width, caixaH / img.height);
+      const w = img.width * k, h = img.height * k, top = x + (centro.texto ? lado * 0.04 : lado * 0.07);
+      cx.drawImage(img, x + (lado - w) / 2, top + (caixaH - h) / 2, w, h); escreve(); ok(cv);
+    };
+    img.onerror = () => { escreve(); ok(cv); }; img.src = centro.logo;
+  });
+}
+const tamImagem = (url) => new Promise((ok) => { const i = new Image(); i.onload = () => ok({ w: i.width, h: i.height }); i.onerror = () => ok(null); i.src = url; });
+// PDF das etiquetas: A4 em pé, 2 etiquetas de 190×132 mm por folha, linha tracejada para recortar
+async function pdfEtiquetasMaquinas(fazenda, maquinas, op) {
+  await garantirGeradorPdf(true);
+  if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("o gerador de PDF não carregou — atualize o app");
+  const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+  const logo = fazenda.logoEtiqueta || "", logoQr = logo && op.ondeLogo === "qr" ? logo : "", logoCanto = logo && op.ondeLogo === "canto" ? logo : "";
+  const tamLogo = logoCanto ? await tamImagem(logoCanto) : null;
+  const W = 190, H = 132, X = 10, TOPO = [10, 155];
+  const lista = maquinas || [];
+  for (let i = 0; i < lista.length; i++) {
+    const m = lista[i], frota = String(m.frota == null ? "" : m.frota).trim();
+    if (i > 0 && i % 2 === 0) pdf.addPage();
+    const y = TOPO[i % 2];
+    pdf.setDrawColor(154, 167, 180); pdf.setLineWidth(0.4); pdf.setLineDashPattern([2.5, 2], 0); pdf.roundedRect(X, y, W, H, 4, 4, "S"); pdf.setLineDashPattern([], 0);
+    const qr = await qrNoCanvas(linkDaMaquina(fazenda.id, m.id), { logo: logoQr, texto: op.frotaNoQr ? frota : "" }, 1100);
+    if (qr) pdf.addImage(qr.toDataURL("image/png"), "PNG", X + 6, y + (H - 92) / 2, 92, 92);
+    const tx = X + 104, larg = W - 104 - 8;
+    let ty = y + 16;
+    if (logoCanto && tamLogo) { const hL = 16, wL = Math.min(larg * 0.5, (tamLogo.w / tamLogo.h) * hL); pdf.addImage(logoCanto, "JPEG", X + W - 8 - wL, y + 6, wL, hL); ty = y + 28; }
+    if (frota) {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(30);
+      const t = `FROTA ${frota}`, wT = Math.min(larg, pdf.getTextWidth(t) + 10);
+      pdf.setFillColor(23, 51, 95); pdf.roundedRect(tx, ty, wT, 15, 3, 3, "F");
+      pdf.setTextColor(255, 255, 255); pdf.text(t, tx + 5, ty + 11);
+      ty += 24;
+    }
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(20); pdf.setTextColor(23, 51, 95);
+    const nome = pdf.splitTextToSize(String(m.nome || ""), larg).slice(0, 3);
+    pdf.text(nome, tx, ty + 6); ty += 6 + nome.length * 8;
+    const sub = [m.tipo, m.marca, fazenda.nome].filter(Boolean).join(" · ");
+    if (sub) { pdf.setFont("helvetica", "normal"); pdf.setFontSize(11); pdf.setTextColor(91, 102, 117); const l = pdf.splitTextToSize(sub, larg).slice(0, 2); pdf.text(l, tx, ty); ty += l.length * 5 + 6; }
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(14); pdf.setTextColor(62, 122, 40); pdf.text("Aponte a câmera do celular", tx, ty); ty += 7;
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(11); pdf.setTextColor(14, 34, 66);
+    pdf.text(pdf.splitTextToSize("Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção", larg), tx, ty);
+  }
+  return pdf.output("blob");
+}
+// abre o PDF para imprimir (computador) ou manda para o compartilhar do celular (WhatsApp, impressora…)
+async function entregarPdf(blob, nome, paraImprimir) {
+  const arq = new File([blob], nomeDeArquivo(nome) + ".pdf", { type: "application/pdf" });
+  if (!paraImprimir && navigator.share && navigator.canShare && navigator.canShare({ files: [arq] })) {
+    try { await navigator.share({ files: [arq], title: nome }); return "compartilhado"; } catch (e) { if (e && e.name === "AbortError") return "cancelado"; }
+  }
+  const url = URL.createObjectURL(blob);
+  const w = paraImprimir ? window.open(url, "_blank") : null;
+  if (!w) { const a = document.createElement("a"); a.href = url; a.download = arq.name; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return w ? "aberto" : "baixado";
+}
 const linkDaMaquina = (fazendaId, maquinaId) => `${URL_APP}/#f=${encodeURIComponent(fazendaId)}&s=checklist&q=${encodeURIComponent(maquinaId)}`;
 // logo para etiqueta: fundo branco (PNG transparente não fica preto), no máximo 320 px, JPEG leve para ir junto da fazenda
 function logoParaEtiqueta(file) {
@@ -24870,15 +24950,23 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
   };
   const logoQr = logo && op.ondeLogo === "qr" ? logo : "";
   const logoCanto = logo && op.ondeLogo === "canto" ? logo : "";
+  const [gerando, setGerando] = useState("");
+  const [erroPdf, setErroPdf] = useState("");
+  async function gerarPdf(imprimir) {
+    setGerando(imprimir ? "imprimir" : "enviar"); setErroPdf("");
+    try { const b = await pdfEtiquetasMaquinas(fazenda, maquinas, op); await entregarPdf(b, `etiquetas-qr-${fazenda.nome}`, imprimir); }
+    catch (e) { setErroPdf((e && e.message) || "não consegui montar o PDF"); }
+    setGerando("");
+  }
   const chip = (ativo) => ({ padding: "7px 12px", borderRadius: 9, border: `1.5px solid ${ativo ? C.navy : C.borda}`, background: ativo ? C.navy : "#fff", color: ativo ? "#fff" : C.navy, fontWeight: 800, fontSize: 12.5 });
   return (
     <div>
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
         <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
-        <button onClick={() => window.print()} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>🖨️ Imprimir as etiquetas</button>
-        <BotaoPdfWhats compacto nome={`etiquetas-qr-${fazenda.nome}`} titulo={`Etiquetas QR das máquinas · ${fazenda.nome}`} alvo={() => folha.current} />
+        <button disabled={!!gerando} onClick={() => gerarPdf(true)} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando ? 0.6 : 1 }}>{gerando === "imprimir" ? "⏳ Montando o PDF…" : "🖨️ Imprimir (PDF A4, 2 por folha)"}</button>
+        <button disabled={!!gerando} onClick={() => gerarPdf(false)} style={{ padding: "9px 14px", background: "#25D366", color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando ? 0.6 : 1 }}>{gerando === "enviar" ? "⏳ Montando…" : "📄 PDF no WhatsApp"}</button>
       </div>
-      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>Sai 2 etiquetas por folha A4. Imprima, recorte na linha tracejada e cole no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
+      <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>{erroPdf && <span style={{ color: C.vermelho, fontWeight: 800 }}>{erroPdf} · </span>}Sai 2 etiquetas por folha A4, no tamanho certo (19 × 13,2 cm). Imprima o PDF em tamanho real (100%, sem "ajustar à página"), recorte na linha tracejada e cole no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
       <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginBottom: 10, display: "grid", gap: 8 }}>
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 13.5 }}>Opcional</div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
