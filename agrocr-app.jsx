@@ -7259,6 +7259,45 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     }
     return gravar(kColh(fazenda.id, safra), novas, setColheitas, colheitas);
   }
+  // colheita das fazendas irmãs do grupo: o caminhão roda no grupo inteiro — a saída pelo QR vai para a fazenda
+  // de ORIGEM, a baixa acha a carga onde ela estiver e o acerto dos fretes soma tudo (Daniel 30/12/2026)
+  const irmasColh = (fazendas || []).filter((f) => saoIrmas(fazenda, f));
+  const chaveIrmasColh = irmasColh.map((f) => f.id + ":" + safraAtualDe(f)).join("|");
+  const [colhIrmas, setColhIrmas] = useState({});
+  const colhIrmasRef = useRef({}); colhIrmasRef.current = colhIrmas;
+  const precisaColhIrmas = (secao === "checklist" || secao === "colheita") && irmasColh.length > 0;
+  useEffect(() => {
+    if (!precisaColhIrmas) return;
+    let vivo = true; const paradas = [];
+    for (const f of irmasColh) {
+      const sf = safraAtualDe(f);
+      sGet(kColh(f.id, sf), []).then((l) => { if (vivo && Array.isArray(l) && !colhIrmasRef.current[f.id]) setColhIrmas((p) => ({ ...p, [f.id]: l })); });
+      if (naNuvem) paradas.push(NuvemDados.observarColecao(f.id, "colheita", sf, (l) => { if (!vivo) return; setColhIrmas((p) => ({ ...p, [f.id]: l || [] })); sSet(kColh(f.id, sf), l || []); }));
+    }
+    return () => { vivo = false; for (const p of paradas) { try { p && p(); } catch (e) {} } };
+  }, [precisaColhIrmas, chaveIrmasColh, naNuvem]);
+  // grava cargas (novas ou com baixa) na colheita de qualquer fazenda do grupo; antes = como estavam ([] = nova)
+  async function gravarColheitaEm(fid, antes, depois) {
+    if (fid === fazenda.id) {
+      const ids = new Set([...antes, ...depois].map((x) => x.id));
+      return gravarColheitas([...(colheitas || []).filter((x) => !ids.has(x.id)), ...depois]);
+    }
+    const f = irmasColh.find((x) => x.id === fid); if (!f) return;
+    const sf = safraAtualDe(f);
+    let novos = depois;
+    if (naNuvem) {
+      const ext = extrairFotosDasVisitas(depois);
+      novos = ext.lista;
+      for (const ft of ext.fotos) { FOTOS_MEM.set(ft.id, ft.dados); try { idbSet("foto:" + ft.id, ft.dados); } catch (e) {} }
+      if (ext.fotos.length) NuvemDados.gravarFotos(fid, sf, ext.fotos, []).catch(() => {});
+    }
+    const atual = colhIrmasRef.current[fid] || await sGet(kColh(fid, sf), []);
+    const ids = new Set([...antes, ...novos].map((x) => x.id));
+    const lista = [...(atual || []).filter((x) => !ids.has(x.id)), ...novos];
+    setColhIrmas((p) => ({ ...p, [fid]: lista })); sSet(kColh(fid, sf), lista);
+    if (naNuvem) NuvemDados.gravarColecao(fid, "colheita", sf, antes, novos)
+      .catch((e) => setErro(window.Nuvem && Nuvem.explicarErro ? Nuvem.explicarErro(e) : "Sem conexão — ficou no aparelho e sobe depois."));
+  }
   async function gravarVisitas(lista) {
     let novas = lista;
     if (naNuvem) {
@@ -7736,6 +7775,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "fin" && veFinanceiro && abaFin === "maq" && (
         <GerirMaquinas maquinas={maquinas} registrar={registrar} abertoInicial={true}
           grupoIrmas={fazendas.filter((f) => saoIrmas(fazenda, f)).length}
+          fazendasFrete={[fazenda, ...fazendas.filter((f) => saoIrmas(fazenda, f))].map((f) => ({ id: f.id, nome: f.nome }))}
           onLancarParcelas={veCustos ? async (m) => {
             // uma conta a pagar por mês, ligada à máquina; não repete se já foram lançadas
             const n = Math.min(120, Math.round(num(m.parcelasRestantes))), cada = num(m.valorParcela);
@@ -7985,6 +8025,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         onSalvar={(v) => gravar(kChuva(fazenda.id, safra), v, setChuvas, chuvas)} />}
 
       {secao === "colheita" && <SecaoColheita kml={kml} podeApagar={podeApagar} fazenda={fazenda} colheitas={colheitas} lavoura={lavoura}
+        maquinas={maquinas} fazendasGrupo={[fazenda, ...irmasColh]} colheitasIrmas={colhIrmas} veValores={veCustos}
         consultor={consultor} usuario={usuario} registrar={registrar} onAtualizarFazenda={onAtualizarFazenda}
         onSalvar={gravarColheitas} />}
 
@@ -8014,7 +8055,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist almox={almox} kml={kml} colheitas={colheitas} onSalvarColheita={gravarColheitas} onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist almox={almox} kml={kml} colheitas={colheitas} onSalvarColheita={gravarColheitas} fazendasGrupo={irmasColh.length ? [fazenda, ...irmasColh] : null} colheitasIrmas={colhIrmas} onGravarColheitaEm={gravarColheitaEm} onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!mostrar("pontoEquipe") && vePontoAqui} podeCadastrar={!!(consultor || ehProdutor)} funcionarios={funcionarios}
         irmas={mostrar("pontoGrupo") && vePontoAqui ? (fazendas || []).filter((f) => saoIrmas(fazenda, f) && vePontoDosOutros(usuario, f.id, !!consultor)) : []} carregarPontoDe={carregarPontoDe} gravarPontoEm={gravarPontoEm}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
@@ -16700,7 +16741,7 @@ function ModalManutencao({ maquinas, usuario, onFechar, onSalvar, maquinaInicial
 
 // Inventário de máquinas: patrimônio da fazenda (não muda por safra).
 // Opcional — quem quiser preenche; fazenda e consultoria podem lançar.
-function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrmas, onReplicarGrupo, onListarDoGrupo, onPuxarDoGrupo, onLancarParcelas }) {
+function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrmas, fazendasFrete, onReplicarGrupo, onListarDoGrupo, onPuxarDoGrupo, onLancarParcelas }) {
   const [aberto, setAberto] = useState(!!abertoInicial);
   const [doGrupo, setDoGrupo] = useState(null);   // máquinas das outras fazendas do grupo, para puxar: [{fazenda, maquinas}]
   const [puxando, setPuxando] = useState(false);
@@ -16791,7 +16832,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                     </span>
                   ) : (
                     <span style={{ display: "flex", gap: 8, flex: "none" }}>
-                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", frota: m.frota != null ? String(m.frota) : "", motor: m.motor || "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, dono: m.dono || "", placa: m.placa || "", motorista: m.motorista || "", capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
+                      <button onClick={() => { setLidasIA(null); setTirando(null); setForm({ editandoId: m.id, valor: num(m.valor) > 0 ? String(m.valor) : "", financiado: !!m.financiado, banco: m.banco || "", parcelasRestantes: m.parcelasRestantes ? String(m.parcelasRestantes) : "", valorParcela: m.valorParcela ? String(m.valorParcela) : "", proximoVencimento: m.proximoVencimento || "", tipo: m.tipo || TIPOS_MAQUINA[0], nome: String(m.nome || ""), marca: String(m.marca || ""), ano: m.ano != null ? String(m.ano) : "", frota: m.frota != null ? String(m.frota) : "", motor: m.motor || "", obs: String(m.obs || ""), terceirizada: !!m.terceirizada, fretes: m.fretes || {}, dono: m.dono || "", placa: m.placa || "", motorista: m.motorista || "", capacidadeL: num(m.capacidadeL) > 0 ? String(m.capacidadeL) : "", barraM: num(m.barraM) > 0 ? String(m.barraM) : "", espacamentoBicos: num(m.espacamentoBicos) > 0 ? String(m.espacamentoBicos) : "", velocidadeKmh: num(m.velocidadeKmh) > 0 ? String(m.velocidadeKmh) : "", bicos: (m.bicos || []).join(", ") }); }}
                         style={{ background: "transparent", border: "none", color: C.navy, fontSize: 12, fontWeight: 700 }}>editar</button>
                       <button onClick={() => setTirando(m.id)} style={{ background: "transparent", border: "none", color: C.vermelho, fontSize: 12 }}>tirar</button>
                     </span>
@@ -17015,6 +17056,26 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                   <div style={{ flex: 1.4 }}><label>Motorista (opcional)</label><input value={form.motorista || ""} onChange={(e) => setForm({ ...form, motorista: e.target.value })} placeholder="Nome de quem dirige" /></div>
                 </div>
               )}
+              {(ehCaminhao(form) || form.terceirizada) && (fazendasFrete || []).length > 0 && (
+                <div style={{ background: C.fundo, borderRadius: 10, padding: "10px 12px", marginTop: 8 }}>
+                  <div style={{ fontWeight: 900, color: C.navy, fontSize: 14 }}>💰 Valor do frete em cada fazenda (para o acerto)</div>
+                  <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 4 }}>Por tonelada usa o peso líquido do ticket; por mês conta cada mês em que ele puxou daquela fazenda. Deixe "não puxa" onde ele não trabalha.</div>
+                  {fazendasFrete.map((f) => {
+                    const fr = (form.fretes || {})[f.id] || {};
+                    const mudar = (campo, v) => setForm({ ...form, fretes: { ...(form.fretes || {}), [f.id]: { ...fr, [campo]: v } } });
+                    return (
+                      <div key={f.id} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                        <div style={{ flex: 1.2, fontWeight: 800, fontSize: 13, color: C.navyEscuro, minWidth: 0 }}>{f.nome}</div>
+                        <select value={fr.modo || ""} onChange={(e) => mudar("modo", e.target.value)} style={{ flex: 1, marginTop: 0 }}>
+                          <option value="">não puxa</option>
+                          {MODOS_FRETE.map(([k, rot]) => <option key={k} value={k}>{rot}</option>)}
+                        </select>
+                        <input inputMode="decimal" value={fr.valor == null ? "" : String(fr.valor)} disabled={!fr.modo} onChange={(e) => mudar("valor", e.target.value)} placeholder="R$" style={{ flex: 0.8, marginTop: 0, minWidth: 0 }} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {grupoIrmas > 0 && !form.editandoId && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 400, color: C.navyEscuro }}>
                   <input type="checkbox" checked={!!form.paraGrupo} onChange={(e) => setForm({ ...form, paraGrupo: e.target.checked })} style={{ width: "auto" }} />
@@ -17033,6 +17094,7 @@ function GerirMaquinas({ maquinas, registrar, onSalvar, abertoInicial, grupoIrma
                   if (frotaRepetida) return;
                   const dados = { tipo: form.tipo, nome: txt(form.nome), marca: txt(form.marca), ano: txt(form.ano), frota: txt(form.frota), motor: tipoComMotorAEscolher(form.tipo) ? form.motor || "" : "", obs: txt(form.obs), terceirizada: !!form.terceirizada, engrenagens,
                     dono: form.terceirizada ? txt(form.dono) : "", placa: txt(form.placa).toUpperCase(), motorista: txt(form.motorista),
+                    fretes: ehCaminhao(form) || form.terceirizada ? limparFretes(form.fretes) : null,
                     capacidadeL: (ehPulverizador(form) || ehPulverizadorSulco(form)) && num(form.capacidadeL) > 0 ? num(form.capacidadeL) : null,
                     capacidadeKg: ehDistribuidor(form) && num(form.capacidadeKg) > 0 ? num(form.capacidadeKg) : null,
                     bicos: ehPulverizador(form) ? listaBicos(form.bicos) : [],
@@ -25504,7 +25566,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda, ta
   );
 }
 
-function SecaoChecklist({ almox, onAtualizarFazenda, fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut, colheitas, onSalvarColheita, kml }) {
+function SecaoChecklist({ almox, onAtualizarFazenda, fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut, colheitas, onSalvarColheita, kml, fazendasGrupo, colheitasIrmas, onGravarColheitaEm }) {
   const [cargaQr, setCargaQr] = useState(null);   // "saida" | "baixa" (caminhão pelo QR)
   const acoes = acoesDiesel || ["abast", "saida", "manut"];
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
@@ -25563,7 +25625,8 @@ function SecaoChecklist({ almox, onAtualizarFazenda, fazenda, maquinas, checklis
   if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} onAtualizarFazenda={onAtualizarFazenda} tanques={(combustivel || []).filter((c) => c.tipo === "tanque")} prateleiras={prateleirasDoAlmox(almox)} />;
   if (menuMaq && !form && cargaQr) {
     const m = (maquinas || []).find((x) => x.id === menuMaq);
-    if (m) return <CargaPeloQr modo={cargaQr} maquina={m} fazenda={fazenda} kml={kml} colheitas={colheitas} usuario={usuario} onSalvar={onSalvarColheita} onAtualizarFazenda={onAtualizarFazenda} onVoltar={() => setCargaQr(null)} />;
+    if (m) return <CargaPeloQr modo={cargaQr} maquina={m} fazenda={fazenda} kml={kml} colheitas={colheitas} usuario={usuario} onSalvar={onSalvarColheita} onAtualizarFazenda={onAtualizarFazenda} onVoltar={() => setCargaQr(null)}
+      fazendasGrupo={fazendasGrupo} colheitasIrmas={colheitasIrmas} onGravarColheitaEm={onGravarColheitaEm} />;
   }
   if (menuMaq && !form) {
     const m = (maquinas || []).find((x) => x.id === menuMaq);
@@ -25582,7 +25645,7 @@ function SecaoChecklist({ almox, onAtualizarFazenda, fazenda, maquinas, checklis
           <div style={{ fontSize: 13, color: uso ? "#7A5C00" : C.verdeEscuro, fontWeight: 700 }}>{!m ? "Esta etiqueta é de uma máquina que saiu do cadastro." : uso ? `Em uso com ${uso.quem} desde ${fmtD(uso.dia)} ${uso.hora}` : `Livre${m.tipo ? ` · ${m.tipo}` : ""}`}</div>
         </div>
         {m && ehCaminhao(m) && onSalvarColheita && (() => {
-          const ne = cargasNaEstradaDo(colheitas, m);
+          const ne = cargasNaEstradaDo([...(colheitas || []), ...Object.values(colheitasIrmas || {}).flat()], m);
           return (<>
             {ne.length > 0 && botao("📄", "Voltou: dar baixa com o ticket", `Saiu ${fmtD(ne[0].data)} ${ne[0].hora || ""} para ${ne[0].armazem || "o armazém"} · foto do ticket`, C.navy, () => setCargaQr("baixa"))}
             {botao("🌾", "Saída de carga para o armazém", "Talhão, armazém e motorista · fica quem liberou", ne.length ? null : C.verde, () => setCargaQr("saida"))}
@@ -38984,6 +39047,48 @@ function baixaDoRomaneio(v, quem) {
     deposito: v.deposito || null, romaneio: v.numero || null,
   };
 }
+// ---- frete dos caminhões e acerto com os caminhoneiros (Daniel 30/12/2026) ----
+// No cadastro do caminhão vai o valor do frete em CADA fazenda (fretes: {fazendaId: {modo, valor}}):
+// por tonelada (peso líquido do ticket), por mês (cada mês em que ele puxou daquela fazenda) ou por viagem.
+// A fazenda de origem da carga é a fazenda em cuja colheita ela está gravada.
+const MODOS_FRETE = [["tonelada", "por tonelada"], ["mes", "por mês"], ["viagem", "por viagem"]];
+const ROTULO_FRETE = { tonelada: "t", mes: "mês", viagem: "viagem" };
+const freteDaFazenda = (m, fid) => {
+  const f = m && m.fretes && m.fretes[fid];
+  return f && num(f.valor) > 0 && MODOS_FRETE.some(([k]) => k === f.modo) ? { modo: f.modo, valor: num(f.valor) } : null;
+};
+const temFrete = (m) => !!(m && m.fretes) && Object.keys(m.fretes).some((fid) => freteDaFazenda(m, fid));
+// o que fica gravado no cadastro: só as fazendas com jeito de cobrar e valor
+function limparFretes(fretes) {
+  const out = {};
+  for (const [fid, f] of Object.entries(fretes || {})) if (f && MODOS_FRETE.some(([k]) => k === f.modo) && num(f.valor) > 0) out[fid] = { modo: f.modo, valor: num(f.valor) };
+  return Object.keys(out).length ? out : null;
+}
+const diaDaCarga = (c) => String((c && (c.dataBaixa || c.data)) || "").slice(0, 10);
+// colheitasPorFazenda: {fazendaId: lista da colheita}; de/ate "AAAA-MM-DD" (dia da baixa; sem baixa, o dia da saída)
+function acertoDosFretes(caminhoes, colheitasPorFazenda, de, ate, nomeFaz) {
+  const out = [];
+  for (const m of caminhoes || []) {
+    const linhas = []; let naEstrada = 0;
+    for (const [fid, lista] of Object.entries(colheitasPorFazenda || {})) {
+      const noPeriodo = (lista || []).filter((c) => { if (!doCaminhao(c, m)) return false; const d = diaDaCarga(c); return !!d && (!de || d >= de) && (!ate || d <= ate); });
+      naEstrada += noPeriodo.filter((c) => c.status !== "descarregado").length;
+      const desc = noPeriodo.filter((c) => c.status === "descarregado").sort((a, b) => diaDaCarga(a).localeCompare(diaDaCarga(b)) || quandoCarga(a).localeCompare(quandoCarga(b)));
+      if (!desc.length) continue;
+      const fr = freteDaFazenda(m, fid);
+      const kg = desc.reduce((s, c) => s + pesoLiquidoCarga(c), 0);
+      const meses = new Set(desc.map((c) => diaDaCarga(c).slice(0, 7))).size;
+      const qtd = !fr ? 0 : fr.modo === "tonelada" ? kg / 1000 : fr.modo === "mes" ? meses : desc.length;
+      linhas.push({ fazendaId: fid, fazenda: nomeFaz ? nomeFaz(fid) : fid, modo: fr ? fr.modo : "", valor: fr ? fr.valor : 0, cargas: desc, viagens: desc.length, kg, meses, qtd, total: fr ? Math.round(qtd * fr.valor * 100) / 100 : 0 });
+    }
+    if (!linhas.length && !naEstrada) continue;
+    linhas.sort((a, b) => String(a.fazenda).localeCompare(String(b.fazenda)));
+    const soma = (k) => linhas.reduce((s, l) => s + l[k], 0);
+    out.push({ maquinaId: m.id, caminhao: nomeDoCaminhao(m), nome: rotuloMaquina(m), dono: m.dono || "", motorista: m.motorista || "", terceirizada: !!m.terceirizada,
+      linhas, naEstrada, semValor: linhas.filter((l) => !l.modo).reduce((s, l) => s + l.viagens, 0), total: Math.round(soma("total") * 100) / 100, kg: soma("kg"), viagens: soma("viagens") });
+  }
+  return out.sort((a, b) => b.total - a.total || a.caminhao.localeCompare(b.caminhao));
+}
 // ---- por armazém e relação dos tickets (Daniel 29/12/2026) ----
 const armazemDaCarga = (c) => String((c && (c.armazem || c.deposito)) || "").trim() || "(sem armazém)";
 const pesoLiquidoCarga = (c) => num(c.pesoDescarga || c.pesoKg);
@@ -39120,24 +39225,34 @@ async function lerTicketArmazem(f) {
 }
 
 // tela da saída (modo "saida") ou da volta (modo "baixa") de UM caminhão, aberta pelo QR do vidro
-function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSalvar, onAtualizarFazenda, onVoltar }) {
+function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSalvar, onAtualizarFazenda, onVoltar, fazendasGrupo, colheitasIrmas, onGravarColheitaEm }) {
   const lista = colheitas || [];
   const quem = (usuario && usuario.nomeUsuario) || "";
   const uid = ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "";
-  const talhoes = fazenda.talhoes || [];
-  const ult = ultimaCargaDo(lista, m);
+  // fazendas do grupo: o caminhão roda em todas — a saída vai para a fazenda de ORIGEM e a baixa acha a carga onde ela estiver
+  const grupo = fazendasGrupo && fazendasGrupo.length > 1 && onGravarColheitaEm ? fazendasGrupo : null;
+  const listas = grupo ? { ...(colheitasIrmas || {}), [fazenda.id]: lista } : { [fazenda.id]: lista };
+  const todas = Object.values(listas).flat();
+  const fidDe = new Map(); for (const [fid, l] of Object.entries(listas)) for (const c of l || []) fidDe.set(c.id, fid);
+  const fazDe = (fid) => (grupo && grupo.find((f) => f.id === fid)) || fazenda;
+  const nomeTDe = (fid, id) => ((fazDe(fid).talhoes || []).find((t) => t.id === id) || {}).nome || "?";
+  const ult = ultimaCargaDo(todas, m);
+  const origemInicial = grupo && ult && grupo.some((f) => f.id === fidDe.get(ult.id)) ? fidDe.get(ult.id) : fazenda.id;
+  const [origemId, setOrigemId] = useState(origemInicial);
+  const fazO = fazDe(origemId);
+  const talhoes = fazO.talhoes || [];
   const [fotoTicket, setFotoTicket] = useState(null);   // foto do ticket na baixa (guardada com a carga)
   const culturas = [...new Set([...talhoes.map((t) => t.cultura).filter(Boolean), "Soja", "Milho"])];
-  const armazens = (fazenda.armazens || []).filter((a) => a && a.nome);
+  const armazens = [...(fazenda.armazens || []), ...(fazO.armazens || [])].filter((a, i, arr) => a && a.nome && arr.findIndex((b) => b && semAcento(b.nome || "") === semAcento(a.nome)) === i);
   const [cultura, setCultura] = useState((ult && ult.cultura) || culturas[0]);
-  const [talhaoId, setTalhaoId] = useState((ult && ult.talhaoId) || "");
+  const [talhaoId, setTalhaoId] = useState((ult && fidDe.get(ult.id) === origemInicial && ult.talhaoId) || "");
   const [gps, setGps] = useState("");
   const [armazem, setArmazem] = useState((ult && ult.armazem) || (armazens[0] || {}).nome || "");
   const [outroArm, setOutroArm] = useState(!armazens.length);
   const [motorista, setMotorista] = useState(m.motorista || (ult && ult.motorista) || "");
   const [peso, setPeso] = useState("");
   const [feito, setFeito] = useState("");
-  const naEstrada = cargasNaEstradaDo(lista, m);
+  const naEstrada = cargasNaEstradaDo(todas, m);
   const [cargaId, setCargaId] = useState((naEstrada[0] || {}).id || "");
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
@@ -39146,10 +39261,32 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
   useEffect(() => {
     if (modo !== "saida") return;
     let vivo = true; setGps("buscando");
-    pegarGps().then((g) => { if (!vivo) return; const t = g && talhaoPeloGps(kml, g.lng, g.lat, g.prec); if (t) { setTalhaoId(t); setGps("achou"); } else setGps(g ? "fora" : "semgps"); });
+    (async () => {
+      const g = await pegarGps();
+      if (!vivo) return;
+      if (!g) { setGps("semgps"); return; }
+      const tentar = (k, fid) => { const t = k && talhaoPeloGps(k, g.lng, g.lat, g.prec); if (!t) return false; setOrigemId(fid); setTalhaoId(t); setGps("achou"); return true; };
+      if (tentar(kml, fazenda.id)) return;
+      // fora desta fazenda: procura no mapa das outras fazendas do grupo
+      for (const f of (grupo || []).filter((x) => x.id !== fazenda.id)) {
+        let k = null;
+        try { k = await sGet(kKml(f.id), null); } catch (e) {}
+        if (!k && uid && navigator.onLine && typeof NuvemDados !== "undefined") {
+          k = await new Promise((ok) => {
+            let parar = null, fim = false;
+            const acabar = (v) => { if (fim) return; fim = true; try { parar && parar(); } catch (e) {} ok(v || null); };
+            setTimeout(() => acabar(null), 6000);
+            try { parar = NuvemDados.observarDoc(f.id, "kml", (v) => acabar(v)); } catch (e) { acabar(null); }
+          });
+        }
+        if (!vivo) return;
+        if (tentar(k, f.id)) return;
+      }
+      setGps("fora");
+    })();
     return () => { vivo = false; };
   }, []);
-  const nomeT = (id) => (talhoes.find((t) => t.id === id) || {}).nome || "?";
+  const nomeT = (id) => nomeTDe(fazO.id, id);
   const cab = (
     <>
       <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy, marginBottom: 10 }}>← Voltar</button>
@@ -39170,16 +39307,24 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
     const ok = talhaoId && cultura && String(armazem || "").trim();
     const salvar = () => {
       const item = { id: idNovo(), tipo: "carga", cultura, talhaoId, data: hojeISO(), hora: horaLocal(), caminhao: nomeDoCaminhao(m), maquinaId: m.id,
+        ...(grupo ? { fazendaOrigemId: fazO.id, fazendaOrigem: fazO.nome || "" } : {}),
         ...(m.terceirizada ? { terceiro: m.dono || "terceirizado" } : {}), armazem: String(armazem).trim(), motorista: motorista.trim() || null,
         pesoKg: num(peso) > 0 ? num(peso) : null, status: "transito", quem, uid, origem: "qr" };
-      onSalvar([...lista, item]);
+      if (fazO.id === fazenda.id) onSalvar([...lista, item]); else onGravarColheitaEm(fazO.id, [], [item]);
       if (onAtualizarFazenda && outroArm && !armazens.some((a) => semAcento(a.nome) === semAcento(item.armazem))) onAtualizarFazenda({ ...fazenda, armazens: [...armazens, { id: idNovo(), nome: item.armazem }] });
-      setFeito(`✓ Saída registrada: ${item.caminhao} levando ${cultura} do talhão ${nomeT(talhaoId)} para ${item.armazem}. Liberado por ${quem || "você"} às ${item.hora}.`);
+      setFeito(`✓ Saída registrada: ${item.caminhao} levando ${cultura} do talhão ${nomeT(talhaoId)}${grupo ? ` (${fazO.nome})` : ""} para ${item.armazem}. Liberado por ${quem || "você"} às ${item.hora}.`);
     };
     return (
       <div>{cab}
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 17, marginBottom: 4 }}>🌾 Saída de carga para o armazém</div>
         {naEstrada.length > 0 && <div style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>⚠️ Este caminhão já tem {naEstrada.length} carga{naEstrada.length > 1 ? "s" : ""} na estrada sem ticket (saiu {fmtD(naEstrada[0].data)} {naEstrada[0].hora || ""}). Se ele já voltou, dê a baixa antes.</div>}
+        {grupo && (<>
+          <label>🏠 De qual fazenda o caminhão está saindo</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {grupo.map((f) => { const on = f.id === fazO.id; return <button key={f.id} onClick={() => { if (on) return; setOrigemId(f.id); setTalhaoId(""); setGps(""); }} style={{ padding: "10px 14px", borderRadius: 10, fontWeight: 800, fontSize: 14, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navy, border: `1.5px solid ${on ? C.navy : C.borda}` }}>{f.nome}</button>; })}
+          </div>
+          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 2 }}>A carga entra na colheita desta fazenda e o frete do acerto sai pelo valor dela.</div>
+        </>)}
         <label>Cultura</label>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{culturas.map((c) => <button key={c} onClick={() => setCultura(c)} style={{ padding: "9px 14px", borderRadius: 10, fontWeight: 800, fontSize: 14, background: cultura === c ? C.navy : "#fff", color: cultura === c ? "#fff" : C.navy, border: `1.5px solid ${cultura === c ? C.navy : C.borda}` }}>{c}</button>)}</div>
         <label>De qual talhão</label>
@@ -39210,7 +39355,9 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
   const carga = naEstrada.find((c) => c.id === cargaId);
   const gravarBaixa = (v) => {
     if (!carga || !(num(v.liquidoKg) > 0)) return;
-    onSalvar(lista.map((c) => (c.id === carga.id ? { ...c, ...baixaDoRomaneio({ ...v, fotoTicket: fotoTicket || v.fotoTicket }, quem), uidBaixa: uid } : c)));
+    const fid = fidDe.get(carga.id) || fazenda.id;
+    const nova = { ...carga, ...baixaDoRomaneio({ ...v, fotoTicket: fotoTicket || v.fotoTicket }, quem), uidBaixa: uid };
+    if (fid === fazenda.id) onSalvar(lista.map((c) => (c.id === carga.id ? nova : c))); else onGravarColheitaEm(fid, [carga], [nova]);
     const sc = num(v.liquidoKg) / 60;
     setFeito(`✓ Baixa dada: ${carga.caminhao} descarregou ${fmtN(num(v.liquidoKg))} kg líquidos (${fmtN(sc)} sc) em ${v.deposito || carga.armazem || "armazém"}.`);
   };
@@ -39233,10 +39380,10 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
         <>
           {naEstrada.length > 1 && (
             <select value={cargaId} onChange={(e) => setCargaId(e.target.value)} style={{ fontSize: 15, fontWeight: 800 }}>
-              {naEstrada.map((c) => <option key={c.id} value={c.id}>{fmtD(c.data)} {c.hora || ""} · {c.cultura} · {nomeT(c.talhaoId)} → {c.armazem || "?"}</option>)}
+              {naEstrada.map((c) => <option key={c.id} value={c.id}>{fmtD(c.data)} {c.hora || ""} · {c.cultura} · {grupo ? fazDe(fidDe.get(c.id)).nome + " · " : ""}{nomeTDe(fidDe.get(c.id), c.talhaoId)} → {c.armazem || "?"}</option>)}
             </select>
           )}
-          {carga && <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", fontSize: 13, color: C.navyEscuro, margin: "6px 0" }}>Saiu {fmtD(carga.data)} {carga.hora || ""} · {carga.cultura} · talhão <b>{nomeT(carga.talhaoId)}</b> → <b>{carga.armazem || "?"}</b>{carga.quem ? ` · liberado por ${carga.quem}` : ""}{num(carga.pesoKg) > 0 ? ` · ${fmtN(num(carga.pesoKg))} kg na saída` : ""}</div>}
+          {carga && <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", fontSize: 13, color: C.navyEscuro, margin: "6px 0" }}>Saiu {fmtD(carga.data)} {carga.hora || ""} · {carga.cultura} · talhão <b>{nomeTDe(fidDe.get(carga.id), carga.talhaoId)}{grupo ? ` (${fazDe(fidDe.get(carga.id)).nome})` : ""}</b> → <b>{carga.armazem || "?"}</b>{carga.quem ? ` · liberado por ${carga.quem}` : ""}{num(carga.pesoKg) > 0 ? ` · ${fmtN(num(carga.pesoKg))} kg na saída` : ""}</div>}
           <label style={{ display: "block", width: "100%", padding: 16, marginTop: 8, background: lendo ? C.borda : C.navy, color: "#fff", borderRadius: 14, fontWeight: 900, fontSize: 18, textAlign: "center", cursor: "pointer", boxSizing: "border-box" }}>
             {lendo ? "⏳ Lendo o ticket…" : lido ? "📷 Tirar a foto de novo" : "📷 Fotografar o ticket do armazém"}
             <input type="file" accept="image/*,application/pdf" capture="environment" onChange={ler} disabled={lendo} style={{ display: "none" }} />
@@ -39560,7 +39707,96 @@ function ArmazensDaFazenda({ fazenda, onAtualizarFazenda }) {
     </div>
   );
 }
-function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor, usuario, registrar, onSalvar, onAtualizarFazenda }) {
+// acerto com os caminhoneiros: cargas com ticket no período × valor do frete da fazenda de origem (Daniel 30/12/2026)
+function AcertoFretes({ fazenda, maquinas, fazendasGrupo, colheitas, colheitasIrmas, onCadastrar }) {
+  const hoje = hojeISO();
+  const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+  const [ate, setAte] = useState(hoje);
+  const [soUm, setSoUm] = useState("");
+  const [aberto, setAberto] = useState(null);
+  const folha = useRef(null);
+  const grupo = (fazendasGrupo && fazendasGrupo.length ? fazendasGrupo : [fazenda]);
+  const nomeFaz = (fid) => (grupo.find((f) => f.id === fid) || {}).nome || "?";
+  const nomeTal = (fid, id) => (((grupo.find((f) => f.id === fid) || {}).talhoes || []).find((t) => t.id === id) || {}).nome || "";
+  const listas = { ...(colheitasIrmas || {}), [fazenda.id]: colheitas || [] };
+  const caminhoes = (maquinas || []).filter((m) => ehCaminhao(m) || temFrete(m));
+  const r = acertoDosFretes(caminhoes.filter((m) => !soUm || m.id === soUm), listas, de, ate, nomeFaz);
+  const total = r.reduce((s, x) => s + x.total, 0);
+  const semFrete = caminhoes.filter((m) => !temFrete(m));
+  const periodo = `${fmtD(de)} a ${fmtD(ate)}`;
+  const qtdTxt = (l) => l.modo === "tonelada" ? `${fmtN(l.kg / 1000)} t` : l.modo === "mes" ? `${l.meses} mês${l.meses > 1 ? "es" : ""}` : l.modo === "viagem" ? `${l.viagens} viage${l.viagens > 1 ? "ns" : "m"}` : "";
+  const th = { textAlign: "left", padding: "4px 6px", fontSize: 11, color: C.cinza, borderBottom: `1px solid ${C.borda}` };
+  const td = { padding: "4px 6px", fontSize: 12, borderBottom: `1px solid ${C.fundo}`, verticalAlign: "top" };
+  if (!caminhoes.length) return (
+    <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 14, marginBottom: 8, fontSize: 13.5, color: C.navyEscuro }}>
+      Nenhum caminhão no cadastro de máquinas. Cadastre o caminhão (com a placa) e o valor do frete em cada fazenda: Financeiro → Máquinas.
+      {onCadastrar && <button onClick={onCadastrar} style={{ display: "block", marginTop: 8, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800 }}>Abrir o cadastro de máquinas</button>}
+    </div>
+  );
+  return (
+    <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12, marginBottom: 8 }}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <div style={{ flex: 1, minWidth: 120 }}><label style={{ marginTop: 0 }}>De</label><input type="date" value={de} onChange={(e) => setDe(e.target.value)} /></div>
+        <div style={{ flex: 1, minWidth: 120 }}><label style={{ marginTop: 0 }}>Até</label><input type="date" value={ate} onChange={(e) => setAte(e.target.value)} /></div>
+        <div style={{ flex: 1.4, minWidth: 150 }}><label style={{ marginTop: 0 }}>Caminhão</label>
+          <select value={soUm} onChange={(e) => setSoUm(e.target.value)}><option value="">todos</option>{caminhoes.map((m) => <option key={m.id} value={m.id}>{nomeDoCaminhao(m)}{m.dono ? ` · ${m.dono}` : ""}</option>)}</select>
+        </div>
+      </div>
+      {semFrete.length > 0 && <div style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginTop: 8 }}>⚠️ Sem valor de frete no cadastro: {semFrete.map((m) => nomeDoCaminhao(m)).join(", ")}. Cadastre em Financeiro → Máquinas (editar o caminhão).</div>}
+      <div ref={folha} style={{ background: "#fff", paddingTop: 8 }}>
+        <div className="titulo" style={{ fontWeight: 900, color: C.navy, fontSize: 17 }}>Acerto dos fretes — {periodo}</div>
+        <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>{grupo.length > 1 ? `Fazendas: ${grupo.map((f) => f.nome).join(", ")}` : fazenda.nome} · por tonelada usa o peso líquido do ticket</div>
+        {!r.length && <div style={{ padding: 10, color: C.cinza, fontSize: 13 }}>Nenhuma carga dos caminhões neste período.</div>}
+        {r.map((x) => (
+          <div key={x.maquinaId} style={{ borderTop: `2px solid ${C.fundo}`, padding: "8px 0" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+              <div style={{ minWidth: 0 }}>
+                <b style={{ color: C.navy, fontSize: 15 }}>🚚 {x.caminhao}</b>
+                <span style={{ fontSize: 12, color: C.cinza }}>{[x.nome !== x.caminhao ? x.nome : "", x.dono, x.motorista].filter(Boolean).map((t) => " · " + t).join("")}</span>
+              </div>
+              <b style={{ color: C.verdeEscuro, fontSize: 16, whiteSpace: "nowrap" }}>{fmtMoeda(x.total)}</b>
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 4 }}>
+              <thead><tr><th style={th}>Fazenda (origem)</th><th style={th}>Cargas</th><th style={th}>Líquido</th><th style={th}>Frete</th><th style={{ ...th, textAlign: "right" }}>Valor</th></tr></thead>
+              <tbody>
+                {x.linhas.map((l) => (
+                  <tr key={l.fazendaId}>
+                    <td style={td}><b>{l.fazenda}</b></td>
+                    <td style={td}>{l.viagens}</td>
+                    <td style={td}>{fmtN(l.kg / 1000)} t</td>
+                    <td style={td}>{l.modo ? <>{fmtMoeda(l.valor)}/{ROTULO_FRETE[l.modo]} × {qtdTxt(l)}</> : <span style={{ color: C.vermelho, fontWeight: 800 }}>sem valor</span>}</td>
+                    <td style={{ ...td, textAlign: "right", fontWeight: 800 }}>{l.modo ? fmtMoeda(l.total) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {x.naEstrada > 0 && <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 3 }}>🚚 {x.naEstrada} carga{x.naEstrada > 1 ? "s" : ""} na estrada sem ticket — não entra{x.naEstrada > 1 ? "m" : ""} na conta até dar a baixa.</div>}
+            <button onClick={() => setAberto(aberto === x.maquinaId ? null : x.maquinaId)} className="nao-imprimir" style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 12.5, padding: "4px 0" }}>{aberto === x.maquinaId ? "▴ esconder as cargas" : "▾ ver as cargas"}</button>
+            {aberto === x.maquinaId && (
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Dia</th><th style={th}>Fazenda · talhão</th><th style={th}>Ticket</th><th style={th}>Armazém</th><th style={{ ...th, textAlign: "right" }}>Líquido (kg)</th></tr></thead>
+                <tbody>
+                  {x.linhas.flatMap((l) => l.cargas.map((c) => (
+                    <tr key={c.id}>
+                      <td style={td}>{fmtD(diaDaCarga(c)).slice(0, 5)}</td>
+                      <td style={td}>{l.fazenda}{nomeTal(l.fazendaId, c.talhaoId) ? " · " + nomeTal(l.fazendaId, c.talhaoId) : ""}</td>
+                      <td style={td}>{c.romaneio || (c.fotoTicket ? "(foto)" : "")}</td>
+                      <td style={td}>{armazemDaCarga(c)}</td>
+                      <td style={{ ...td, textAlign: "right" }}>{fmtN(pesoLiquidoCarga(c), 0)}</td>
+                    </tr>
+                  )))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ))}
+        {r.length > 1 && <div style={{ borderTop: `2px solid ${C.navy}`, paddingTop: 6, display: "flex", justifyContent: "space-between", fontWeight: 900, color: C.navy, fontSize: 15 }}><span>Total dos fretes</span><span>{fmtMoeda(total)}</span></div>}
+      </div>
+      {r.length > 0 && <div style={{ marginTop: 8 }}><BotaoPdfWhats nome={`acerto-fretes-${de}-${ate}`} titulo={`Acerto dos fretes · ${periodo}${soUm && r[0] ? " · " + r[0].caminhao : ""}`} alvo={() => folha.current} /></div>}
+    </div>
+  );
+}
+function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor, usuario, registrar, onSalvar, onAtualizarFazenda, maquinas, fazendasGrupo, colheitasIrmas, veValores }) {
   const talhoes = fazenda.talhoes || [];
   const lista = colheitas || [];
   const caminhoes = lista.filter((c) => c.tipo === "caminhao");
@@ -39574,6 +39810,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
   const [baixando, setBaixando] = useState(null);    // id da carga recebendo baixa
   const [verFrota, setVerFrota] = useState(false);
   const [verTickets, setVerTickets] = useState(false);
+  const [verAcerto, setVerAcerto] = useState(false);
   const [fotoVer, setFotoVer] = useState(null);      // foto do ticket aberta
   const [trocandoCultura, setTrocandoCultura] = useState(false); // chips recolhidos = tela limpa
 
@@ -39911,6 +40148,12 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
         </button>
       )}
       {verTickets && <ArmazensETickets fazenda={fazenda} lista={lista} cultura={cultura} U={U} />}
+      {veValores && (lista.some((c) => c.tipo === "carga") || Object.values(colheitasIrmas || {}).some((l) => (l || []).some((c) => c.tipo === "carga"))) && (
+        <button onClick={() => setVerAcerto(!verAcerto)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left", marginBottom: 8 }}>
+          💰 Acerto dos fretes com os caminhoneiros {verAcerto ? "▴" : "▾"}
+        </button>
+      )}
+      {verAcerto && <AcertoFretes fazenda={fazenda} maquinas={maquinas} fazendasGrupo={fazendasGrupo} colheitas={lista} colheitasIrmas={colheitasIrmas} />}
 
       {/* frota */}
       <button onClick={() => setVerFrota(!verFrota)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left", marginBottom: 8 }}>
