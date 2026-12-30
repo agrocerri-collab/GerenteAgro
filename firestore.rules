@@ -178,6 +178,17 @@ service cloud.firestore {
           !meuPerfil().get('funcao', '').lower().matches('.*(operador|monitor).*')) == true &&
         fazendaId in meuPerfil().get('fazendas', []);
     }
+    // ⏰ ver o ponto dos OUTROS (Acessos: "Ver o ponto dos outros", padrão produtor/gerente/escritório; e
+    // "Vê o ponto dos outros em quais fazendas": permissoes.pontoFora_<fazenda> = true tira aquela fazenda).
+    // Quem não pode lê só as batidas feitas pelo login dele (o app assina com where usuarioUid == uid).
+    function vePontoDosOutros(fazendaId) {
+      return (consultorNaFazenda(fazendaId) &&
+               (ehAdmin() || (podeC('pontoEquipe') && meuPerfil().get('permissoes', {}).get('pontoFora_' + fazendaId, false) != true))) ||
+        (acessoFazendaLiberado(fazendaId) && fazendaDaMinhaConta(fazendaId) &&
+         meuPerfil().get('permissoes', {}).get('pontoEquipe',
+           meuPerfil().get('funcao', '').lower().matches('.*(produtor|gerente|escrit).*')) == true &&
+         meuPerfil().get('permissoes', {}).get('pontoFora_' + fazendaId, false) != true);
+    }
     function ehProdutorNa(fazendaId) {
       return produtorLiberado(fazendaId) && fazendaDaMinhaConta(fazendaId);
     }
@@ -410,7 +421,8 @@ service cloud.firestore {
         allow delete: if consultorNaFazenda(fazendaId) && ehAdmin();
       }
       match /ponto/{doc} {
-        allow read: if temAcessoAFazenda(fazendaId) || pontoLiberado(fazendaId);
+        allow read: if pontoLiberado(fazendaId) || vePontoDosOutros(fazendaId) ||
+          (temAcessoAFazenda(fazendaId) && resource.data.usuarioUid == request.auth.uid);
         // quem só bate ponto grava só a batida DELE
         allow create: if temAcessoAFazenda(fazendaId) ||
           (pontoLiberado(fazendaId) && request.resource.data.get('pessoaId', '') == meuPerfil().get('pontoPessoaId', 'x'));
@@ -489,7 +501,7 @@ service cloud.firestore {
           request.resource.data.get('uid', '') == request.auth.uid && request.resource.data.get('status', '') == 'transito';
         allow update: if pontoLiberado(fazendaId) && resource.data.get('tipo', '') == 'carga' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'pesoDescarga', 'dataBaixa', 'quemBaixa', 'uidBaixa',
-            'pesoBrutoRom', 'umidadePct', 'impurezaPct', 'avariadosPct', 'descUmidadeKg', 'descImpurezaKg', 'descOutrosKg', 'deposito', 'romaneio']);
+            'pesoBrutoRom', 'umidadePct', 'impurezaPct', 'avariadosPct', 'descUmidadeKg', 'descImpurezaKg', 'descOutrosKg', 'deposito', 'romaneio', 'fotoTicket']);
         allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
       }
 

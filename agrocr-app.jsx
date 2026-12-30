@@ -225,7 +225,7 @@ const ITENS_ACESSO = [
   ["almoxarifado", "🔩 Almoxarifado (peças, filtros, óleo)", "Máquinas"],
   ["ponto", "⏰ Ponto (bater o ponto)", "Máquinas"],
   ["pontoEquipe", "⏰ Ver o ponto dos outros (Hoje, Espelho do mês, Resumo de horas)", "Máquinas"],
-  ["pontoGrupo", "⏰ Ver o ponto de todas as fazendas do grupo (sem isso, só da fazenda em que entrou)", "Máquinas"],
+  ["pontoGrupo", "⏰ Ver o ponto de todas as fazendas do grupo juntas (sem isso, uma fazenda de cada vez)", "Máquinas"],
   ["financeiro", "💰 Financeiro (custos, compras, vendas, DRE, notas) e 👥 RH (funcionários)", "Dinheiro"],
   ["custos", "💵 Ver e lançar valores em R$ dentro do Financeiro", "Dinheiro", true],
   ["cotacoes", "💹 Cotações", "Dinheiro"],
@@ -296,6 +296,14 @@ const permissoesDaFuncao = (funcao) => {
   for (const [k] of ITENS_ACESSO) out[k] = p.tudo ? !(p.nao || []).includes(k) : (p.so || []).includes(k);
   return out;
 };
+// vê as batidas dos outros nesta fazenda? (Acessos: "Ver o ponto dos outros" + "Ponto de quais fazendas")
+// a nuvem confere a mesma coisa (regras: vePontoDosOutros); sem isso, a pessoa lê só as batidas dela
+const pontoForaDe = (p, fazendaId) => !!(p && p.permissoes && p.permissoes["pontoFora_" + fazendaId] === true);
+function vePontoDosOutros(p, fazendaId, consultor) {
+  if (!p) return false;
+  if (consultor) return ehAdminPerfil(p) || (podePermissao(p, "pontoEquipe") && !pontoForaDe(p, fazendaId));
+  return podeFazenda(p, "pontoEquipe") && !pontoForaDe(p, fazendaId);
+}
 const podeFazenda = (p, chave) => !!p && (p.permissoes && typeof p.permissoes[chave] === "boolean" ? p.permissoes[chave] : padraoAreaFazenda(p.funcao, chave));
 
 // ---- versão do aplicativo (só no site publicado: o build grava window.AGROCR_VERSAO) ----
@@ -1151,6 +1159,7 @@ const TIPOS_AVISO = [
   { id: "fungicida", nome: "Fungicida", desc: "1ª fungicida chegando, próxima e vencida", hoje: true, celular: true },
   { id: "monitoramento", nome: "Monitoramento de pragas", desc: "1º monitoramento, talhões para monitorar, praga acima do nível", hoje: true, celular: true, padraoHoje: false },
   { id: "maquinas", nome: "Máquinas", desc: "troca de óleo/revisão vencida e problemas do checklist", hoje: true },
+  { id: "caminhoes", nome: "Caminhões na estrada", desc: "carga que saiu e ainda não voltou com o ticket", hoje: true },
   { id: "validade", nome: "Validade de produto", desc: "produto vencido ou vencendo no estoque", hoje: true },
   { id: "chuva", nome: "Chuva lançada", desc: "quando alguém lança chuva", celular: true },
   { id: "seca", nome: "Dias sem chuva", desc: "10 dias sem chuva no pluviômetro", celular: true },
@@ -1564,6 +1573,101 @@ function lerCSV(texto) {
   if (linhas.length === 0) return [];
   const sep = separadorDe(linhas[0]);
   return linhas.map((l) => partirLinhaCSV(l, sep));
+}
+
+// ---- .xlsx gravado na unha: ZIP sem compressão (store) + XML; abre no Excel, no celular e no Google Planilhas ----
+let _tabCrc = null;
+function crc32(bytes) {
+  if (!_tabCrc) { _tabCrc = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; _tabCrc[n] = c >>> 0; } }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = _tabCrc[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+// [{nome, dados: Uint8Array}] → bytes do .zip
+function zipGuardado(arquivos) {
+  const enc = new TextEncoder(), partes = [], centrais = [];
+  let ofs = 0;
+  for (const a of arquivos) {
+    const nome = enc.encode(a.nome), d = a.dados, crc = crc32(d);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, 0, true); h.setUint16(12, 0x21, true);
+    h.setUint32(14, crc, true); h.setUint32(18, d.length, true); h.setUint32(22, d.length, true); h.setUint16(26, nome.length, true); h.setUint16(28, 0, true);
+    partes.push(new Uint8Array(h.buffer), nome, d);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, 0, true); c.setUint16(14, 0x21, true);
+    c.setUint32(16, crc, true); c.setUint32(20, d.length, true); c.setUint32(24, d.length, true); c.setUint16(28, nome.length, true); c.setUint32(42, ofs, true);
+    centrais.push(new Uint8Array(c.buffer), nome);
+    ofs += 30 + nome.length + d.length;
+  }
+  const tamC = centrais.reduce((t, x) => t + x.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, arquivos.length, true); e.setUint16(10, arquivos.length, true); e.setUint32(12, tamC, true); e.setUint32(16, ofs, true);
+  const tudo = [...partes, ...centrais, new Uint8Array(e.buffer)];
+  const out = new Uint8Array(tudo.reduce((t, x) => t + x.length, 0)); let p = 0;
+  for (const x of tudo) { out.set(x, p); p += x.length; }
+  return out;
+}
+const escXml = (v) => String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function letraColuna(i) { let t = ""; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; }
+// abas = [{nome, linhas: [[...]]}] (1ª linha = cabeçalho em negrito, fica presa no topo) → bytes do .xlsx
+function xlsxDasAbas(abas) {
+  const enc = new TextEncoder(), x = (t) => enc.encode(t);
+  const cab = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+  const nomes = [];
+  const folhas = (abas || []).map((a, i) => {
+    let nome = String(a.nome || `Aba ${i + 1}`).replace(/[\[\]:*?/\\]/g, " ").slice(0, 31).trim() || `Aba ${i + 1}`;
+    while (nomes.includes(nome)) nome = (nome.slice(0, 28) + " " + (i + 1)).trim();
+    nomes.push(nome);
+    const linhas = a.linhas || [];
+    const larg = [];
+    linhas.forEach((l) => l.forEach((v, c) => { larg[c] = Math.max(larg[c] || 6, Math.min(60, String(v == null ? "" : v).length + 2)); }));
+    const cols = larg.length ? "<cols>" + larg.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join("") + "</cols>" : "";
+    const rows = linhas.map((l, r) => `<row r="${r + 1}">` + l.map((v, c) => {
+      if (v == null || v === "") return "";
+      const ref = letraColuna(c) + (r + 1), st = r === 0 ? ' s="1"' : "";
+      if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${escXml(v)}</t></is></c>`;
+    }).join("") + "</row>").join("");
+    return `${cab}<worksheet ${ns}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${rows}</sheetData></worksheet>`;
+  });
+  const arquivos = [
+    { nome: "[Content_Types].xml", dados: x(`${cab}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${folhas.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`) },
+    { nome: "_rels/.rels", dados: x(`${cab}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`) },
+    { nome: "xl/workbook.xml", dados: x(`${cab}<workbook ${ns} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${nomes.map((n, i) => `<sheet name="${escXml(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`) },
+    { nome: "xl/_rels/workbook.xml.rels", dados: x(`${cab}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${folhas.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${folhas.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`) },
+    { nome: "xl/styles.xml", dados: x(`${cab}<styleSheet ${ns}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`) },
+    ...folhas.map((f, i) => ({ nome: `xl/worksheets/sheet${i + 1}.xml`, dados: x(f) })),
+  ];
+  return zipGuardado(arquivos);
+}
+// manda o arquivo para o compartilhar do celular (WhatsApp, e-mail…) ou baixa no computador
+async function entregarArquivo(bytes, nomeComExtensao, tipo) {
+  const blob = bytes instanceof Blob ? bytes : new Blob([bytes], { type: tipo });
+  const arq = new File([blob], nomeComExtensao, { type: tipo });
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [arq] })) {
+    try { await navigator.share({ files: [arq], title: nomeComExtensao }); return "compartilhado"; } catch (e) { if (e && e.name === "AbortError") return "cancelado"; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = arq.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return "baixado";
+}
+const TIPO_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+// botão "📊 Planilha" — gerar() devolve [{nome, linhas}]
+function BotaoPlanilha({ nome, gerar, rotulo, estilo }) {
+  const [estado, setEstado] = useState("");
+  async function clicar() {
+    setEstado("gerando");
+    try { const r = await entregarArquivo(xlsxDasAbas(gerar()), nomeDeArquivo(nome) + ".xlsx", TIPO_XLSX); setEstado(r === "baixado" ? "baixado" : r === "cancelado" ? "" : "ok"); }
+    catch (e) { setEstado("erro"); }
+    setTimeout(() => setEstado(""), 4000);
+  }
+  return (
+    <button onClick={clicar} disabled={estado === "gerando"} style={{ padding: "10px 12px", background: "#fff", color: C.verdeEscuro, border: `1.5px solid ${C.verde}`, borderRadius: 10, fontWeight: 800, fontSize: 13.5, ...(estilo || {}) }}>
+      {estado === "gerando" ? "⏳ Montando…" : estado === "baixado" ? "✓ Planilha baixada" : estado === "ok" ? "✓ Planilha enviada" : estado === "erro" ? "⚠️ Não deu — tente de novo" : rotulo || "📊 Planilha (Excel)"}
+    </button>
+  );
 }
 
 // ---- .xlsx: ZIP + XML, lido na unha ----
@@ -2051,7 +2155,7 @@ export default function App() {
         return;
       }
       if (d.papel === "fazenda" && perfil.tipo === "consultoria" && Array.isArray(d.fazendas) && d.fazendas.length > 0) {
-        definirPerfil({ tipo: "fazenda", email: perfil.email, uid: perfil.uid, nomeUsuario: d.nome || perfil.nomeUsuario, funcao: d.funcao || "Operador", fazendasNuvem: d.fazendas, soPonto: !!d.soPonto, pontoPessoaId: d.pontoPessoaId || null, fazendaId: d.fazendas.length === 1 ? d.fazendas[0] : null });
+        definirPerfil({ tipo: "fazenda", email: perfil.email, uid: perfil.uid, nomeUsuario: d.nome || perfil.nomeUsuario, funcao: d.funcao || "Operador", fazendasNuvem: d.fazendas, soPonto: !!d.soPonto, pontoPessoaId: d.pontoPessoaId || null, permissoes: d.permissoes || null, fazendaId: d.fazendas.length === 1 ? d.fazendas[0] : null });
         return;
       }
       if (perfil.tipo === "consultoria") {
@@ -6198,8 +6302,9 @@ function BotaoBackup() {
 // caixas "o que a pessoa pode ver" — usadas na tela central e no quadro da fazenda
 // Lista "o que esta pessoa pode fazer": cada área com Pode / Não pode. tipo "fazenda" usa o padrão da
 // função (Operador e Monitor sem dinheiro); tipo "equipe" parte de tudo liberado.
-function PermissoesAcesso({ tipo, funcao, valor, aoMudar, titulo }) {
+function PermissoesAcesso({ tipo, funcao, valor, aoMudar, titulo, fazendasPonto }) {
   const v = valor || {};
+  const fazPonto = (fazendasPonto || []).filter((f) => f && f.id);
   // equipe: tudo menos as chaves "só fazenda"; fazenda: as áreas + "O que pode lançar"
   const itens = ITENS_ACESSO.filter((i) => (tipo === "equipe" ? i[3] !== "fazenda" : (!i[3] || i[3] === "fazenda")));
   const padrao = (k) => (tipo === "equipe" ? true : padraoAreaFazenda(funcao, k));
@@ -6232,7 +6337,19 @@ function PermissoesAcesso({ tipo, funcao, valor, aoMudar, titulo }) {
               <button onClick={() => aoMudar({ ...v, [k]: true })} style={btn(pode(k), C.verde)}>Pode</button>
               <button onClick={() => aoMudar({ ...v, [k]: false })} style={btn(!pode(k), C.vermelho)}>Não pode</button>
             </div>
-          ))}
+          )).concat(g === "Máquinas" && fazPonto.length > 1 && pode("pontoEquipe") ? [(
+            <div key="pontoFaz" style={{ background: C.fundo, borderRadius: 8, padding: "6px 8px", margin: "4px 0 2px" }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: C.navy }}>⏰ Vê o ponto dos outros em quais fazendas</div>
+              <div style={{ fontSize: 11, color: C.cinza, marginBottom: 4 }}>Ex.: o gerente da Fazenda A não vê o ponto do gerente da Fazenda B. Nas fazendas em "Não vê" ele só bate o ponto dele.</div>
+              {fazPonto.map((f) => { const ve = v["pontoFora_" + f.id] !== true; return (
+                <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
+                  <span style={{ flex: 1, fontSize: 12.5, color: ve ? C.navyEscuro : C.cinza }}>{f.nome}</span>
+                  <button onClick={() => { const n = { ...v }; delete n["pontoFora_" + f.id]; aoMudar(n); }} style={btn(ve, C.verde)}>Vê</button>
+                  <button onClick={() => aoMudar({ ...v, ["pontoFora_" + f.id]: true })} style={btn(!ve, C.vermelho)}>Não vê</button>
+                </div>
+              ); })}
+            </div>
+          )] : [])}
         </div>
       ))}
       {tipo !== "equipe" && <div style={{ fontSize: 11.5, color: C.navyEscuro, marginTop: 6, background: C.amareloBg, borderRadius: 8, padding: "6px 10px" }}>"O que pode lançar": recomendar e lançar pedidos começam em <b>Não pode</b> para todo mundo da fazenda — libere só para quem de fato recomenda ou compra (o pedido precisa do Financeiro liberado). Apagar lançamentos errados vem liberado para Produtor e Gerente.</div>}
@@ -6240,8 +6357,8 @@ function PermissoesAcesso({ tipo, funcao, valor, aoMudar, titulo }) {
     </div>
   );
 }
-function CaixasAreasFazenda({ funcao, valor, aoMudar }) {
-  return <PermissoesAcesso tipo="fazenda" funcao={funcao} valor={valor} aoMudar={aoMudar} />;
+function CaixasAreasFazenda({ funcao, valor, aoMudar, fazendasPonto }) {
+  return <PermissoesAcesso tipo="fazenda" funcao={funcao} valor={valor} aoMudar={aoMudar} fazendasPonto={fazendasPonto} />;
 }
 // toda lista de pessoas em ordem alfabética (pedido do Daniel): mais fácil de achar o acesso
 const ordenarPorNome = (lista) => (lista || []).slice().sort((a, b) => String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR", { sensitivity: "base" }));
@@ -6374,7 +6491,7 @@ function AcessosDasFazendas({ fazendas, grupos, usuario }) {
           <div style={{ fontSize: 12, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.5 }}>1. Função e o que pode fazer</div>
           <label style={{ marginTop: 4 }}>Função</label>
           <select value={novo.funcao} onChange={(e) => setNovo({ ...novo, funcao: e.target.value, permissoes: {} })}>{FUNCOES.map((f) => <option key={f}>{f}</option>)}</select>
-          <CaixasAreasFazenda funcao={novo.funcao} valor={novo.permissoes} aoMudar={(v) => setNovo({ ...novo, permissoes: v })} />
+          <CaixasAreasFazenda funcao={novo.funcao} valor={novo.permissoes} aoMudar={(v) => setNovo({ ...novo, permissoes: v })} fazendasPonto={(fazendas || []).filter((f) => (novo.fazendas || []).includes(f.id))} />
           <div style={{ fontSize: 12, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 12 }}>2. Fazendas</div>
           <Seletor valor={novo.fazendas} aoMudar={(v) => setNovo({ ...novo, fazendas: v })} />
           <div style={{ fontSize: 12, fontWeight: 900, color: C.verdeEscuro, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 12 }}>3. Quem é e como entra</div>
@@ -6441,7 +6558,7 @@ function AcessosDasFazendas({ fazendas, grupos, usuario }) {
                 }}>{FUNCOES.map((f) => <option key={f}>{f}</option>)}</select>
                 {p.funcao && normalizarFuncao(p.funcao) !== p.funcao && rascunho.funcao === normalizarFuncao(p.funcao) && <div style={{ fontSize: 11.5, color: C.cinza }}>cadastro antigo: "{p.funcao}" — troque para gravar com o nome atual</div>}
                 <Seletor valor={rascunho.fazendas} aoMudar={(v) => setRascunho({ ...rascunho, fazendas: v })} />
-                <CaixasAreasFazenda funcao={rascunho.funcao} valor={rascunho.permissoes} aoMudar={(v) => setRascunho({ ...rascunho, permissoes: v })} />
+                <CaixasAreasFazenda funcao={rascunho.funcao} valor={rascunho.permissoes} aoMudar={(v) => setRascunho({ ...rascunho, permissoes: v })} fazendasPonto={(fazendas || []).filter((f) => (rascunho.fazendas || []).includes(f.id))} />
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button disabled={ocupado} onClick={() => salvarEdicao(p)} style={{ flex: 1, padding: 11, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 14, opacity: ocupado ? 0.6 : 1 }}>{ocupado ? "Salvando…" : "Salvar acesso"}</button>
                   <button disabled={ocupado} onClick={() => { setEditando(null); setRascunho(null); }} style={{ flex: 1, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 14 }}>Cancelar</button>
@@ -6554,7 +6671,7 @@ function EquipeConsultoria({ usuario, fazendas }) {
               {FUNCOES.map((f) => <button key={f} onClick={async () => { try { await Nuvem.gravarUsuario(p.uid, { cargo: f, funcao: f, permissoes: permissoesDaFuncao(f) }); } catch (err) {} }} style={{ padding: "6px 10px", borderRadius: 14, fontWeight: 800, fontSize: 12, background: (p.cargo || p.funcao) === f ? C.navy : "#fff", color: (p.cargo || p.funcao) === f ? "#fff" : C.navyEscuro, border: `1.5px solid ${(p.cargo || p.funcao) === f ? C.navy : C.borda}` }}>{f}</button>)}
             </div>
             <div style={{ fontSize: 11, color: C.cinza, margin: "2px 0 8px" }}>Trocar a função reaplica o padrão dela; depois ajuste abaixo o que quiser.</div>
-            <PermissoesAcesso tipo="equipe" titulo={`O que ${p.nome} pode fazer`} valor={perms}
+            <PermissoesAcesso tipo="equipe" titulo={`O que ${p.nome} pode fazer`} valor={perms} fazendasPonto={(fazendas || []).filter((f) => !Array.isArray(p.fazendasLimitadas) || p.fazendasLimitadas.includes(f.id))}
               aoMudar={async (novas) => { try { await Nuvem.gravarUsuario(p.uid, { permissoes: novas }); } catch (err) {} }} />
             <div style={{ fontWeight: 800, fontSize: 13, color: C.navy, margin: "10px 0 4px" }}>Fazendas que {p.nome} enxerga</div>
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 400, margin: "4px 0", cursor: "pointer", color: C.navyEscuro }}>
@@ -6801,7 +6918,10 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     if (!abrirInicial) return;
     if (abrirInicial.s === "resumo") { setSecao("inicio"); setVerResumo(true); }
     else setSecao(abrirInicial.s || "inicio");
-    if (abrirInicial.q) setMaquinaQr({ id: abrirInicial.q, em: Date.now() });
+    const lugar = qrDoLugar(abrirInicial.q);
+    if (lugar && lugar.tipo === "tanque") { setSecao("diesel"); setAbrirDaMaquina({ tipo: "abast", tanqueId: lugar.id, em: Date.now() }); }
+    else if (lugar && lugar.tipo === "prat") { setSecao("diesel"); setAbrirDaMaquina({ tipo: "prateleira", local: lugar.local, em: Date.now() }); }
+    else if (abrirInicial.q) setMaquinaQr({ id: abrirInicial.q, em: Date.now() });
     if (abrirInicial.m) setModulo(abrirInicial.m);
     if (abrirInicial.a) setAbaFin(abrirInicial.a);
     // aviso de recomendação/execução: abre no módulo certo e rola até ela
@@ -6873,6 +6993,9 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [documentos, setDocumentos] = useState([]);
   const ehSafraAtual = safra === safraAtualDe(fazenda);
 
+  // ponto: quem não vê o dos outros (Acessos) assina só as batidas DELE — a nuvem recusa o resto
+  const vePontoAqui = vePontoDosOutros(usuario, fazenda.id, !!consultor);
+  const meuUid = (usuario && usuario.uid) || ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "";
   // ---------- modo nuvem: cada lista vem em tempo real ----------
   useEffect(() => {
     if (!naNuvem) return;
@@ -6893,7 +7016,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       NuvemDados.observarColecao(f, "checklists", null, setChecklists),
       NuvemDados.observarColecao(f, "almoxarifado", null, setAlmox),
       NuvemDados.observarColecao(f, "cotacoesPecas", null, setCotPecas),
-      NuvemDados.observarColecao(f, "ponto", safra, setPonto),
+      vePontoAqui ? NuvemDados.observarColecao(f, "ponto", safra, setPonto) : NuvemDados.observarPontoMeu(f, safra, meuUid, setPonto),
       NuvemDados.observarDoc(f, "pontoConfig", (v) => setPontoCfg(v || null)),
       // dinheiro: só quem pode ver assina a lista
       ...(veCustos ? [NuvemDados.observarColecao(f, "funcionarios", null, setFuncionarios)] : []),
@@ -6912,7 +7035,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     ];
     const t = setTimeout(() => setPronto(true), 600);
     return () => { clearTimeout(t); soltar.forEach((s) => { try { s(); } catch (e) {} }); };
-  }, [naNuvem, fazenda.id, safra]);
+  }, [naNuvem, fazenda.id, safra, vePontoAqui, meuUid]);
 
   useEffect(() => {
     if (naNuvem) return;
@@ -7115,6 +7238,18 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         .catch((e) => setErro(window.Nuvem && Nuvem.explicarErro ? Nuvem.explicarErro(e) : "Sem conexão — as fotos ficam no aparelho e sobem depois."));
     }
     return gravar(kChecklist(fazenda.id), novas, setChecklists, checklists);
+  }
+  // colheita: a foto do ticket do armazém sai do registro (sobe à parte) — a lista da colheita fica leve
+  async function gravarColheitas(lista) {
+    let novas = lista;
+    if (naNuvem) {
+      const ext = extrairFotosDasVisitas(lista);
+      novas = ext.lista;
+      for (const f of ext.fotos) { FOTOS_MEM.set(f.id, f.dados); try { idbSet("foto:" + f.id, f.dados); } catch (e) {} }
+      if (ext.fotos.length) Promise.resolve().then(() => NuvemDados.gravarFotos(fazenda.id, safra, ext.fotos, []))
+        .catch((e) => setErro(window.Nuvem && Nuvem.explicarErro ? Nuvem.explicarErro(e) : "Sem conexão — as fotos ficam no aparelho e sobem depois."));
+    }
+    return gravar(kColh(fazenda.id, safra), novas, setColheitas, colheitas);
   }
   async function gravarVisitas(lista) {
     let novas = lista;
@@ -7341,7 +7476,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
             if (r.vencida) vencidas.push({ nome, texto: r.falta != null && r.falta <= 0 ? `${nome}: passou ${fmtN(-r.falta)} h do alvo (${fmtN(r.prox.proximoHorimetro)} h)` : `${nome}: data era ${fmtD(r.prox.proximaData)}` });
             else if (r.perto) perto.push({ nome, texto: `${nome}: faltam ${fmtN(r.falta)} h` }); }
           return { vencidas, perto, problemas: problemasAbertos(checklists) };
-        } catch (e) { return null; } })()} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
+        } catch (e) { return null; } })()} colheitas={mostrar("colheita") ? colheitas : null} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
       {verResumo && <ResumoSemana onFechar={() => setVerResumo(false)} opcoes={{ operacoes: !!mostrar("operacoes"), maquinas: !!mostrar("diesel"), financeiro: !!veFinanceiro }}
@@ -7839,7 +7974,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
 
       {secao === "colheita" && <SecaoColheita kml={kml} podeApagar={podeApagar} fazenda={fazenda} colheitas={colheitas} lavoura={lavoura}
         consultor={consultor} usuario={usuario} registrar={registrar} onAtualizarFazenda={onAtualizarFazenda}
-        onSalvar={(v) => gravar(kColh(fazenda.id, safra), v, setColheitas, colheitas)} />}
+        onSalvar={gravarColheitas} />}
 
       {secao === "doc" && (
         <SecaoDocumentos documentos={documentos} consultor={consultor} registrar={registrar}
@@ -7867,9 +8002,9 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "comunidade" && <SecaoComunidade fazenda={fazenda} usuario={usuario} naNuvem={naNuvem} />}
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
-      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist kml={kml} colheitas={colheitas} onSalvarColheita={(v) => gravar(kColh(fazenda.id, safra), v, setColheitas, colheitas)} onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
-      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!mostrar("pontoEquipe")} podeCadastrar={!!(consultor || ehProdutor)} funcionarios={funcionarios}
-        irmas={mostrar("pontoGrupo") ? (fazendas || []).filter((f) => saoIrmas(fazenda, f)) : []} carregarPontoDe={carregarPontoDe} gravarPontoEm={gravarPontoEm}
+      {secao === "checklist" && mostrar("diesel") && <SecaoChecklist almox={almox} kml={kml} colheitas={colheitas} onSalvarColheita={gravarColheitas} onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
+      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!mostrar("pontoEquipe") && vePontoAqui} podeCadastrar={!!(consultor || ehProdutor)} funcionarios={funcionarios}
+        irmas={mostrar("pontoGrupo") && vePontoAqui ? (fazendas || []).filter((f) => saoIrmas(fazenda, f) && vePontoDosOutros(usuario, f.id, !!consultor)) : []} carregarPontoDe={carregarPontoDe} gravarPontoEm={gravarPontoEm}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
 
@@ -9441,10 +9576,25 @@ function TempoAgora({ fazenda, kml }) {
   );
 }
 
-function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo }) {
+// cargas na estrada, a mais antiga primeiro, com as horas desde a saída
+function caminhoesNaEstrada(colheitas, agoraMs) {
+  const agora = agoraMs || Date.now();
+  return (colheitas || []).filter((c) => c && c.tipo === "carga" && c.status === "transito").map((c) => {
+    const t = new Date(`${c.data || ""}T${/^\d{1,2}:\d{2}/.test(c.hora || "") ? c.hora.padStart(5, "0") : "12:00"}:00`).getTime();
+    return { c, horas: isFinite(t) ? Math.max(0, (agora - t) / 3600000) : 0 };
+  }).filter((x) => x.horas <= 96).sort((a, b) => b.horas - a.horas);
+}
+function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo, colheitas }) {
   const hoje = hojeISO();
   const hojeMs = Date.now();
   const linhas = [];
+  // caminhões que saíram com carga e ainda não deram baixa com o ticket
+  const estrada = caminhoesNaEstrada(colheitas, hojeMs);
+  if (estrada.length && avisoLigado("caminhoes", "hoje")) {
+    const demorados = estrada.filter((x) => x.horas >= 12);
+    linhas.push({ cor: demorados.length ? C.vermelho : C.amarelo, icone: "🚚", titulo: `${estrada.length} caminh${estrada.length === 1 ? "ão" : "ões"} na estrada${demorados.length ? ` · ${demorados.length} há mais de 12 h` : ""}`,
+      sub: estrada.slice(0, 3).map((x) => `${x.c.caminhao || "?"} saiu ${x.c.hora || fmtD(x.c.data)}${x.c.data !== diaLocal() ? " de " + fmtD(x.c.data).slice(0, 5) : ""} → ${x.c.armazem || "armazém"}${x.horas >= 12 ? " (confira o ticket)" : ""}`).join(" · ") + (estrada.length > 3 ? ` · +${estrada.length - 3}` : ""), ir: () => irPara("colheita") });
+  }
   // máquinas: troca vencida / perto e problemas do checklist em aberto
   if (avisosMaquinas && avisoLigado("maquinas", "hoje")) {
     const { vencidas, perto, problemas } = avisosMaquinas;
@@ -9502,7 +9652,7 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   const agora = new Date();
   const dataHoje = agora.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
   const semana = agora.toLocaleDateString("pt-BR", { weekday: "long" });
-  const ICONE_HOJE = { "🚜": "trator", "🛡️": "escudo", "🐛": "praga", "💸": "cifrao" };
+  const ICONE_HOJE = { "🚜": "trator", "🛡️": "escudo", "🐛": "praga", "💸": "cifrao", "🚚": "colheita" };
   const tile = (valor, rotulo, alerta) => (
     <div style={{ background: C.fundo, borderRadius: 11, padding: "7px 9px", minWidth: 0 }}>
       <div className="titulo" style={{ fontWeight: 900, fontSize: 19, lineHeight: 1.1, color: alerta ? C.vermelho : C.navy, fontVariantNumeric: "tabular-nums" }}>{valor}</div>
@@ -10316,7 +10466,7 @@ function AcessosDaFazenda({ fazenda, fazendas, grupos, registrar }) {
           </div>
           {permFaz === p.uid && (
             <div style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", marginBottom: 6 }}>
-              <CaixasAreasFazenda funcao={p.funcao} valor={permRasc} aoMudar={setPermRasc} />
+              <CaixasAreasFazenda funcao={p.funcao} valor={permRasc} aoMudar={setPermRasc} fazendasPonto={(fazendas || []).filter((f) => (p.fazendas || []).includes(f.id))} />
               <button disabled={ocupado} onClick={async () => { setOcupado(true); try { await Nuvem.gravarUsuario(p.uid, { permissoes: permRasc || {} }); registrar && registrar("Áreas da pessoa ajustadas", `${p.nome}${semAreas({ ...p, permissoes: permRasc }).length ? ` · não vê ${semAreas({ ...p, permissoes: permRasc }).join(", ")}` : " · vê tudo"}`); setMsg("Salvo. A pessoa precisa fechar e abrir o app."); setPermFaz(null); } catch (e) { setMsg("Não consegui salvar: " + (e.message || e)); } setOcupado(false); }}
                 style={{ width: "100%", marginTop: 6, padding: 10, background: C.verde, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13 }}>{ocupado ? "Salvando…" : "Salvar o que a pessoa vê"}</button>
             </div>
@@ -15365,9 +15515,13 @@ function consumoAlmoxPorMaquina(movs) {
   return Object.values(r).sort((a, b) => b.valor - a.valor);
 }
 
-function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, consultor, veValores, naNuvem, safra, registrar, onSalvar, onSalvarManut, onLancarCustos, onTirarCustos, abrirSaida }) {
-  const [modal, setModal] = useState(abrirSaida ? "saida" : null);         // entrada · saida · {tipo:"ajuste", item}
+function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, consultor, veValores, naNuvem, safra, registrar, onSalvar, onSalvarManut, onLancarCustos, onTirarCustos, abrirSaida, prateleira }) {
+  const [modal, setModal] = useState(abrirSaida || prateleira ? "saida" : null);         // entrada · saida · {tipo:"ajuste", item}
   useEffect(() => { if (abrirSaida) setModal("saida"); }, [abrirSaida && abrirSaida.em]);
+  // QR da prateleira: mostra só as peças dela e já abre a retirada
+  const [filtroLocal, setFiltroLocal] = useState(prateleira ? prateleira.local : "");
+  useEffect(() => { if (prateleira) { setFiltroLocal(prateleira.local); setModal("saida"); } }, [prateleira && prateleira.em]);
+  const naPrateleira = (it) => !filtroLocal || semAcento(String(it.local || "").trim()) === semAcento(String(filtroLocal).trim());
   const [busca, setBusca] = useState("");
   const [categoria, setCategoria] = useState("");
   const [aberto, setAberto] = useState(null);       // chave do item com histórico aberto
@@ -15377,7 +15531,7 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
   const estoque = estoqueAlmoxarifado(almox);
   const nomeMaq = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? m.nome : "—"; };
   const rotMaq = (id) => { const m = (maquinas || []).find((x) => x.id === id); return m ? rotuloMaquina(m) : "máquina excluída"; };
-  const filtrados = estoque.filter((it) => (!categoria || it.categoria === categoria) && (!filtroMaq || (it.maquinaIds || []).includes(filtroMaq)) && (!busca.trim() || semAcento(`${it.nome} ${it.codigo} ${it.local}`).includes(semAcento(busca))));
+  const filtrados = estoque.filter((it) => naPrateleira(it) && (!categoria || it.categoria === categoria) && (!filtroMaq || (it.maquinaIds || []).includes(filtroMaq)) && (!busca.trim() || semAcento(`${it.nome} ${it.codigo} ${it.local}`).includes(semAcento(busca))));
   const temPecaDeMaquina = estoque.some((it) => (it.maquinaIds || []).length);
   // grava para quais máquinas cada peça serve (só quando mudou)
   const mudancasMaquinas = (pares) => pares.filter(([item, ids]) => JSON.stringify([...new Set(ids || [])].sort()) !== JSON.stringify([...(item.maquinaIds || [])].sort())).map(([item, ids]) => registroMaquinasAlmox(item, ids, quem));
@@ -15469,6 +15623,13 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
 
       {/* estoque */}
       <div style={cartao}>
+        {filtroLocal && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", background: C.amareloBg, borderRadius: 10, padding: "8px 10px", marginBottom: 6 }}>
+            <b style={{ flex: 1, color: C.navy, fontSize: 13.5 }}>📍 Prateleira {filtroLocal} · {estoque.filter(naPrateleira).length} peça(s)</b>
+            <button onClick={() => setModal("saida")} style={{ background: C.navy, color: "#fff", border: "none", borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12.5 }}>Retirar</button>
+            <button onClick={() => setFiltroLocal("")} style={{ background: "#fff", border: `1px solid ${C.borda}`, borderRadius: 8, padding: "6px 10px", fontWeight: 800, fontSize: 12.5, color: C.navy }}>Ver tudo</button>
+          </div>
+        )}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
           <div style={{ fontWeight: 900, color: C.navy, fontSize: 14, flex: 1 }}>📦 Estoque</div>
           <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Procurar peça, código ou prateleira" style={{ flex: "1 1 180px", marginTop: 0 }} />
@@ -15554,7 +15715,7 @@ function SecaoAlmoxarifado({ podeApagar, almox, maquinas, manutencoes, usuario, 
           <EscolherMaquinasPeca maquinas={maquinas} valor={modal.item.maquinaIds || []} aberto onSalvar={(ids) => salvarMaquinasDaPeca(modal.item, ids)} />
         </Modal>
       )}
-      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo} esgotadas={estoque.filter((it) => it.saldo <= 0)} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} maquinaInicial={abrirSaida ? abrirSaida.maquinaId : ""} />}
+      {modal === "saida" && <ModalSaidaAlmox estoque={comSaldo.filter(naPrateleira)} esgotadas={estoque.filter((it) => it.saldo <= 0 && naPrateleira(it))} maquinas={maquinas} naNuvem={naNuvem} onFechar={() => setModal(null)} onSalvar={salvarSaida} maquinaInicial={abrirSaida ? abrirSaida.maquinaId : ""} />}
       {modal && modal.tipo === "ajuste" && <ModalAjusteAlmox item={modal.item} onFechar={() => setModal(null)} onSalvar={salvarAjuste} />}
     </div>
   );
@@ -15889,7 +16050,7 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
   // veio do menu da máquina (QR do vidro): abre a janela certa já com a máquina escolhida
   useEffect(() => {
     if (!abrirDaMaquina) return;
-    if (abrirDaMaquina.tipo === "saida") { setAba("almox"); setModal(null); }
+    if (abrirDaMaquina.tipo === "saida" || abrirDaMaquina.tipo === "prateleira") { setAba("almox"); setModal(null); }
     else { setAba(abrirDaMaquina.tipo === "manut" ? "manut" : "abast"); setModal(abrirDaMaquina.tipo); }
   }, [abrirDaMaquina && abrirDaMaquina.em]);
   const maqDoMenu = (t) => (abrirDaMaquina && abrirDaMaquina.tipo === t ? abrirDaMaquina.maquinaId : "");
@@ -16148,11 +16309,11 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
       {aba === "custo" && veValores && <CustoHoraMaquinas maquinas={maquinas} dados={{ checklists, combustivel, manutencoes, almox }} />}
 
       {aba === "almox" && veAlmox !== false && (
-        <SecaoAlmoxarifado abrirSaida={abrirDaMaquina && abrirDaMaquina.tipo === "saida" ? abrirDaMaquina : null} podeApagar={podeApagar} almox={almox} maquinas={maquinas} manutencoes={manutencoes} usuario={usuario} consultor={consultor} veValores={veValores} naNuvem={naNuvem} safra={safra}
+        <SecaoAlmoxarifado abrirSaida={abrirDaMaquina && abrirDaMaquina.tipo === "saida" ? abrirDaMaquina : null} prateleira={abrirDaMaquina && abrirDaMaquina.tipo === "prateleira" ? abrirDaMaquina : null} podeApagar={podeApagar} almox={almox} maquinas={maquinas} manutencoes={manutencoes} usuario={usuario} consultor={consultor} veValores={veValores} naNuvem={naNuvem} safra={safra}
           registrar={registrar} onSalvar={onSalvarAlmox} onSalvarManut={onSalvarManut} onLancarCustos={onLancarCustos} onTirarCustos={onTirarCustos} />
       )}
 
-      {modal === "abast" && <ModalAbastecimento maquinaInicial={maqDoMenu("abast")} maquinas={maquinas} tanques={tanques} caminhoes={caminhoes} usuario={usuario} planoOps={planoOps} talhoes={fazenda.talhoes || []} onFechar={() => setModal(null)}
+      {modal === "abast" && <ModalAbastecimento maquinaInicial={maqDoMenu("abast")} tanqueInicial={abrirDaMaquina && abrirDaMaquina.tipo === "abast" ? abrirDaMaquina.tanqueId || "" : ""} maquinas={maquinas} tanques={tanques} caminhoes={caminhoes} usuario={usuario} planoOps={planoOps} talhoes={fazenda.talhoes || []} onFechar={() => setModal(null)}
         onSalvar={(c) => { onSalvarComb([...(combustivel || []), { id: idNovo(), tipo: "abastecimento", ...c }]); registrar && registrar("Abastecimento", `${c.maquinaId ? nomeMaq(c.maquinaId) : c.veiculo} · ${fmtN(c.litros)} L`); setModal(null); }} />}
       {modal === "transf" && <ModalTransferenciaDiesel tanques={tanques} saldoDoTanque={saldoDoTanque} usuario={usuario} onFechar={() => setModal(null)}
         onCadastrarTanque={(nome) => { const id = idNovo(); onSalvarComb([...(combustivel || []), { id, tipo: "tanque", nome, quem: (usuario && usuario.nomeUsuario) || "" }]); registrar && registrar("Tanque cadastrado", nome); return id; }}
@@ -16175,7 +16336,7 @@ function SecaoDiesel({ abrirDaMaquina, checklists, podeApagar, fazenda, maquinas
   );
 }
 
-function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, onSalvar, planoOps, talhoes, maquinaInicial }) {
+function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, onSalvar, planoOps, talhoes, maquinaInicial, tanqueInicial }) {
   const [maquinaId, setMaquinaId] = useState(maquinaInicial || "");
   // opcional: o que a máquina está fazendo e onde — liga o diesel ao planejamento operacional
   const [servicoSel, setServicoSel] = useState("");   // id da operação planejada | "__outro__" | ""
@@ -16185,7 +16346,7 @@ function ModalAbastecimento({ maquinas, tanques, caminhoes, usuario, onFechar, o
   const servicoTexto = servicoSel === "__outro__" ? servicoLivre.trim() : (opsPlanejadas.find((l) => l.id === servicoSel) || {}).operacao || "";
   const [veiculoLivre, setVeiculoLivre] = useState("");
   const [terceirizado, setTerceirizado] = useState(false);
-  const [tanqueId, setTanqueId] = useState(() => ((tanques || []).length === 1 ? tanques[0].id : ""));
+  const [tanqueId, setTanqueId] = useState(() => (tanqueInicial && (tanques || []).some((t) => t.id === tanqueInicial) ? tanqueInicial : (tanques || []).length === 1 ? tanques[0].id : ""));
   const [totalizador, setTotalizador] = useState("");
   const [litros, setLitros] = useState("");
   const [horimetro, setHorimetro] = useState("");
@@ -24020,9 +24181,32 @@ function jornadaDaLei(dia) {
   if (d < LEI_40H_INICIO) return { semana: 504, sabado: 0, domingo: 0, horasSemana: 42, nome: "5×2 · 42 horas" };
   return { semana: 480, sabado: 0, domingo: 0, horasSemana: 40, nome: "5×2 · 40 horas" };
 }
+// ---- feriados: os nacionais contam sozinhos (dá para desligar no cadastro); os do estado e da cidade a fazenda lança ----
+const _p2 = (n) => String(n).padStart(2, "0");
+function pascoaDoAno(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${ano}-${_p2(mes)}-${_p2(dia)}`;
+}
+function feriadosNacionais(ano) {
+  const fixos = [["01-01", "Confraternização Universal"], ["04-21", "Tiradentes"], ["05-01", "Dia do Trabalho"], ["09-07", "Independência"], ["10-12", "Nossa Senhora Aparecida"], ["11-02", "Finados"], ["11-15", "Proclamação da República"], ["11-20", "Consciência Negra"], ["12-25", "Natal"]];
+  const p = new Date(pascoaDoAno(ano) + "T12:00:00"); p.setDate(p.getDate() - 2);
+  return [...fixos.map(([md, nome]) => ({ dia: `${ano}-${md}`, nome })), { dia: diaLocal(p), nome: "Sexta-feira Santa" }].sort((x, y) => x.dia.localeCompare(y.dia));
+}
+// feriados estaduais do Tocantins (botão para lançar de uma vez)
+const FERIADOS_TO = [["03-18", "Autonomia do Tocantins"], ["09-08", "Nossa Senhora da Natividade"], ["10-05", "Criação do Tocantins"]];
+// nome do feriado do dia (ou null): os lançados pela fazenda e, se não desligou, os nacionais
+function feriadoDoDia(dia, jornada) {
+  const j = jornada || {};
+  if (Array.isArray(j.feriados) && j.feriados.includes(dia)) return "feriado";
+  if (j.semNacionais || !/^\d{4}-/.test(String(dia || ""))) return null;
+  const f = feriadosNacionais(Number(String(dia).slice(0, 4))).find((x) => x.dia === dia);
+  return f ? f.nome : null;
+}
 const jornadaDoDia = (dia, jornada) => {
   const j0 = { ...PONTO_PADRAO.jornada, ...(jornada || {}) };
-  if (Array.isArray(j0.feriados) && j0.feriados.includes(dia)) return 0;
+  if (feriadoDoDia(dia, j0)) return 0;
   const j = escalaDoPonto(jornada) === "lei" ? jornadaDaLei(dia) : j0;
   const w = new Date(dia + "T12:00:00").getDay();
   return w === 0 ? num(j.domingo) : w === 6 ? num(j.sabado) : num(j.semana);
@@ -24092,8 +24276,10 @@ function espelhoDoMes(batidas, pessoaId, mes, jornada, hoje) {
   return espelhoDoPeriodo(batidas, pessoaId, `${mes}-01`, `${mes}-${String(ultimo).padStart(2, "0")}`, jornada, hoje);
 }
 // espelho de um período qualquer (de/até "aaaa-mm-dd"), parando em hoje
-function espelhoDoPeriodo(batidas, pessoaId, de, ate, jornada, hoje) {
+// inicio: dia em que a pessoa começou (sem ele, a 1ª batida dela) — antes disso não conta falta
+function espelhoDoPeriodo(batidas, pessoaId, de, ate, jornada, hoje, inicioP) {
   const fim = hoje && hoje < ate ? hoje : ate;
+  const inicio = inicioP || batidasValidas((batidas || []).filter((b) => b && b.pessoaId === pessoaId && b.dia)).map((b) => String(b.dia)).sort()[0] || null;
   const validas = batidasValidas((batidas || []).filter((b) => b.pessoaId === pessoaId && String(b.dia || "") >= de && String(b.dia || "") <= fim));
   const dias = [];
   let trab = 0, extra = 0, falta = 0;
@@ -24102,23 +24288,54 @@ function espelhoDoPeriodo(batidas, pessoaId, de, ate, jornada, hoje) {
     const doDia = validas.filter((b) => b.dia === dia).sort((x, y) => (minDaHora(x.hora) || 0) - (minDaHora(y.hora) || 0));
     const h = horasDoDia(doDia); const jor = jornadaDoDia(dia, jornada);
     const ex = doDia.length && !h.incompleto ? Math.max(0, h.trabalhadoMin - jor) : 0;
-    const fa = !h.incompleto && dia !== hoje ? Math.max(0, jor - h.trabalhadoMin) : 0;
+    const antes = !inicio || dia < inicio;
+    const fa = !antes && !h.incompleto && dia !== hoje ? Math.max(0, jor - h.trabalhadoMin) : 0;
     trab += h.trabalhadoMin; extra += ex; falta += fa;
     const pega = (t) => doDia.filter((b) => b.tipo === t).map((b) => b.hora + (b.ajuste ? "*" : "")).join(" ");
-    dias.push({ dia, batidas: doDia, entrada: pega("entrada"), saidaAlmoco: pega("saida_almoco"), volta: pega("volta_almoco"), saida: pega("saida"), trabalhadoMin: h.trabalhadoMin, incompleto: h.incompleto && doDia.length > 0, jornadaMin: jor, extraMin: ex, faltaMin: fa, temAjuste: doDia.some((b) => b.ajuste), fora: doDia.some((b) => b.dentro === false) });
+    dias.push({ dia, batidas: doDia, entrada: pega("entrada"), saidaAlmoco: pega("saida_almoco"), volta: pega("volta_almoco"), saida: pega("saida"), trabalhadoMin: h.trabalhadoMin, incompleto: h.incompleto && doDia.length > 0, jornadaMin: jor, extraMin: ex, faltaMin: fa, temAjuste: doDia.some((b) => b.ajuste), fora: doDia.some((b) => b.dentro === false) , feriado: feriadoDoDia(dia, jornada), antes });
   }
   return { dias, trabalhadoMin: trab, extraMin: extra, faltaMin: falta };
+}
+// quem entra no resumo de uma fazenda: o cadastro + quem bateu pelo login; inativo só se bateu no período
+function pessoasDoResumo(d, de, ate) {
+  const cfg = { ...PONTO_PADRAO, ...(d.cfg || {}), jornada: { ...PONTO_PADRAO.jornada, ...((d.cfg || {}).jornada || {}) } };
+  const jornada = { ...cfg.jornada, feriados: cfg.feriados || [] };
+  const noPeriodo = (d.batidas || []).filter((b) => String(b.dia || "") >= de && String(b.dia || "") <= ate);
+  const comBatida = new Set(noPeriodo.map((b) => b.pessoaId));
+  const pessoas = [...(cfg.pessoas || []), ...pessoasPelasBatidas(noPeriodo, cfg.pessoas || [])].filter((p) => !p.inativa || comBatida.has(p.id));
+  return { cfg, jornada, pessoas };
+}
+const DIA_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+const horasDec = (min) => Math.round((num(min) / 60) * 100) / 100;
+// duas abas: Resumo (uma linha por pessoa e fazenda) e Dia a dia (uma linha por pessoa e dia)
+function planilhaPontoContador(dados, de, ate, hoje) {
+  const resumo = [["Funcionário", "Cargo", "Fazenda", "Dias trabalhados", "Dias com batida faltando", "Horas trabalhadas", "Horas extras", "Faltas / atrasos", "Trabalhadas (decimal)", "Extras (decimal)", "Faltas (decimal)", "Escala"]];
+  const dias = [["Funcionário", "Cargo", "Fazenda", "Data", "Dia", "Entrada", "Saída almoço", "Volta almoço", "Saída", "Trabalhado", "Jornada do dia", "Extra", "Falta", "Observação"]];
+  const linhas = [];
+  for (const d of dados || []) {
+    const { jornada, pessoas } = pessoasDoResumo(d, de, ate);
+    for (const p of pessoas) linhas.push({ d, p, jornada, e: espelhoDoPeriodo(d.batidas, p.id, de, ate, jornada, hoje) });
+  }
+  linhas.sort((x, y) => String(x.d.fazenda.nome).localeCompare(String(y.d.fazenda.nome), "pt") || String(x.p.nome).localeCompare(String(y.p.nome), "pt"));
+  for (const { d, p, jornada, e } of linhas) {
+    const nome = p.nome || "?", cargo = p.funcao || "", faz = d.fazenda.nome;
+    resumo.push([nome, cargo, faz, e.dias.filter((x) => (x.batidas || []).length).length, e.dias.filter((x) => x.incompleto).length,
+      minParaHoras(e.trabalhadoMin), minParaHoras(e.extraMin), minParaHoras(e.faltaMin), horasDec(e.trabalhadoMin), horasDec(e.extraMin), horasDec(e.faltaMin), textoJornada(jornada, ate)]);
+    for (const x of e.dias) {
+      const ajuste = (x.batidas || []).some((b) => b.ajuste);
+      const obs = [x.feriado ? (x.feriado === "feriado" ? "feriado" : `feriado: ${x.feriado}`) : "", x.antes ? "antes de começar" : "", x.incompleto ? "batida faltando" : "", ajuste ? "tem ajuste (*)" : "", !x.jornadaMin && !x.feriado && !(x.batidas || []).length ? "folga" : ""].filter(Boolean).join(" · ");
+      dias.push([nome, cargo, faz, fmtD(x.dia), DIA_SEMANA[new Date(x.dia + "T12:00:00").getDay()], x.entrada, x.saidaAlmoco, x.volta, x.saida,
+        (x.batidas || []).length ? minParaHoras(x.trabalhadoMin) : "", minParaHoras(x.jornadaMin), x.extraMin ? minParaHoras(x.extraMin) : "", x.faltaMin ? minParaHoras(x.faltaMin) : "", obs]);
+    }
+  }
+  return { resumo, dias };
 }
 // resumo de horas de várias fazendas no período: uma linha por pessoa e fazenda onde ela está registrada
 // dados = [{ fazenda: {id, nome}, cfg, batidas }]
 function resumoHorasPeriodo(dados, de, ate, hoje) {
   const linhas = [];
   for (const d of dados || []) {
-    const cfg = { ...PONTO_PADRAO, ...(d.cfg || {}), jornada: { ...PONTO_PADRAO.jornada, ...((d.cfg || {}).jornada || {}) } };
-    const jornada = { ...cfg.jornada, feriados: cfg.feriados || [] };
-    const noPeriodo = (d.batidas || []).filter((b) => String(b.dia || "") >= de && String(b.dia || "") <= ate);
-    const comBatida = new Set(noPeriodo.map((b) => b.pessoaId));
-    const pessoas = [...(cfg.pessoas || []), ...pessoasPelasBatidas(noPeriodo, cfg.pessoas || [])].filter((p) => !p.inativa || comBatida.has(p.id));
+    const { jornada, pessoas } = pessoasDoResumo(d, de, ate);
     for (const p of pessoas) {
       const e = espelhoDoPeriodo(d.batidas, p.id, de, ate, jornada, hoje);
       linhas.push({ fazendaId: d.fazenda.id, fazenda: d.fazenda.nome, pessoaId: p.id, nome: p.nome || "?", funcao: p.funcao || "",
@@ -24205,8 +24422,15 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
     const b = NuvemDados.observarDoc(fazenda.id, "kml", (v) => { if (vivo && v) setKmlC(v); });
     return () => { vivo = false; try { a && a(); } catch (e) {} try { b && b(); } catch (e) {} };
   }, [fazenda.id, safraC]);
-  const salvarColheita = (depois) => {
+  const salvarColheita = (nova) => {
     const antes = colhRef.current;
+    let depois = nova;
+    if (naNuvem) {
+      const ext = extrairFotosDasVisitas(nova);
+      depois = ext.lista;
+      for (const f of ext.fotos) { FOTOS_MEM.set(f.id, f.dados); try { idbSet("foto:" + f.id, f.dados); } catch (e) {} }
+      if (ext.fotos.length) NuvemDados.gravarFotos(fazenda.id, safraC, ext.fotos, []).catch(() => {});
+    }
     setColh(depois); sSet(kColh(fazenda.id, safraC), depois);
     if (naNuvem) NuvemDados.gravarColecao(fazenda.id, "colheita", safraC, antes, depois).catch(() => {});
   };
@@ -24222,6 +24446,13 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
     return () => { vivo = false; try { s1 && s1(); } catch (e) {} try { s2 && s2(); } catch (e) {} try { s3 && s3(); } catch (e) {} };
   }, [fazenda.id]);
   useEffect(() => { let vivo = true; sGet(kComb(fazenda.id), []).then((l) => vivo && Array.isArray(l) && !combRef.current.length && setComb(l)); return () => { vivo = false; }; }, [fazenda.id]);
+  // QR do tanque de diesel: abre o abastecimento com o tanque já escolhido; prateleira não é do acesso do campo
+  useEffect(() => {
+    const lugar = qr && qrDoLugar(qr.id);
+    if (!lugar) return;
+    if (lugar.tipo === "tanque") { setAviso(""); setAbastecer({ maquinaId: "", tanqueId: lugar.id }); }
+    else setAviso(`📍 Prateleira ${lugar.local}: a retirada de peças é feita pelo almoxarife, no app completo.`);
+  }, [qr && qr.em]);
   const salvarAbastecimento = (c) => {
     const antes = combRef.current;
     const rec = { id: idNovo(), tipo: "abastecimento", ...c, quem: c.quem || perfil.nomeUsuario || "", uid: ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "", viaAcessoCampo: true };
@@ -24256,7 +24487,7 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
       {aviso && <div style={{ background: C.verdeBg, color: C.verdeEscuro, borderRadius: 10, padding: "8px 12px", fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>{aviso}</div>}
       <SecaoChecklist restrito fazenda={fazenda} maquinas={maquinas} checklists={lista} usuario={perfil} funcionarios={[]} lavoura={[]} onSalvar={salvar} maquinaQr={qr} colheitas={colh} onSalvarColheita={salvarColheita} kml={kmlC}
         acoesDiesel={["abast"]} onAbrirDiesel={(tipo, maquinaId) => { setAviso(""); setAbastecer({ maquinaId }); }} />
-      {abastecer && <ModalAbastecimento maquinaInicial={abastecer.maquinaId} maquinas={maquinas} tanques={(comb || []).filter((c) => c.tipo === "tanque")} caminhoes={[]} usuario={perfil} planoOps={[]} talhoes={(fazenda && fazenda.talhoes) || []}
+      {abastecer && <ModalAbastecimento maquinaInicial={abastecer.maquinaId} tanqueInicial={abastecer.tanqueId || ""} maquinas={maquinas} tanques={(comb || []).filter((c) => c.tipo === "tanque")} caminhoes={[]} usuario={perfil} planoOps={[]} talhoes={(fazenda && fazenda.talhoes) || []}
         onFechar={() => setAbastecer(null)} onSalvar={salvarAbastecimento} />}
     </div>
   );
@@ -24469,7 +24700,6 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
   const [ligar, setLigar] = useState({ inicio: hoje.slice(0, 8) + "01", prazo: "6" });
   const [aberto, setAberto] = useState(null);   // pessoa com o extrato aberto
   const [lanc, setLanc] = useState(null);       // {pessoaId, tipo, horas, sinal, motivo, dia}
-  const [feriado, setFeriado] = useState("");
   const quem = (usuario && usuario.nomeUsuario) || "";
   const salvarBanco = (mud, txt) => { onSalvarConfig({ ...cfg, banco: { ...(banco || {}), ...mud } }); if (registrar && txt) registrar("Banco de horas", txt); };
   const prazo = num(banco && banco.prazoMeses) || 6;
@@ -24581,17 +24811,10 @@ function SecaoBancoHoras({ fazenda, batidas, config, onSalvarConfig, usuario, re
             </div>
           );
         })}
-        <div style={{ fontSize: 11, color: C.cinza }}>Extra e falta saem do ponto, dia a dia, contra a jornada; dia sem batida conta como falta (lance abono, folga ou feriado). Correção de batida é feita no Espelho do ponto.</div>
+        <div style={{ fontSize: 11, color: C.cinza }}>Extra e falta saem do ponto, dia a dia, contra a jornada; dia sem batida conta como falta a partir do 1º dia que a pessoa bateu (lance abono, folga ou feriado; os feriados nacionais já contam sozinhos). Correção de batida é feita no Espelho do ponto.</div>
       </div>
       <div className="nao-imprimir" style={{ ...cartao, marginTop: 10 }}>
-        <b style={{ color: C.navy, fontSize: 13.5 }}>📅 Feriados (não contam como falta)</b>
-        <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-          <input type="date" value={feriado} onChange={(e) => setFeriado(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
-          <button disabled={!feriado} onClick={() => { onSalvarConfig({ ...cfg, feriados: [...new Set([...(cfg.feriados || []), feriado])].sort() }); setFeriado(""); }} style={{ flex: "none", padding: "0 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: feriado ? 1 : 0.5 }}>+ feriado</button>
-        </div>
-        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
-          {(cfg.feriados || []).filter((d) => d >= hoje.slice(0, 4) + "-01-01").map((d) => <span key={d} style={{ background: C.fundo, borderRadius: 8, padding: "3px 8px", fontSize: 12 }}>{fmtD(d)} <button onClick={() => onSalvarConfig({ ...cfg, feriados: (cfg.feriados || []).filter((x) => x !== d) })} style={{ background: "transparent", border: "none", color: C.vermelho, padding: 0, fontSize: 12 }}>✕</button></span>)}
-        </div>
+        <div style={{ fontSize: 12, color: C.cinza }}>📅 Os feriados ficam em <b>Pessoas e escala</b>.</div>
         <button onClick={async () => { if (await perguntaSimNao("Desligar o banco de horas? Os lançamentos ficam guardados e voltam se ligar de novo.")) salvarBanco({ ativo: false }, "desligado"); }} style={{ marginTop: 10, background: "transparent", border: "none", color: C.cinza, fontSize: 12, fontWeight: 700, padding: 0 }}>desligar o banco de horas</button>
       </div>
     </div>
@@ -24977,7 +25200,7 @@ async function pdfEtiquetasMaquinas(fazenda, maquinas, op) {
     if (sub) { pdf.setFont("helvetica", "normal"); pdf.setFontSize(11); pdf.setTextColor(91, 102, 117); const l = pdf.splitTextToSize(sub, larg).slice(0, 2); pdf.text(l, tx, ty); ty += l.length * 5 + 6; }
     pdf.setFont("helvetica", "bold"); pdf.setFontSize(14); pdf.setTextColor(62, 122, 40); pdf.text("Aponte a câmera do celular", tx, ty); ty += 7;
     pdf.setFont("helvetica", "normal"); pdf.setFontSize(11); pdf.setTextColor(14, 34, 66);
-    pdf.text(pdf.splitTextToSize("Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção", larg), tx, ty);
+    pdf.text(pdf.splitTextToSize(m.instrucao || "Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção", larg), tx, ty);
   }
   return pdf.output("blob");
 }
@@ -24992,6 +25215,26 @@ async function entregarPdf(blob, nome, paraImprimir) {
   if (!w) { const a = document.createElement("a"); a.href = url; a.download = arq.name; document.body.appendChild(a); a.click(); a.remove(); }
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return w ? "aberto" : "baixado";
+}
+// QR que não é de máquina: "tanque:<id>" (tanque de diesel) e "prat:<nome>" (prateleira do almoxarifado)
+function qrDoLugar(q) {
+  const t = String(q || "");
+  if (t.startsWith("tanque:")) return { tipo: "tanque", id: t.slice(7) };
+  if (t.startsWith("prat:")) return { tipo: "prat", local: t.slice(5) };
+  return null;
+}
+// prateleiras = os "locais" escritos nas peças do almoxarifado
+function prateleirasDoAlmox(almox) {
+  const m = new Map();
+  for (const x of almox || []) { const l = String((x && x.local) || "").trim(); if (l && !m.has(semAcento(l))) m.set(semAcento(l), l); }
+  return [...m.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
+}
+// etiquetas extras: tanques e prateleiras (não são máquinas; entram só se marcar)
+function etiquetasExtras(tanques, prateleiras) {
+  return [
+    ...(tanques || []).filter((t) => t && t.id).map((t) => ({ id: "tanque:" + t.id, nome: `Tanque de diesel · ${t.nome || "tanque"}`, tipo: "Tanque de diesel", instrucao: "Abastecer saindo deste tanque: escolha a máquina e os litros", extra: "tanque" })),
+    ...(prateleiras || []).map((p) => ({ id: "prat:" + p, nome: `Prateleira ${p}`, tipo: "Almoxarifado", instrucao: "Ver e retirar as peças desta prateleira", extra: "prat" })),
+  ];
 }
 const linkDaMaquina = (fazendaId, maquinaId) => `${URL_APP}/#f=${encodeURIComponent(fazendaId)}&s=checklist&q=${encodeURIComponent(maquinaId)}`;
 // logo para etiqueta: fundo branco (PNG transparente não fica preto), no máximo 320 px, JPEG leve para ir junto da fazenda
@@ -25011,7 +25254,7 @@ function logoParaEtiqueta(file) {
     le.onerror = erro; le.readAsDataURL(file);
   });
 }
-function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) {
+function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda, tanques, prateleiras }) {
   const folha = useRef(null);
   const chaveOp = `agrocr:etiquetas:${fazenda.id}`;
   const [op, setOp] = useState(() => { try { return { ondeLogo: "qr", frotaNoQr: false, ...(JSON.parse(localStorage.getItem(chaveOp) || "{}")) }; } catch (e) { return { ondeLogo: "qr", frotaNoQr: false }; } });
@@ -25029,7 +25272,11 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
   // quais imprimir: guarda as que ficam FORA (máquina nova já entra marcada)
   const fora = new Set(op.semEtiqueta || []);
   const todas = maquinas || [];
-  const escolhidas = todas.filter((m) => !fora.has(m.id));
+  const extras = etiquetasExtras(tanques, prateleiras);
+  const extrasSim = new Set(op.extrasSim || []);
+  const escolhidas = [...todas.filter((m) => !fora.has(m.id)), ...extras.filter((x) => extrasSim.has(x.id))];
+  const marcarExtra = (id, sim) => mudaOp({ extrasSim: sim ? [...extrasSim, id] : [...extrasSim].filter((x) => x !== id) });
+  const [verExtras, setVerExtras] = useState(false);
   const marcar = (id, sim) => mudaOp({ semEtiqueta: sim ? [...fora].filter((x) => x !== id) : [...fora, id] });
   const [verLista, setVerLista] = useState(false);
   const [gerando, setGerando] = useState("");
@@ -25077,6 +25324,22 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
               })}
             </div>
           )}
+        </div>
+      )}
+      {extras.length > 0 && (
+        <div className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 10 }}>
+          <button onClick={() => setVerExtras(!verExtras)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
+            <span style={{ fontSize: 20 }}>🛢</span>
+            <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>Tanque de diesel e prateleiras</b><br /><span style={{ fontSize: 12, color: C.cinza }}>{extras.filter((x) => extrasSim.has(x.id)).length} de {extras.length} marcados · QR no tanque abre o abastecimento; na prateleira, as peças dela</span></span>
+            <b style={{ color: C.navy }}>{verExtras ? "▴" : "▾"}</b>
+          </button>
+          {verExtras && extras.map((x) => (
+            <label key={x.id} style={{ margin: 0, display: "flex", gap: 10, alignItems: "center", padding: "8px 4px", borderBottom: `1px solid ${C.fundo}`, cursor: "pointer" }}>
+              <input type="checkbox" checked={extrasSim.has(x.id)} onChange={(e) => marcarExtra(x.id, e.target.checked)} style={{ width: 22, height: 22, flex: "none" }} />
+              <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: extrasSim.has(x.id) ? C.navy : C.cinza, fontSize: 14 }}>{x.extra === "tanque" ? "🛢 " : "📍 "}{x.nome}</b><br /><span style={{ fontSize: 11.5, color: C.cinza }}>{x.instrucao}</span></span>
+            </label>
+          ))}
+          {verExtras && !(prateleiras || []).length && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Prateleira aparece aqui quando a peça do almoxarifado tem o "local" escrito (ex.: P3).</div>}
         </div>
       )}
       <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginBottom: 10, display: "grid", gap: 8 }}>
@@ -25128,8 +25391,8 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
               {String(m.frota == null ? "" : m.frota).trim() && <div className="etq-frota" style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 28, borderRadius: 10, padding: "4px 16px", marginBottom: 8 }}>FROTA {String(m.frota).trim()}</div>}
               <div className="etq-nome" style={{ fontWeight: 900, color: C.navy, fontSize: 20, lineHeight: 1.15 }}>{m.nome}</div>
               <div style={{ fontSize: 13, color: C.cinza, margin: "4px 0 10px" }}>{[m.tipo, m.marca, fazenda.nome].filter(Boolean).join(" · ")}</div>
-              <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 16 }}>🚜 Aponte a câmera do celular</div>
-              <div style={{ fontSize: 13, color: C.navyEscuro, marginTop: 2, lineHeight: 1.35 }}>Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção</div>
+              <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 16 }}>{m.extra === "tanque" ? "🛢" : m.extra === "prat" ? "📍" : "🚜"} Aponte a câmera do celular</div>
+              <div style={{ fontSize: 13, color: C.navyEscuro, marginTop: 2, lineHeight: 1.35 }}>{m.instrucao || "Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção"}</div>
             </div>
           </div>
         ))}
@@ -25139,7 +25402,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
   );
 }
 
-function SecaoChecklist({ onAtualizarFazenda, fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut, colheitas, onSalvarColheita, kml }) {
+function SecaoChecklist({ almox, onAtualizarFazenda, fazenda, maquinas, checklists, usuario, funcionarios, lavoura, onSalvar, registrar, maquinaQr, podeEtiquetas, restrito, onAbrirDiesel, acoesDiesel, manutencoes, combustivel, onSalvarManut, colheitas, onSalvarColheita, kml }) {
   const [cargaQr, setCargaQr] = useState(null);   // "saida" | "baixa" (caminhão pelo QR)
   const acoes = acoesDiesel || ["abast", "saida", "manut"];
   const [form, setForm] = useState(null);   // null · {tipo:"pegar"} · {tipo:"devolver", saida}
@@ -25148,7 +25411,7 @@ function SecaoChecklist({ onAtualizarFazenda, fazenda, maquinas, checklists, usu
   // veio do QR Code do vidro: com acesso a Máquinas e diesel, abre o menu da máquina; no acesso do campo, direto o pegar/devolver
   const pegarOuDevolver = (id) => { const uso = (situacaoMaquinas(checklists)[id] || {}).emUso; setMenuMaq(null); setForm(uso ? { tipo: "devolver", saida: uso } : { tipo: "pegar", maquinaInicial: id }); };
   useEffect(() => {
-    if (!maquinaQr || !maquinaQr.id) return;
+    if (!maquinaQr || !maquinaQr.id || qrDoLugar(maquinaQr.id)) return;
     setEtiquetas(false); setForm(null);
     setCargaQr(null);
     const mq = (maquinas || []).find((x) => x.id === maquinaQr.id);
@@ -25195,7 +25458,7 @@ function SecaoChecklist({ onAtualizarFazenda, fazenda, maquinas, checklists, usu
     registrar && registrar(rec.tipo === "pegar" ? "Máquina retirada" : "Máquina devolvida", `${rec.maquinaNome} · ${rec.quem} · ${medidaDo(rec).nome} ${fmtN(medidaDo(rec).v)}${rec.tipo === "devolver" && rec.horasUsadas != null ? ` · usou ${fmtN(rec.horasUsadas)} h` : rec.tipo === "devolver" && rec.kmRodados != null ? ` · rodou ${fmtN(rec.kmRodados)} km` : ` · ${rec.operacao}`}${rec.gasolinaL ? ` · ${fmtN(rec.gasolinaL)} L de gasolina` : ""}${Object.values(rec.itens || {}).includes("problema") ? " · ⚠ com problema" : ""}${Object.values(rec.itens || {}).includes("nao_observei") ? ` · 👁 itens não observados (responsável: ${rec.quem})` : ""}`);
     setForm(null);
   };
-  if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} onAtualizarFazenda={onAtualizarFazenda} />;
+  if (etiquetas) return <EtiquetasMaquinas fazenda={fazenda} maquinas={maquinas} onVoltar={() => setEtiquetas(false)} onAtualizarFazenda={onAtualizarFazenda} tanques={(combustivel || []).filter((c) => c.tipo === "tanque")} prateleiras={prateleirasDoAlmox(almox)} />;
   if (menuMaq && !form && cargaQr) {
     const m = (maquinas || []).find((x) => x.id === menuMaq);
     if (m) return <CargaPeloQr modo={cargaQr} maquina={m} fazenda={fazenda} kml={kml} colheitas={colheitas} usuario={usuario} onSalvar={onSalvarColheita} onAtualizarFazenda={onAtualizarFazenda} onVoltar={() => setCargaQr(null)} />;
@@ -25517,6 +25780,10 @@ function ResumoHorasGrupo({ fazendas, nomeEscopo, dadosDe }) {
         <>
           <div className="nao-imprimir" style={{ display: "flex", gap: 6, margin: "10px 0 8px" }}>
             <BotaoPdfWhats nome={`resumo-horas-${nomeEscopo}-${de}-a-${ate}`} titulo={`Resumo de horas · ${nomeEscopo} · ${fmtD(de)} a ${fmtD(ate)}`} alvo={() => folha.current} estilo={{ flex: 1 }} />
+          </div>
+          <div className="nao-imprimir" style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+            <BotaoPlanilha nome={`ponto-contador-${nomeEscopo}-${de}-a-${ate}`} rotulo="📊 Planilha para o contador (Excel)" estilo={{ flex: 1 }}
+              gerar={() => { const p = planilhaPontoContador(prontas.map((f) => ({ fazenda: { id: f.id, nome: f.nome }, ...dadosDe(f) })), de, ate, hoje); return [{ nome: "Resumo", linhas: p.resumo }, { nome: "Dia a dia", linhas: p.dias }]; }} />
           </div>
           <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
             <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>Resumo de horas — {nomeEscopo}</div>
@@ -25846,7 +26113,7 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater, pessoa
                 <tbody>
                   {esp.dias.map((d) => (
                     <tr key={d.dia} onClick={() => setAjuste({ dia: d.dia, batidas: d.batidas, substitui: "", tipo: "entrada", hora: "", motivo: "", anula: false })} style={{ background: d.incompleto ? "#FFF6E0" : d.fora ? "#FDECEA" : d.jornadaMin === 0 ? "#F6F7F5" : "#fff", cursor: "pointer" }}>
-                      <td style={{ ...td, textAlign: "left", fontWeight: 800 }}>{d.dia.slice(8)} {dSem(d.dia)}</td>
+                      <td style={{ ...td, textAlign: "left", fontWeight: 800 }}>{d.dia.slice(8)} {dSem(d.dia)}{d.feriado ? <div style={{ fontSize: 9.5, color: C.verdeEscuro, fontWeight: 700 }}>{d.feriado === "feriado" ? "feriado" : d.feriado}</div> : d.antes && !d.batidas.length ? <div style={{ fontSize: 9.5, color: C.cinza, fontWeight: 600 }}>antes de começar</div> : null}</td>
                       <td style={td}>{d.entrada}</td><td style={td}>{d.saidaAlmoco}</td><td style={td}>{d.volta}</td><td style={td}>{d.saida}</td>
                       <td style={{ ...td, fontWeight: 800 }}>{d.trabalhadoMin ? fmtHM(d.trabalhadoMin) : d.incompleto ? "?" : ""}</td>
                       <td style={{ ...td, color: C.verdeEscuro }}>{d.extraMin ? fmtHM(d.extraMin) : ""}</td>
@@ -25890,6 +26157,30 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater, pessoa
   );
 }
 
+// feriados do ponto: nacionais automáticos, Tocantins num toque, cidade à mão (não contam como falta)
+function FeriadosDoPonto({ cfg, onSalvarConfig, estilo }) {
+  const hoje = hojeISO();
+  const [feriado, setFeriado] = useState("");
+  return (
+    <div className="nao-imprimir" style={estilo}>
+      <b style={{ color: C.navy, fontSize: 13.5 }}>📅 Feriados (não contam como falta)</b>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: C.navyEscuro, fontWeight: 700, margin: "6px 0 0" }}>
+        <input type="checkbox" checked={!((cfg.jornada || {}).semNacionais)} onChange={(e) => onSalvarConfig({ ...cfg, jornada: { ...(cfg.jornada || {}), semNacionais: !e.target.checked } })} style={{ width: 20, height: 20 }} />
+        Feriados nacionais já contam sozinhos
+      </label>
+      {!((cfg.jornada || {}).semNacionais) && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 2 }}>{feriadosNacionais(Number(hoje.slice(0, 4))).map((f) => `${fmtD(f.dia).slice(0, 5)} ${f.nome}`).join(" · ")}</div>}
+      <button onClick={() => { const ano = hoje.slice(0, 4); onSalvarConfig({ ...cfg, feriados: [...new Set([...(cfg.feriados || []), ...FERIADOS_TO.map(([md]) => `${ano}-${md}`)])].sort() }); }} style={{ marginTop: 6, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 9, padding: "6px 10px", fontWeight: 800, fontSize: 12, color: C.navy }}>+ Feriados do Tocantins deste ano (18/3, 8/9, 5/10)</button>
+      <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Feriado da cidade ou outro dia parado: lance a data aqui.</div>
+      <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+        <input type="date" value={feriado} onChange={(e) => setFeriado(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
+        <button disabled={!feriado} onClick={() => { onSalvarConfig({ ...cfg, feriados: [...new Set([...(cfg.feriados || []), feriado])].sort() }); setFeriado(""); }} style={{ flex: "none", padding: "0 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: feriado ? 1 : 0.5 }}>+ feriado</button>
+      </div>
+      <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
+        {(cfg.feriados || []).filter((d) => d >= hoje.slice(0, 4) + "-01-01").map((d) => <span key={d} style={{ background: C.fundo, borderRadius: 8, padding: "3px 8px", fontSize: 12 }}>{fmtD(d)} <button onClick={() => onSalvarConfig({ ...cfg, feriados: (cfg.feriados || []).filter((x) => x !== d) })} style={{ background: "transparent", border: "none", color: C.vermelho, padding: 0, fontSize: 12 }}>✕</button></span>)}
+      </div>
+    </div>
+  );
+}
 function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
   const [form, setForm] = useState(null);
   const escalaAtual = escalaDoPonto((config || {}).jornada);
@@ -25967,8 +26258,9 @@ function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
             {totalSemana > limiteLei && <div style={{ fontSize: 12, color: "#7A5C00", fontWeight: 700, marginTop: 3 }}>⚠️ Passa de {limiteLei / 60}h por semana: o que passar é hora extra.</div>}
           </div>
         )}
-        <button onClick={() => { salvar({ jornada: escala === "lei" ? { ...cfg.jornada, escala: "lei" } : { escala: "propria", ...minJ } }); setSalvo("Escala salva ✓"); }} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 14.5 }}>{salvo || "Salvar a escala"}</button>
+        <button onClick={() => { salvar({ jornada: escala === "lei" ? { ...cfg.jornada, escala: "lei" } : { escala: "propria", ...minJ, ...((cfg.jornada || {}).semNacionais ? { semNacionais: true } : {}) } }); setSalvo("Escala salva ✓"); }} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 14.5 }}>{salvo || "Salvar a escala"}</button>
       </div>
+      <FeriadosDoPonto cfg={cfg} onSalvarConfig={(c) => onSalvar && onSalvar(c)} estilo={card} />
 
       {/* ---- foto ---- */}
       <div style={card}>
@@ -38575,11 +38867,138 @@ function romaneioLido(r) {
 // campos gravados na carga quando ela volta
 function baixaDoRomaneio(v, quem) {
   return {
+    ...(v.fotoTicket ? { fotoTicket: v.fotoTicket } : {}),
     status: "descarregado", pesoDescarga: v.liquidoKg, dataBaixa: v.data || hojeISO(), quemBaixa: quem || "",
     pesoBrutoRom: v.brutoKg || null, umidadePct: v.umidadePct != null ? v.umidadePct : null, impurezaPct: v.impurezaPct != null ? v.impurezaPct : null, avariadosPct: v.avariadosPct != null ? v.avariadosPct : null,
     descUmidadeKg: v.descU || null, descImpurezaKg: v.descI || null, descOutrosKg: v.descO || null,
     deposito: v.deposito || null, romaneio: v.numero || null,
   };
+}
+// ---- por armazém e relação dos tickets (Daniel 29/12/2026) ----
+const armazemDaCarga = (c) => String((c && (c.armazem || c.deposito)) || "").trim() || "(sem armazém)";
+const pesoLiquidoCarga = (c) => num(c.pesoDescarga || c.pesoKg);
+const descontoCarga = (c) => num(c.descUmidadeKg) + num(c.descImpurezaKg) + num(c.descOutrosKg);
+const brutoCarga = (c) => num(c.pesoBrutoRom) || (num(c.pesoDescarga) ? num(c.pesoDescarga) + descontoCarga(c) : 0);
+// quanto foi para cada armazém, média de umidade/impureza (pesada pelo peso bruto) e o desconto
+function resumoPorArmazem(lista, cultura) {
+  const m = {};
+  for (const c of lista || []) {
+    if (!c || c.tipo !== "carga" || (cultura && c.cultura !== cultura)) continue;
+    const nome = armazemDaCarga(c), k = semAcento(nome);
+    const x = m[k] || (m[k] = { armazem: nome, cargas: 0, descarregadas: 0, naEstrada: 0, liquidoKg: 0, brutoKg: 0, descUKg: 0, descIKg: 0, descOKg: 0, tickets: 0, _u: 0, _uP: 0, _i: 0, _iP: 0 });
+    x.cargas++;
+    if (c.status !== "descarregado") { x.naEstrada++; continue; }
+    x.descarregadas++;
+    const bruto = brutoCarga(c);
+    x.liquidoKg += pesoLiquidoCarga(c); x.brutoKg += bruto;
+    x.descUKg += num(c.descUmidadeKg); x.descIKg += num(c.descImpurezaKg); x.descOKg += num(c.descOutrosKg);
+    if (c.romaneio || c.fotoTicket) x.tickets++;
+    if (c.umidadePct != null && bruto > 0) { x._u += num(c.umidadePct) * bruto; x._uP += bruto; }
+    if (c.impurezaPct != null && bruto > 0) { x._i += num(c.impurezaPct) * bruto; x._iP += bruto; }
+  }
+  return Object.values(m).map(({ _u, _uP, _i, _iP, ...x }) => {
+    const desc = x.descUKg + x.descIKg + x.descOKg;
+    return { ...x, umidadeMedia: _uP ? _u / _uP : null, impurezaMedia: _iP ? _i / _iP : null, descTotalKg: desc, descPct: x.brutoKg > 0 ? (desc / x.brutoKg) * 100 : null };
+  }).sort((a, b) => b.liquidoKg - a.liquidoKg || a.armazem.localeCompare(b.armazem, "pt"));
+}
+// cargas do período (pela data da baixa; na estrada, pela saída), do armazém escolhido
+function relacaoTickets(lista, op) {
+  const o = op || {};
+  return (lista || []).filter((c) => {
+    if (!c || c.tipo !== "carga" || (o.cultura && c.cultura !== o.cultura)) return false;
+    const d = String(c.dataBaixa || c.data || "");
+    if (o.de && d < o.de) return false;
+    if (o.ate && d > o.ate) return false;
+    if (o.armazem && semAcento(armazemDaCarga(c)) !== semAcento(o.armazem)) return false;
+    return true;
+  }).sort((a, b) => `${a.dataBaixa || a.data || ""} ${a.hora || ""}`.localeCompare(`${b.dataBaixa || b.data || ""} ${b.hora || ""}`));
+}
+// linhas da planilha da relação (cabeçalho + uma linha por carga)
+function planilhaTickets(cargas, nomeTalhao, kgUnid) {
+  const kg = kgUnid || 60;
+  const cab = ["Saída", "Hora", "Baixa", "Nº do ticket", "Placa", "Motorista", "Cultura", "Talhão", "Armazém", "Peso bruto (kg)", "Umidade %", "Impureza %", "Desc. umidade (kg)", "Desc. impureza (kg)", "Outros desc. (kg)", "Líquido (kg)", `Líquido (${kg === 15 ? "@" : "sc"})`, "Liberado por", "Baixa por", "Situação", "Foto do ticket"];
+  const r1 = (v) => (v == null || v === "" ? "" : Math.round(num(v) * 10) / 10);
+  return [cab, ...(cargas || []).map((c) => [c.data ? fmtD(c.data) : "", c.hora || "", c.dataBaixa ? fmtD(c.dataBaixa) : "", c.romaneio || "", c.caminhao || "", c.motorista || "", c.cultura || "",
+    nomeTalhao ? nomeTalhao(c.talhaoId) : c.talhaoId || "", armazemDaCarga(c), brutoCarga(c) || "", c.umidadePct != null ? r1(c.umidadePct) : "", c.impurezaPct != null ? r1(c.impurezaPct) : "",
+    num(c.descUmidadeKg) || "", num(c.descImpurezaKg) || "", num(c.descOutrosKg) || "", c.status === "descarregado" ? pesoLiquidoCarga(c) || "" : "",
+    c.status === "descarregado" && pesoLiquidoCarga(c) ? Math.round((pesoLiquidoCarga(c) / kg) * 100) / 100 : "", c.quem || "", c.quemBaixa || "", c.status === "descarregado" ? "descarregado" : "na estrada", c.fotoTicket ? "sim" : ""])];
+}
+// foto (data: ou "foto:ID") → data URL, para o PDF
+async function fotoParaPdf(src) {
+  if (!src) return null;
+  if (ehDataFoto(src)) return src;
+  if (!ehRefFoto(src)) return null;
+  const id = src.slice(5);
+  if (FOTOS_MEM.has(id)) return FOTOS_MEM.get(id);
+  let d = null;
+  try { d = await idbGet("foto:" + id); } catch (e) {}
+  if (!d && window.NuvemDados && NuvemDados.lerFoto && FOTOS_FAZENDA.id) { try { d = await NuvemDados.lerFoto(FOTOS_FAZENDA.id, id); } catch (e) {} }
+  if (d) FOTOS_MEM.set(id, d);
+  return d;
+}
+// PDF A4 deitado: resumo por armazém + relação; com fotos, depois 2 tickets por página
+async function pdfRelacaoTickets(fazenda, op) {
+  await garantirGeradorPdf(true);
+  if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("o gerador de PDF não carregou — atualize o app");
+  const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
+  const W = 297, M = 10, kg = op.kg || 60, sig = kg === 15 ? "@" : "sc";
+  const n1 = (v, d) => (v == null ? "" : Number(v).toLocaleString("pt-BR", { maximumFractionDigits: d == null ? 1 : d }));
+  let y = 14;
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(15); pdf.setTextColor(23, 51, 95);
+  pdf.text(op.titulo || "Relação dos tickets", M, y); y += 6;
+  pdf.setFont("helvetica", "normal"); pdf.setFontSize(9.5); pdf.setTextColor(91, 102, 117);
+  pdf.text(op.sub || "", M, y); y += 7;
+  // resumo por armazém
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(10); pdf.setTextColor(23, 51, 95);
+  const colA = [["Armazém", 70], ["Cargas", 18], ["Líquido " + sig, 26], ["Líquido kg", 26], ["Umid. média", 22], ["Imp. média", 22], ["Desconto kg", 26], ["Desc. %", 18], ["Na estrada", 20]];
+  let x = M; for (const [h, w] of colA) { pdf.text(h, x, y); x += w; } y += 2; pdf.setDrawColor(200); pdf.line(M, y, W - M, y); y += 4.5;
+  pdf.setFont("helvetica", "normal"); pdf.setTextColor(14, 34, 66);
+  for (const a of op.resumo || []) {
+    x = M;
+    const vals = [a.armazem, String(a.descarregadas), n1(a.liquidoKg / kg), n1(a.liquidoKg, 0), a.umidadeMedia != null ? n1(a.umidadeMedia) + "%" : "", a.impurezaMedia != null ? n1(a.impurezaMedia) + "%" : "", n1(a.descTotalKg, 0), a.descPct != null ? n1(a.descPct) + "%" : "", a.naEstrada ? String(a.naEstrada) : ""];
+    vals.forEach((v, i) => { pdf.text(pdf.splitTextToSize(String(v), colA[i][1] - 2)[0] || "", x, y); x += colA[i][1]; });
+    y += 5;
+  }
+  y += 4;
+  // relação
+  const cols = [["Saída", 17], ["Baixa", 17], ["Ticket", 20], ["Placa", 19], ["Talhão", 22], ["Armazém", 36], ["Bruto kg", 19], ["Umid.", 13], ["Imp.", 12], ["Desc. kg", 17], ["Líquido kg", 20], [sig, 15], ["Liberou", 26], ["Baixa por", 24]];
+  const cabecalho = () => { pdf.setFont("helvetica", "bold"); pdf.setFontSize(8.5); pdf.setTextColor(255, 255, 255); pdf.setFillColor(23, 51, 95); pdf.rect(M, y - 4, W - 2 * M, 6, "F"); let xx = M + 1; for (const [h, w] of cols) { pdf.text(h, xx, y); xx += w; } y += 5; pdf.setFont("helvetica", "normal"); pdf.setTextColor(14, 34, 66); };
+  cabecalho();
+  let tot = { bruto: 0, desc: 0, liq: 0 };
+  (op.cargas || []).forEach((c, i) => {
+    if (y > 195) { pdf.addPage(); y = 14; cabecalho(); }
+    if (i % 2) { pdf.setFillColor(243, 245, 241); pdf.rect(M, y - 3.6, W - 2 * M, 5, "F"); }
+    const desc = c.status === "descarregado";
+    const vals = [c.data ? fmtD(c.data).slice(0, 5) + (c.hora ? " " + c.hora : "") : "", c.dataBaixa ? fmtD(c.dataBaixa).slice(0, 5) : desc ? "" : "na estrada", c.romaneio || (c.fotoTicket ? "(foto)" : ""), c.caminhao || "", op.nomeT ? op.nomeT(c.talhaoId) : "", armazemDaCarga(c),
+      desc ? n1(brutoCarga(c), 0) : "", c.umidadePct != null ? n1(c.umidadePct) + "%" : "", c.impurezaPct != null ? n1(c.impurezaPct) + "%" : "", descontoCarga(c) ? n1(descontoCarga(c), 0) : "", desc ? n1(pesoLiquidoCarga(c), 0) : "", desc ? n1(pesoLiquidoCarga(c) / kg) : "", c.quem || "", c.quemBaixa || ""];
+    let xx = M + 1; vals.forEach((v, j) => { pdf.setFontSize(8); pdf.text(pdf.splitTextToSize(String(v), cols[j][1] - 1.5)[0] || "", xx, y); xx += cols[j][1]; });
+    if (desc) { tot.bruto += brutoCarga(c); tot.desc += descontoCarga(c); tot.liq += pesoLiquidoCarga(c); }
+    y += 5;
+  });
+  if (y > 195) { pdf.addPage(); y = 14; }
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(9.5);
+  pdf.text(`Total: ${(op.cargas || []).length} carga(s) · bruto ${n1(tot.bruto, 0)} kg · desconto ${n1(tot.desc, 0)} kg · líquido ${n1(tot.liq, 0)} kg (${n1(tot.liq / kg)} ${sig})`, M, y + 3);
+  // fotos dos tickets: 2 por página, lado a lado
+  if (op.comFotos) {
+    const comFoto = (op.cargas || []).filter((c) => c.fotoTicket);
+    for (let i = 0; i < comFoto.length; i++) {
+      const c = comFoto[i];
+      if (i % 2 === 0) pdf.addPage();
+      const x0 = i % 2 === 0 ? M : W / 2 + 3, larg = W / 2 - M - 3;
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(10); pdf.setTextColor(23, 51, 95);
+      pdf.text(pdf.splitTextToSize(`${c.romaneio ? "Ticket " + c.romaneio + " · " : ""}${c.caminhao || ""} · ${armazemDaCarga(c)}`, larg)[0], x0, 12);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(8.5); pdf.setTextColor(91, 102, 117);
+      pdf.text(pdf.splitTextToSize(`baixa ${c.dataBaixa ? fmtD(c.dataBaixa) : "?"}${c.quemBaixa ? " por " + c.quemBaixa : ""} · líquido ${n1(pesoLiquidoCarga(c), 0)} kg${op.nomeT ? " · talhão " + op.nomeT(c.talhaoId) : ""}`, larg)[0], x0, 17);
+      const d = await fotoParaPdf(c.fotoTicket);
+      if (d) {
+        const t = await tamImagem(d);
+        const hMax = 180, wMax = larg; let w = wMax, h = t && t.w ? (t.h / t.w) * w : hMax;
+        if (h > hMax) { h = hMax; w = t && t.h ? (t.w / t.h) * h : wMax; }
+        try { pdf.addImage(d, "JPEG", x0, 21, w, h); } catch (e) { pdf.text("(não consegui pôr a foto)", x0, 30); }
+      } else pdf.text("(foto não encontrada neste aparelho — abra com internet)", x0, 30);
+    }
+  }
+  return pdf.output("blob");
 }
 async function lerTicketArmazem(f) {
   let corpo;
@@ -38597,6 +39016,7 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
   const uid = ((window.Nuvem && Nuvem.usuarioAtual && Nuvem.usuarioAtual()) || {}).uid || "";
   const talhoes = fazenda.talhoes || [];
   const ult = ultimaCargaDo(lista, m);
+  const [fotoTicket, setFotoTicket] = useState(null);   // foto do ticket na baixa (guardada com a carga)
   const culturas = [...new Set([...talhoes.map((t) => t.cultura).filter(Boolean), "Soja", "Milho"])];
   const armazens = (fazenda.armazens || []).filter((a) => a && a.nome);
   const [cultura, setCultura] = useState((ult && ult.cultura) || culturas[0]);
@@ -38680,13 +39100,15 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
   const carga = naEstrada.find((c) => c.id === cargaId);
   const gravarBaixa = (v) => {
     if (!carga || !(num(v.liquidoKg) > 0)) return;
-    onSalvar(lista.map((c) => (c.id === carga.id ? { ...c, ...baixaDoRomaneio(v, quem), uidBaixa: uid } : c)));
+    onSalvar(lista.map((c) => (c.id === carga.id ? { ...c, ...baixaDoRomaneio({ ...v, fotoTicket: fotoTicket || v.fotoTicket }, quem), uidBaixa: uid } : c)));
     const sc = num(v.liquidoKg) / 60;
     setFeito(`✓ Baixa dada: ${carga.caminhao} descarregou ${fmtN(num(v.liquidoKg))} kg líquidos (${fmtN(sc)} sc) em ${v.deposito || carga.armazem || "armazém"}.`);
   };
   const ler = async (e) => {
     const f = (e.target.files || [])[0]; e.target.value = ""; if (!f) return;
     setErro(""); setLido(null); setLendo(true);
+    // a foto fica guardada junto da carga (leve: ~80 KB), para conferir depois e imprimir a relação
+    if (/^image\//.test(f.type || "")) { try { setFotoTicket(await comprimirFoto(f, 1000, 0.5)); } catch (err) {} }
     try {
       const v = await lerTicketArmazem(f);
       if (!(v.liquidoKg > 0)) throw new Error("não achei o peso líquido no ticket — tire a foto mais de perto, com o papel inteiro e sem sombra");
@@ -38710,6 +39132,7 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
             <input type="file" accept="image/*,application/pdf" capture="environment" onChange={ler} disabled={lendo} style={{ display: "none" }} />
           </label>
           {erro && <div style={{ color: C.vermelho, fontWeight: 800, fontSize: 13, marginTop: 6 }}>⚠️ {erro}</div>}
+          {fotoTicket && <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12.5, color: C.verdeEscuro, fontWeight: 800 }}><img src={fotoTicket} alt="ticket" style={{ width: 54, height: 54, objectFit: "cover", borderRadius: 8 }} />📷 A foto do ticket fica guardada com a carga</div>}
           {lido && (
             <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12, marginTop: 8, fontSize: 13.5, color: C.navyEscuro, lineHeight: 1.6 }}>
               <div style={{ fontWeight: 900, color: C.navy }}>O que eu li no ticket{lido.numero ? ` nº ${lido.numero}` : ""}{lido.deposito ? ` · ${lido.deposito}` : ""}</div>
@@ -38723,6 +39146,108 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
           <input inputMode="decimal" value={liquido} onChange={(e) => setLiquido(e.target.value)} placeholder="Peso líquido do ticket" style={{ fontSize: 20, fontWeight: 900 }} />
           <button disabled={!carga || !(num(liquido) > 0)} onClick={() => gravarBaixa({ ...(lido || { data: hojeISO() }), liquidoKg: num(liquido) })} style={{ width: "100%", marginTop: 12, padding: 16, background: carga && num(liquido) > 0 ? C.verde : C.borda, color: "#fff", border: "none", borderRadius: 14, fontWeight: 900, fontSize: 18 }}>✓ Dar baixa</button>
         </>
+      )}
+    </div>
+  );
+}
+
+function FotoDoTicket({ carga: c, onFechar }) {
+  return (
+    <Modal onFechar={onFechar} titulo={`📄 Ticket${c.romaneio ? " nº " + c.romaneio : ""} · ${c.caminhao || ""}`}>
+      <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 6 }}>{armazemDaCarga(c)} · baixa {c.dataBaixa ? fmtD(c.dataBaixa) : "?"}{c.quemBaixa ? ` por ${c.quemBaixa}` : ""} · líquido {fmtN(pesoLiquidoCarga(c))} kg</div>
+      <FotoNuvem src={c.fotoTicket} alt="ticket do armazém" style={{ width: "100%", height: "auto", borderRadius: 10, display: "block" }} />
+    </Modal>
+  );
+}
+// 🏭 por armazém + relação dos tickets: conferir, imprimir (PDF, com ou sem as fotos) e planilha
+function ArmazensETickets({ fazenda, lista, cultura, U }) {
+  const hoje = hojeISO();
+  const [periodo, setPeriodo] = useState("safra");     // safra | mes | 7 | datas
+  const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+  const [ate, setAte] = useState(hoje);
+  const [armazem, setArmazem] = useState("");
+  const [gerando, setGerando] = useState("");
+  const [erro, setErro] = useState("");
+  const [fotoVer, setFotoVer] = useState(null);
+  const sete = (() => { const x = new Date(hoje + "T12:00:00"); x.setDate(x.getDate() - 6); return diaLocal(x); })();
+  const faixa = periodo === "mes" ? [hoje.slice(0, 8) + "01", hoje] : periodo === "7" ? [sete, hoje] : periodo === "datas" ? [de, ate] : ["", ""];
+  const doPeriodo = relacaoTickets(lista, { cultura, de: faixa[0], ate: faixa[1] });
+  const resumo = resumoPorArmazem(doPeriodo, cultura);
+  const cargas = armazem ? doPeriodo.filter((c) => semAcento(armazemDaCarga(c)) === semAcento(armazem)) : doPeriodo;
+  const resumoVer = armazem ? resumo.filter((a) => semAcento(a.armazem) === semAcento(armazem)) : resumo;
+  const nomeT = (id) => ((fazenda.talhoes || []).find((t) => t.id === id) || {}).nome || "";
+  const comFoto = cargas.filter((c) => c.fotoTicket).length;
+  const textoPeriodo = periodo === "safra" ? `safra ${safraAtualDe(fazenda)}` : `${fmtD(faixa[0])} a ${fmtD(faixa[1])}`;
+  const titulo = `Relação dos tickets · ${fazenda.nome}`;
+  const sub = `${cultura} · ${textoPeriodo}${armazem ? " · " + armazem : " · todos os armazéns"} · ${cargas.length} carga(s)`;
+  async function pdf(comFotos, imprimir) {
+    setGerando(comFotos ? "fotos" : imprimir ? "imprimir" : "enviar"); setErro("");
+    try { const b = await pdfRelacaoTickets(fazenda, { titulo, sub, resumo: resumoVer, cargas, nomeT, kg: U.kg, comFotos }); await entregarPdf(b, `tickets-${fazenda.nome}-${cultura}`, imprimir); }
+    catch (e) { setErro((e && e.message) || "não consegui montar o PDF"); }
+    setGerando("");
+  }
+  const chip = (on) => ({ padding: "6px 10px", borderRadius: 10, fontSize: 12.5, fontWeight: 800, background: on ? C.navy : "#fff", color: on ? "#fff" : C.navy, border: `1.5px solid ${on ? C.navy : C.borda}` });
+  const td = { padding: "5px 4px", borderBottom: `1px solid ${C.fundo}`, fontSize: 11.5, textAlign: "center", whiteSpace: "nowrap" };
+  return (
+    <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12, marginBottom: 12 }}>
+      {fotoVer && <FotoDoTicket carga={fotoVer} onFechar={() => setFotoVer(null)} />}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+        {[["safra", "Safra toda"], ["mes", "Este mês"], ["7", "Últimos 7 dias"], ["datas", "Escolher datas"]].map(([k, r]) => <button key={k} onClick={() => setPeriodo(k)} style={chip(periodo === k)}>{r}</button>)}
+      </div>
+      {periodo === "datas" && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
+          <input type="date" value={de} onChange={(e) => setDe(e.target.value)} style={{ flex: 1, marginTop: 0 }} /><span style={{ color: C.cinza, fontWeight: 700 }}>até</span>
+          <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
+        </div>
+      )}
+      {resumo.length > 1 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+          <button onClick={() => setArmazem("")} style={chip(!armazem)}>Todos os armazéns</button>
+          {resumo.map((a) => <button key={a.armazem} onClick={() => setArmazem(a.armazem)} style={chip(armazem === a.armazem)}>🏭 {a.armazem}</button>)}
+        </div>
+      )}
+      {resumoVer.map((a) => (
+        <div key={a.armazem} style={{ background: C.fundo, borderRadius: 10, padding: "8px 10px", marginBottom: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+            <b style={{ color: C.navy, fontSize: 14 }}>🏭 {a.armazem}</b>
+            <b style={{ color: C.verdeEscuro, fontSize: 16 }}>{fmtN(a.liquidoKg / U.kg)} {U.sigla}</b>
+          </div>
+          <div style={{ fontSize: 12, color: C.navyEscuro, marginTop: 2, lineHeight: 1.5 }}>
+            {a.descarregadas} carga{a.descarregadas === 1 ? "" : "s"} descarregada{a.descarregadas === 1 ? "" : "s"} · {fmtN(a.liquidoKg)} kg líquidos{a.naEstrada ? <span style={{ color: "#7A5C00", fontWeight: 800 }}> · {a.naEstrada} na estrada</span> : null}<br />
+            💧 umidade média <b>{a.umidadeMedia != null ? fmtN(a.umidadeMedia) + "%" : "—"}</b> · impureza média <b>{a.impurezaMedia != null ? fmtN(a.impurezaMedia) + "%" : "—"}</b><br />
+            📉 desconto <b style={{ color: C.vermelho }}>{fmtN(a.descTotalKg / U.kg)} {U.sigla}</b> ({fmtN(a.descTotalKg)} kg{a.descPct != null ? ` · ${fmtN(a.descPct)}% do bruto` : ""})
+          </div>
+        </div>
+      ))}
+      {resumo.length > 1 && !armazem && (() => { const comDesc = resumo.filter((a) => a.descPct != null && a.descarregadas > 0); if (comDesc.length < 2) return null; const pior = comDesc.slice().sort((x, y) => y.descPct - x.descPct)[0]; return <div style={{ fontSize: 12, color: "#8A4B4B", fontWeight: 700, margin: "2px 0 8px" }}>⚠️ Quem mais descontou: {pior.armazem} ({fmtN(pior.descPct)}% do peso bruto)</div>; })()}
+      <div className="nao-imprimir" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
+        <button disabled={!!gerando || !cargas.length} onClick={() => pdf(false, true)} style={{ flex: 1, minWidth: 130, padding: "10px 12px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13.5, opacity: gerando || !cargas.length ? 0.5 : 1 }}>{gerando === "imprimir" ? "⏳ Montando…" : "🖨️ Imprimir a relação"}</button>
+        <button disabled={!!gerando || !cargas.length} onClick={() => pdf(false, false)} style={{ flex: 1, minWidth: 130, padding: "10px 12px", background: "#25D366", color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, fontSize: 13.5, opacity: gerando || !cargas.length ? 0.5 : 1 }}>{gerando === "enviar" ? "⏳ Montando…" : "📄 PDF no WhatsApp"}</button>
+        <button disabled={!!gerando || !comFoto} onClick={() => pdf(true, false)} style={{ flex: 1, minWidth: 130, padding: "10px 12px", background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13.5, opacity: gerando || !comFoto ? 0.5 : 1 }}>{gerando === "fotos" ? "⏳ Juntando as fotos…" : `📷 PDF com as fotos (${comFoto})`}</button>
+        <BotaoPlanilha nome={`tickets-${fazenda.nome}-${cultura}`} rotulo="📊 Planilha (Excel)" estilo={{ flex: 1, minWidth: 130 }} gerar={() => [{ nome: "Tickets", linhas: planilhaTickets(cargas, nomeT, U.kg) }, { nome: "Por armazém", linhas: [["Armazém", "Cargas descarregadas", "Na estrada", `Líquido (${U.sigla})`, "Líquido (kg)", "Bruto (kg)", "Umidade média %", "Impureza média %", "Desconto (kg)", "Desconto % do bruto"], ...resumoVer.map((a) => [a.armazem, a.descarregadas, a.naEstrada, Math.round((a.liquidoKg / U.kg) * 100) / 100, a.liquidoKg, a.brutoKg, a.umidadeMedia != null ? Math.round(a.umidadeMedia * 10) / 10 : "", a.impurezaMedia != null ? Math.round(a.impurezaMedia * 10) / 10 : "", a.descTotalKg, a.descPct != null ? Math.round(a.descPct * 10) / 10 : ""])] }]} />
+      </div>
+      {erro && <div style={{ color: C.vermelho, fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>⚠️ {erro}</div>}
+      <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 6 }}>{sub}. A foto de cada ticket fica guardada leve (~80 KB) — não precisa guardar o papel para conferir.</div>
+      {cargas.length > 0 && (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr>{["Baixa", "Ticket", "Placa", "Talhão", U.sigla, "Umid.", "Imp.", ""].map((h, i) => <th key={i} style={{ ...td, background: C.navy, color: "#fff", fontWeight: 800 }}>{h}</th>)}</tr></thead>
+            <tbody>
+              {cargas.map((c) => (
+                <tr key={c.id}>
+                  <td style={td}>{c.status === "descarregado" ? fmtD(c.dataBaixa || c.data).slice(0, 5) : <span style={{ color: "#7A5C00", fontWeight: 800 }}>estrada</span>}</td>
+                  <td style={td}>{c.romaneio || ""}</td>
+                  <td style={td}>{c.caminhao || ""}</td>
+                  <td style={td}>{nomeT(c.talhaoId)}</td>
+                  <td style={{ ...td, fontWeight: 800, color: C.verdeEscuro }}>{c.status === "descarregado" ? fmtN(pesoLiquidoCarga(c) / U.kg) : ""}</td>
+                  <td style={td}>{c.umidadePct != null ? fmtN(c.umidadePct) : ""}</td>
+                  <td style={td}>{c.impurezaPct != null ? fmtN(c.impurezaPct) : ""}</td>
+                  <td style={td}>{c.fotoTicket ? <button onClick={() => setFotoVer(c)} style={{ background: "transparent", border: "none", fontSize: 16, padding: 0 }}>📷</button> : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -38766,6 +39291,8 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
   const [lancando, setLancando] = useState(null);    // {talhaoId, tipo}
   const [baixando, setBaixando] = useState(null);    // id da carga recebendo baixa
   const [verFrota, setVerFrota] = useState(false);
+  const [verTickets, setVerTickets] = useState(false);
+  const [fotoVer, setFotoVer] = useState(null);      // foto do ticket aberta
   const [trocandoCultura, setTrocandoCultura] = useState(false); // chips recolhidos = tela limpa
 
   // formulários
@@ -38951,7 +39478,10 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
         || (emTransito.length === 1 ? emTransito[0] : null);
       const liquido = num(r.pesoLiquidoKg);
       if (!(liquido > 0)) throw new Error("não achei o peso líquido no romaneio — tente uma foto mais de perto");
+      let fotoRom = null;
+      if (/^image\//.test(f.type || "")) { try { fotoRom = await comprimirFoto(f, 1000, 0.5); } catch (err) {} }
       setRomConfirma({
+        fotoTicket: fotoRom,
         cargaId: alvo ? alvo.id : null,
         talhaoId: alvo ? alvo.talhaoId : "",
         ...romaneioLido(r),
@@ -38983,6 +39513,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
 
   return (
     <div>
+      {fotoVer && <FotoDoTicket carga={fotoVer} onFechar={() => setFotoVer(null)} />}
       <div style={{ fontWeight: 900, fontSize: 18, color: C.navy, marginBottom: 2 }}>🌾 Colheita</div>
       <div style={{ fontSize: 13, color: C.cinza, marginBottom: 10 }}>Lance as cargas dos caminhões e os hectares colhidos — fechou o talhão, sai a média.</div>
 
@@ -39090,6 +39621,14 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
           </div>
         )}
       </div>
+
+      {/* por armazém e relação dos tickets */}
+      {lista.some((c) => c.tipo === "carga" && c.cultura === cultura) && (
+        <button onClick={() => setVerTickets(!verTickets)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left", marginBottom: 8 }}>
+          🏭 Por armazém e relação dos tickets {verTickets ? "▴" : "▾"}
+        </button>
+      )}
+      {verTickets && <ArmazensETickets fazenda={fazenda} lista={lista} cultura={cultura} U={U} />}
 
       {/* frota */}
       <button onClick={() => setVerFrota(!verFrota)} style={{ width: "100%", padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 14, textAlign: "left", marginBottom: 8 }}>
@@ -39261,6 +39800,7 @@ function SecaoColheita({ kml, podeApagar, fazenda, colheitas, lavoura, consultor
                           {num(l.descOutrosKg) > 0 ? ` · outros −${fmtN(num(l.descOutrosKg) / U.kg)} ${U.sigla}` : ""}
                         </div>
                       )}
+                      {l.fotoTicket && <button onClick={(e) => { e.stopPropagation(); setFotoVer(l); }} style={{ marginTop: 3, background: C.fundo, border: "none", borderRadius: 8, padding: "3px 8px", fontSize: 11.5, fontWeight: 800, color: C.navy }}>📷 ver o ticket{l.romaneio ? ` nº ${l.romaneio}` : ""}</button>}
                     </span>
                     <span style={{ flex: "none", display: "flex", gap: 6, alignItems: "center" }}>
                       {l.tipo === "carga" && l.status !== "descarregado" && (

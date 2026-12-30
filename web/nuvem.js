@@ -1092,6 +1092,17 @@ window.NuvemDados = (function () {
     ));
   }
 
+  // ponto de quem não vê o dos outros: só as batidas feitas pelo login dele (as regras só deixam essas)
+  function observarPontoMeu(fazendaId, filtroSafra, uid, cb) {
+    if (!uid) { cb([]); return () => {}; }
+    let q = col(fazendaId, "ponto").where("usuarioUid", "==", uid);
+    if (filtroSafra) q = q.where("safra", "==", filtroSafra);
+    return Nuvem.escutar("ponto", (chegou, falhou) => q.onSnapshot(
+      (snap) => { chegou(); cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); },
+      falhou
+    ));
+  }
+
   // Grava só o que mudou, comparando com o estado anterior
   async function gravarColecao(fazendaId, nome, safra, antes, depois) {
     const porId = {};
@@ -1577,5 +1588,5 @@ window.NuvemDados = (function () {
     return d.exists ? d.data() : null;
   }
 
-  return { registrarUso, lerUso, observarColecao, gravarColecao, criarFazendaModelo, observarRecomendacoes, gravarRecomendacoes, observarDoc, gravarDoc, lerDocServidor, mesclarDocJson, apagarFazendaInteira, baixarTudo, gravarFotos, lerFoto, gravarAnexoRH, lerAnexoRH, apagarAnexoRH };
+  return { registrarUso, lerUso, observarColecao, observarPontoMeu, gravarColecao, criarFazendaModelo, observarRecomendacoes, gravarRecomendacoes, observarDoc, gravarDoc, lerDocServidor, mesclarDocJson, apagarFazendaInteira, baixarTudo, gravarFotos, lerFoto, gravarAnexoRH, lerAnexoRH, apagarAnexoRH };
 })();
