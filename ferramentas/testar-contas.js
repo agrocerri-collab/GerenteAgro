@@ -2486,12 +2486,12 @@ const testesAssincronos = [];
   teste("indicação: mês liberado que venceu sem pagamento não é venda", () => f([T("m", "indicacao", "Ana Reis")], [{ email: "m@x", plano: "mensal", validaAte: { toDate: () => new Date(2026, 0, 1) } }], {})[0].aPagar === 0);
   const g = f([T("a", "indicacao", "José Lima", { formaPagamento: "Pix" }), T("b", "consultor", " jose  LIMA"), T("c", "indicacao", "José Lima"), T("d", "whatsapp", "nada")], ls, {});
   teste("indicação: mesmo nome com e sem acento é a mesma pessoa; quem não foi indicado fica fora", () => g.length === 1 && g[0].clientes.length === 3);
-  teste("indicação: 5% de 1.500 no Pix e de 1.799,88 no cartão; em teste não conta", () => g[0].clientes[0].comissao === 75 && g[0].clientes[1].comissao === 89.99 && g[0].clientes[2].comissao === 0 && Math.abs(g[0].aPagar - 164.99) < 0.001);
+  teste("indicação: 5% de 2.990 no Pix e de 3.588 no cartão; em teste não conta", () => g[0].clientes[0].comissao === 149.5 && g[0].clientes[1].comissao === 179.4 && g[0].clientes[2].comissao === 0 && Math.abs(g[0].aPagar - 328.9) < 0.001);
   const h = f([T("a", "indicacao", "José Lima"), T("d", "whatsapp", "")], [...ls, { email: "d@x", plano: "anual" }], { a: { pagoEm: "2026-12-27", valor: 1000 }, d: { quem: "Ana Reis" } });
-  teste("indicação: comissão paga sai do a pagar; valor e nome corrigidos pelo dono valem", () => h.find((x) => x.quem === "José Lima").pago === 50 && h.find((x) => x.quem === "José Lima").aPagar === 0 && h.find((x) => x.quem === "Ana Reis").aPagar === 75);
+  teste("indicação: comissão paga sai do a pagar; valor e nome corrigidos pelo dono valem", () => h.find((x) => x.quem === "José Lima").pago === 50 && h.find((x) => x.quem === "José Lima").aPagar === 0 && h.find((x) => x.quem === "Ana Reis").aPagar === 149.5);
   const o = C.origemDoCadastro;
   teste("cadastro: origem é obrigatória; pessoa pede nome e sobrenome; outro lugar pede o nome", () => !!o("", "").erro && !!o("pessoa", "Paulo").erro && !!o("outro", " ").erro && o("instagram", "").ondeConheceu === "instagram");
-  teste("cadastro: consultor escolhido na lista entra na comissão; Facebook não", () => { const x = o("consultor:Lucas Carvalho", ""); const r = f([T("a", x.ondeConheceu, x.ondeDetalhe, { formaPagamento: "Pix" }), T("d", "facebook", "")], ls, {}); return r.length === 1 && r[0].quem === "Lucas Carvalho" && r[0].aPagar === 75; });
+  teste("cadastro: consultor escolhido na lista entra na comissão; Facebook não", () => { const x = o("consultor:Lucas Carvalho", ""); const r = f([T("a", x.ondeConheceu, x.ondeDetalhe, { formaPagamento: "Pix" }), T("d", "facebook", "")], ls, {}); return r.length === 1 && r[0].quem === "Lucas Carvalho" && r[0].aPagar === 149.5; });
   teste("indicação: nome apagado pelo dono tira da lista", () => f([T("a", "indicacao", "José Lima")], ls, { a: { quem: "" } }).length === 0);
 }
 

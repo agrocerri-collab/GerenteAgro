@@ -88,8 +88,9 @@ simulações da consultoria, Acessos das fazendas (quem entra em cada fazenda, o
 vê), Acessos da consultoria, Financeiro do dono.
 
 VERSÃO DE VENDA (GerenteAgro): pré-cadastro com 7 dias grátis e uma fazenda modelo para conhecer
-o app; titular R$ 149,99/mês no cartão (até 12x) ou R$ 1.500/ano no Pix, com 3 acessos (dono
-+ 2 pessoas); acesso adicional R$ 100/mês ou R$ 800/ano; Licenças e Minhas assinaturas no menu.
+o app; plano anual com 3 acessos (dono + 2 pessoas): 12x de R$ 299,00 no cartão (total R$ 3.588)
+ou R$ 2.990 à vista no Pix (economia de R$ 598); acesso adicional R$ 80/mês; acesso de campo (só
+ponto e máquina pelo QR) é grátis e fica fora da conta; Licenças e Minhas assinaturas no menu.
 
 REGRAS DE OURO: execuções e chuvas nunca se apagam sozinhas (são acréscimos); cadastros valem
 a última edição; dinheiro só aparece para quem tem permissão; se estiver sem sinal, o app

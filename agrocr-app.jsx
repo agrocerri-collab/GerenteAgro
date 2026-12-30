@@ -33,12 +33,13 @@ const MARCA_VENDA = false;
 // preços da versão de venda: por acesso = por e-mail. O primeiro cadastro
 // (o titular/administrador da conta) paga o preço cheio; cada usuário a
 // mais que ele criar tem preço menor.
-const PRECO_MENSAL = "R$ 149,99";
-const PRECO_ANUAL = "R$ 1.500,00";   // Pix, boleto ou à vista
-// preço de lançamento: promocional, vai subir — o aviso aparece junto dos preços
-const PRECO_LANCAMENTO = "🏷️ Preço de lançamento — promocional, vai subir";
-const PRECO_ADICIONAL_MENSAL = "R$ 100,00";
-const PRECO_ADICIONAL_ANUAL = "R$ 800,00";
+const PRECO_MENSAL = "R$ 299,00";     // 12x no cartão (total R$ 3.588,00)
+const PRECO_ANUAL = "R$ 2.990,00";   // à vista no Pix (economia de R$ 598,00)
+// aviso junto dos preços (vazio = não mostra; o lançamento acabou em 30/12/2026)
+const PRECO_LANCAMENTO = "";
+const PRECO_ADICIONAL_MENSAL = "R$ 80,00";
+// acesso adicional à vista = 12 × mensal, sem desconto (o Daniel só definiu o mensal); os textos mostram só o mensal
+const PRECO_ADICIONAL_ANUAL = "R$ 960,00";
 // acessos extras que já vêm no plano do titular (dono + 2 = 3 acessos); a trava de verdade é nas regras da nuvem
 const ACESSOS_INCLUSOS = 2;
 // Titular pagou/renovou: quais acessos extras são os inclusos no plano dele. As vagas ainda livres ficam com os
@@ -2547,10 +2548,10 @@ export default function App() {
                     <div style={{ flex: 1, background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, padding: "10px 8px" }}>
                       <div style={{ fontSize: 11, fontWeight: 800, color: C.navy }}>⚡ PIX / BOLETO À VISTA</div>
                       <div style={{ fontSize: 18, fontWeight: 900, color: C.navy }}>{titular ? PRECO_ANUAL : PRECO_ADICIONAL_ANUAL}</div>
-                      <div style={{ fontSize: 11, color: C.cinza }}>o ano inteiro · desconto de {titular ? DESCONTO_PIX : DESCONTO_PIX_ADICIONAL}{titular ? "" : " (acesso adicional)"}</div>
+                      <div style={{ fontSize: 11, color: C.cinza }}>o ano inteiro{titular ? " · economia de " + DESCONTO_PIX : " (acesso adicional)"}</div>
                     </div>
                   </div>
-                  <div style={{ fontSize: 11.5, color: "#B08800", fontWeight: 800, marginTop: 6 }}>{PRECO_LANCAMENTO}</div>
+                  {PRECO_LANCAMENTO && <div style={{ fontSize: 11.5, color: "#B08800", fontWeight: 800, marginTop: 6 }}>{PRECO_LANCAMENTO}</div>}
                   </>
                 );
               })()}
@@ -2574,14 +2575,14 @@ export default function App() {
                     )}
                     {la && (
                       <a href={la} target="_blank" rel="noreferrer" style={{ display: "block", marginTop: 8, padding: 13, background: C.navy, color: "#fff", borderRadius: 10, fontWeight: 800, textDecoration: "none" }}>
-                        ⚡ Pagar no Pix ou boleto à vista — {titular ? PRECO_ANUAL : PRECO_ADICIONAL_ANUAL} (desconto de {titular ? DESCONTO_PIX : DESCONTO_PIX_ADICIONAL})
+                        ⚡ Pagar no Pix ou boleto à vista — {titular ? PRECO_ANUAL : PRECO_ADICIONAL_ANUAL} {titular ? `(economia de ${DESCONTO_PIX})` : ""}
                       </a>
                     )}
                     {pagamento && pagamento.chavePix && (
                       <button onClick={() => { const v = titular ? PRECO_ANUAL : PRECO_ADICIONAL_ANUAL; try { navigator.clipboard.writeText(pagamento.chavePix); alert("Chave Pix copiada! Valor à vista: " + v + "."); } catch (e) { alert("Chave Pix: " + pagamento.chavePix + " · valor à vista: " + v); } }}
                         style={{ width: "100%", marginTop: 8, padding: 11, background: "#fff", color: C.navy, border: `1.5px solid ${C.navy}`, borderRadius: 10, fontWeight: 800, fontSize: 13 }}>
                         ⚡ {titular ? "Titular" : "Acesso extra"} no Pix à vista — <span style={{ fontSize: 16, fontWeight: 900 }}>{titular ? PRECO_ANUAL : PRECO_ADICIONAL_ANUAL}</span>
-                        <div style={{ fontSize: 11, fontWeight: 600, color: C.cinza, marginTop: 2 }}>toque para copiar a chave: {pagamento.chavePix} · desconto de {titular ? DESCONTO_PIX : DESCONTO_PIX_ADICIONAL}</div>
+                        <div style={{ fontSize: 11, fontWeight: 600, color: C.cinza, marginTop: 2 }}>toque para copiar a chave: {pagamento.chavePix} {titular ? " · economia de " + DESCONTO_PIX : ""}</div>
                       </button>
                     )}
                     <div style={{ fontSize: 11, color: C.cinza, marginTop: 6 }}>
@@ -3032,7 +3033,7 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
               );
             })}
           </div>
-          <div style={{ fontSize: 11.5, color: "#B08800", fontWeight: 800, marginTop: 6 }}>{PRECO_LANCAMENTO}</div>
+          {PRECO_LANCAMENTO && <div style={{ fontSize: 11.5, color: "#B08800", fontWeight: 800, marginTop: 6 }}>{PRECO_LANCAMENTO}</div>}
           <div style={{ background: C.verdeBg, border: `1.5px solid ${C.verde}`, borderRadius: 10, padding: "8px 10px", marginTop: 10, fontSize: 13, color: C.verdeEscuro, fontWeight: 700 }}>
             🎁 Você começa com <b>7 dias grátis</b>. A cobrança chega no fim do
             teste — não pagou, o acesso cancela sozinho, sem multa.
@@ -3040,8 +3041,8 @@ function TelaPerfil({ fazendas, grupos, equipe, onSalvarEquipe, onEntrar }) {
           <div style={{ fontSize: 12, color: C.cinza, marginTop: 8 }}>
             O seu e-mail é o primeiro acesso e vem como <b>administrador</b>. O seu plano
             já vem com <b>3 acessos</b>: você e mais 2 pessoas da equipe (gerente,
-            operador). Depois desses, cada e-mail a
-            mais custa {PRECO_ADICIONAL_MENSAL}/mês no cartão (até 12x) ou {PRECO_ADICIONAL_ANUAL}/ano à vista no Pix.
+            operador). Cada acesso adicional custa {PRECO_ADICIONAL_MENSAL} por mês. Quem usa só as
+            funções gratuitas de campo (bater o ponto e pegar ou devolver máquina pelo QR Code) fica fora dessa conta.
           </div>
           <div style={{ fontSize: 12, color: C.cinza, marginTop: 6 }}>
             CPF e endereço servem para emitir a cobrança depois, quando você escolher o plano dentro do aplicativo.
@@ -5605,8 +5606,8 @@ function SecaoMinhasAssinaturas({ usuario }) {
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 14, marginTop: 8 }}>
       <div style={{ fontSize: 12, color: C.cinza, marginBottom: 6 }}>
         O seu acesso (titular) custa {PRECO_MENSAL}/mês no cartão (até 12x) ou {PRECO_ANUAL}/ano à vista no Pix
-        e já vem com <b>3 acessos</b>: você e mais 2 pessoas. Do terceiro acesso extra em diante, cada um custa
-        {" "}{PRECO_ADICIONAL_MENSAL}/mês ou {PRECO_ADICIONAL_ANUAL}/ano.
+        e já vem com <b>3 acessos</b>: você e mais 2 pessoas. Cada acesso adicional custa {PRECO_ADICIONAL_MENSAL} por mês;
+        quem usa só as funções gratuitas de campo fica fora dessa conta.
       </div>
       {pessoas === null && <div style={{ fontSize: 12, color: C.cinza }}>Carregando…</div>}
       {pessoas !== null && lista.length === 0 && <div style={{ fontSize: 12, color: C.cinza }}>Nenhum acesso com e-mail ainda.</div>}
@@ -5649,13 +5650,13 @@ function SecaoMinhasAssinaturas({ usuario }) {
             {(p.linkMensal || p.linkAnual) && (
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                 {p.linkMensal && <a href={p.linkMensal} target="_blank" rel="noreferrer" style={botao}>💳 Titular no cartão<br />12x de {PRECO_MENSAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>plano anual · total {TOTAL_CARTAO}</span></a>}
-                {p.linkAnual && <a href={p.linkAnual} target="_blank" rel="noreferrer" style={botao}>⚡ Titular no Pix à vista<br />{PRECO_ANUAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>desconto de {DESCONTO_PIX}</span></a>}
+                {p.linkAnual && <a href={p.linkAnual} target="_blank" rel="noreferrer" style={botao}>⚡ Titular no Pix à vista<br />{PRECO_ANUAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>economia de {DESCONTO_PIX}</span></a>}
               </div>
             )}
             {(p.linkAdicionalMensal || p.linkAdicionalAnual) && (
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                 {p.linkAdicionalMensal && <a href={p.linkAdicionalMensal} target="_blank" rel="noreferrer" style={botao2}>💳 Acesso extra no cartão<br />12x de {PRECO_ADICIONAL_MENSAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>plano anual · total {TOTAL_CARTAO_ADICIONAL}</span></a>}
-                {p.linkAdicionalAnual && <a href={p.linkAdicionalAnual} target="_blank" rel="noreferrer" style={botao2}>⚡ Acesso extra no Pix à vista<br />{PRECO_ADICIONAL_ANUAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>desconto de {DESCONTO_PIX_ADICIONAL}</span></a>}
+                {p.linkAdicionalAnual && <a href={p.linkAdicionalAnual} target="_blank" rel="noreferrer" style={botao2}>⚡ Acesso extra no Pix à vista<br />{PRECO_ADICIONAL_ANUAL}<br /><span style={{ fontWeight: 600, opacity: 0.9 }}>o ano inteiro</span></a>}
               </div>
             )}
             {p.chavePix && (() => {
@@ -6724,7 +6725,7 @@ function EquipeConsultoria({ usuario, fazendas }) {
             <div style={{ fontSize: 12, color: C.navyEscuro, background: "#FFF7E0", border: "1.5px solid #E4C860", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
               💡 Os <b>2 primeiros acessos extras já estão inclusos</b> no plano do titular: entram na hora e vencem junto
               com a sua assinatura. Do terceiro em diante, cada e-mail novo é <b>um acesso adicional</b>
-              ({PRECO_ADICIONAL_MENSAL}/mês no cartão ou {PRECO_ADICIONAL_ANUAL}/ano no Pix) — ele fica
+              ({PRECO_ADICIONAL_MENSAL} por mês) — ele fica
               "aguardando liberação" até o GerenteAgro liberar.
               Durante o seu teste grátis, os <b>2 primeiros acessos</b> que você criar
               também entram de graça e vencem junto com o seu teste.
@@ -10506,7 +10507,7 @@ function AcessosDaFazenda({ fazenda, fazendas, grupos, registrar }) {
             <div style={{ fontSize: 12, color: C.navyEscuro, background: "#FFF7E0", border: "1.5px solid #E4C860", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>
               💡 Os <b>2 primeiros acessos extras já estão inclusos</b> no plano do titular: entram na hora e vencem junto
               com a sua assinatura. Do terceiro em diante, cada e-mail novo é <b>um acesso adicional</b>
-              ({PRECO_ADICIONAL_MENSAL}/mês no cartão ou {PRECO_ADICIONAL_ANUAL}/ano no Pix) — ele fica
+              ({PRECO_ADICIONAL_MENSAL} por mês) — ele fica
               "aguardando liberação" até o GerenteAgro liberar.
               Durante o seu teste grátis, os <b>2 primeiros acessos</b> que você criar
               também entram de graça e vencem junto com o seu teste.
