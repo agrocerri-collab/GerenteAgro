@@ -351,9 +351,9 @@ service cloud.firestore {
         ((consultorLiberado(fazendaId) && podeC('cadastrar') && mesmaConta(request.resource.data)) ||
          (produtorLiberado(fazendaId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['produtividade', 'precoSacaCusto', 'fiscal'])) ||
-         // quem é da fazenda cadastra e posiciona os pluviômetros dela (só esse campo)
+         // quem é da fazenda cadastra e posiciona os pluviômetros dela, a lista de armazéns (colheita) e a logo das etiquetas QR
          (acessoFazendaLiberado(fazendaId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pluviometros'])) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pluviometros', 'armazens', 'logoEtiqueta'])) ||
          // ✏️ Editar Dados da fazenda: nome, produtor, município e talhões (nunca conta, grupo, código, dono)
          (fazendaPodeEditarDados(fazendaId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'produtor', 'municipio', 'talhoes', 'pluviometros', 'produtividade', 'precoSacaCusto', 'fiscal'])));
@@ -501,6 +501,14 @@ service cloud.firestore {
       // lança e dá baixa; excluir é da consultoria
       match /colheita/{doc} {
         allow read, create, update: if temAcessoAFazenda(fazendaId);
+        // acesso do campo (operador da colheitadeira): pelo QR do caminhão dá a SAÍDA da carga com o próprio nome
+        // e a BAIXA com o ticket do armazém (só os campos da baixa); não edita o resto nem apaga
+        allow read: if pontoLiberado(fazendaId);
+        allow create: if pontoLiberado(fazendaId) && request.resource.data.get('tipo', '') == 'carga' &&
+          request.resource.data.get('uid', '') == request.auth.uid && request.resource.data.get('status', '') == 'transito';
+        allow update: if pontoLiberado(fazendaId) && resource.data.get('tipo', '') == 'carga' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'pesoDescarga', 'dataBaixa', 'quemBaixa', 'uidBaixa',
+            'pesoBrutoRom', 'umidadePct', 'impurezaPct', 'avariadosPct', 'descUmidadeKg', 'descImpurezaKg', 'descOutrosKg', 'deposito', 'romaneio']);
         allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
       }
 
