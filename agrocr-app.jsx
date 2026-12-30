@@ -1164,6 +1164,8 @@ const TIPOS_AVISO = [
   { id: "barracao", nome: "Barracão de defensivos", desc: "aplicação terminada com sobra que não voltou ao barracão", hoje: true },
   { id: "caminhoes", nome: "Caminhões na estrada", desc: "carga que saiu e ainda não voltou com o ticket", hoje: true },
   { id: "validade", nome: "Validade de produto", desc: "produto vencido ou vencendo no estoque", hoje: true },
+  { id: "ponto", nome: "Ponto: esquecimentos", desc: "não bateu a entrada, almoço passou da hora, completou a jornada, esqueceu a saída, dia sem fechar (o seu e, se você acompanha o ponto dos outros, o deles)", hoje: true, celular: true, consultoriaCelular: false },
+  { id: "pontoBatidas", nome: "Ponto: cada batida", desc: "aviso a cada entrada, almoço, volta e saída de quem você acompanha", celular: true, consultoriaCelular: false },
   { id: "chuva", nome: "Chuva lançada", desc: "quando alguém lança chuva", celular: true },
   { id: "seca", nome: "Dias sem chuva", desc: "10 dias sem chuva no pluviômetro", celular: true },
   { id: "emergencia", nome: "Provável emergência", desc: "plantio + 4 dias", celular: true },
@@ -7523,7 +7525,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
             if (r.vencida) vencidas.push({ nome, texto: r.falta != null && r.falta <= 0 ? `${nome}: passou ${fmtN(-r.falta)} h do alvo (${fmtN(r.prox.proximoHorimetro)} h)` : `${nome}: data era ${fmtD(r.prox.proximaData)}` });
             else if (r.perto) perto.push({ nome, texto: `${nome}: faltam ${fmtN(r.falta)} h` }); }
           return { vencidas, perto, problemas: problemasAbertos(checklists) };
-        } catch (e) { return null; } })()} colheitas={mostrar("colheita") ? colheitas : null} barracao={mostrar("estoque") ? barracao : null} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
+        } catch (e) { return null; } })()} colheitas={mostrar("colheita") ? colheitas : null} barracao={mostrar("estoque") ? barracao : null}
+          ponto={mostrar("ponto") && pontoCfg ? { batidas: ponto, cfg: pontoCfg, todos: vePontoAqui, meuId: (usuario && usuario.pontoPessoaId) || ((pessoaDoLogin(usuario, pontoCfg.pessoas, !!consultor) || {}).id) || null } : null} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
       {verResumo && <ResumoSemana onFechar={() => setVerResumo(false)} opcoes={{ operacoes: !!mostrar("operacoes"), maquinas: !!mostrar("diesel"), financeiro: !!veFinanceiro }}
@@ -9637,10 +9640,29 @@ function caminhoesNaEstrada(colheitas, agoraMs) {
     return { c, horas: isFinite(t) ? Math.max(0, (agora - t) / 3600000) : 0 };
   }).filter((x) => x.horas <= 96).sort((a, b) => b.horas - a.horas);
 }
-function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo, colheitas, barracao }) {
+function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo, colheitas, barracao, ponto }) {
   const hoje = hojeISO();
   const hojeMs = Date.now();
   const linhas = [];
+  // o ponto muda com o relógio (almoço passou da hora, completou a jornada): refaz a conta a cada minuto
+  const [, setTique] = useState(0);
+  useEffect(() => { if (!ponto) return; const t = setInterval(() => setTique((n) => n + 1), 60000); return () => clearInterval(t); }, [!!ponto]);
+  // ponto: esqueceu a entrada, almoço, jornada completa, hora extra e dias sem fechar
+  // (o chefe vê de todos; quem só vê o próprio ponto, só o dele)
+  if (ponto && avisoLigado("ponto", "hoje") && regrasAvisoPonto(ponto.cfg).ligado !== false) {
+    const agora = new Date(), dHoje = diaLocal(agora);
+    const meu = (p) => ponto.todos || p === ponto.meuId;
+    const pend = pendenciasDoPonto(ponto.batidas, ponto.cfg, dHoje, agora.getHours() * 60 + agora.getMinutes()).filter((x) => meu(x.pessoaId));
+    const abertos = pontoNaoFechado(ponto.batidas, dHoje, 7).filter((x) => meu(x.pessoaId));
+    const voce = (x) => (!ponto.todos && x.pessoaId === ponto.meuId ? "Você" : x.nome);
+    if (pend.length) {
+      const graves = pend.filter((x) => x.tipo !== "jornada");
+      linhas.push({ cor: graves.length ? C.vermelho : C.amarelo, icone: "⏰", titulo: ponto.todos ? `Ponto: ${pend.length} aviso${pend.length === 1 ? "" : "s"} agora` : "Seu ponto de hoje",
+        sub: pend.slice(0, 4).map((x) => `${voce(x)} ${x.texto}`).join(" · ") + (pend.length > 4 ? ` · +${pend.length - 4}` : ""), ir: () => irPara("ponto") });
+    }
+    if (abertos.length) linhas.push({ cor: C.amarelo, icone: "⏰", titulo: `Ponto sem fechar: ${abertos.length} dia${abertos.length === 1 ? "" : "s"}`,
+      sub: abertos.slice(0, 3).map((x) => `${voce(x)} em ${fmtD(x.dia).slice(0, 5)} (última: ${tipoNome(x.ultima).toLowerCase()} ${x.hora})`).join(" · ") + (abertos.length > 3 ? ` · +${abertos.length - 3}` : "") + (ponto.todos ? " — corrigir no espelho" : " — avise o escritório"), ir: () => irPara("ponto") });
+  }
   // barracão: aplicação lançada como feita, mas a sobra do defensivo não voltou
   if (barracao && barracao.length && avisoLigado("barracao", "hoje")) {
     const nv = conferenciasDoBarracao(barracao, apls, fazenda.talhoes).filter((c) => c.situacao === "naoVoltou");
@@ -9760,7 +9782,8 @@ function ModalConfiguracoes({ perfil, naNuvem, onSalvar, onFechar }) {
   const veDinheiro = ehConsultoria || !/operador|monitor/i.test(String((perfil && perfil.funcao) || ""));
   const [p, setP] = useState(() => JSON.parse(JSON.stringify(prefsAtuais() || {})));
   const area = UNIDADES_AREA[p.area] ? p.area : "ha";
-  const ligado = (id, canal) => { const v = ((p.avisos || {})[id] || {})[canal]; if (typeof v === "boolean") return v; const t = TIPOS_AVISO.find((x) => x.id === id); return !(t && canal === "hoje" && t.padraoHoje === false); };
+  // consultoria atende muitas fazendas: avisos do ponto no celular só se ligar aqui (consultoriaCelular: false)
+  const ligado = (id, canal) => { const v = ((p.avisos || {})[id] || {})[canal]; if (typeof v === "boolean") return v; const t = TIPOS_AVISO.find((x) => x.id === id); if (t && canal === "celular" && ehConsultoria && t.consultoriaCelular === false) return false; return !(t && canal === "hoje" && t.padraoHoje === false); };
   const mudar = (id, canal, v) => setP((x) => ({ ...x, avisos: { ...(x.avisos || {}), [id]: { ...((x.avisos || {})[id] || {}), [canal]: v } } }));
   const tipos = TIPOS_AVISO.filter((t) => (!t.so || (t.so === "consultoria") === !!ehConsultoria) && (!t.financeiro || veDinheiro));
   const chave = (on, rot, onClick) => (
@@ -10305,7 +10328,7 @@ function SecaoComunidade({ fazenda, usuario, naNuvem }) {
   );
 }
 
-function FaixaAvisos({ naNuvem }) {
+function FaixaAvisos({ naNuvem, texto }) {
   const [estado, setEstado] = useState(() =>
     (typeof Notification !== "undefined" ? Notification.permission : "unsupported"));
   const [ocupado, setOcupado] = useState(false);
@@ -10364,7 +10387,7 @@ function FaixaAvisos({ naNuvem }) {
     <div style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 14px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10 }}>
       <span style={{ fontSize: 22 }}>🔔</span>
       <div style={{ flex: 1, fontSize: 13, color: C.navyEscuro }}>
-        Receber aviso no celular quando chegar recomendação nova?
+        {texto || "Receber aviso no celular quando chegar recomendação nova?"}
         {msg && <div style={{ color: C.vermelho, fontWeight: 700 }}>{msg}</div>}
       </div>
       <button disabled={ocupado} onClick={async () => {
@@ -24326,6 +24349,78 @@ function horasParaMin(t) {
   return Math.round(num(x.replace(",", ".")) * 60);
 }
 const minParaHoras = (m) => { const v = Math.max(0, Math.round(num(m))); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`; };
+// ---- avisos do ponto (Daniel 30/12/2026): esqueceu a entrada, almoço passou da hora, completou a jornada,
+// passou do limite de hora extra. A MESMA conta roda no servidor (funcoes/ponto-avisos.js → vigiaDoPonto, que
+// manda o aviso no celular do chefe e da própria pessoa); o testar-contas.js confere que as duas dão igual.
+const AVISOS_PONTO_PADRAO = { ligado: true, batidas: true, entradaAte: "08:00", almocoAte: "12:30", almocoMax: 75, extraMax: 120 };
+function regrasAvisoPonto(cfg) {
+  const r = { ...AVISOS_PONTO_PADRAO, ...((cfg && cfg.avisos) || {}) };
+  r.almocoMax = num(r.almocoMax) > 0 ? num(r.almocoMax) : AVISOS_PONTO_PADRAO.almocoMax;
+  r.extraMax = num(r.extraMax) > 0 ? num(r.extraMax) : AVISOS_PONTO_PADRAO.extraMax;
+  return r;
+}
+function pendenciasDoPonto(batidas, cfg, dia, agoraMin) {
+  const r = regrasAvisoPonto(cfg);
+  const jor = jornadaDoDia(dia, { ...((cfg && cfg.jornada) || {}), feriados: (cfg && cfg.feriados) || [] });
+  const doDia = batidasValidas((batidas || []).filter((b) => b && b.dia === dia));
+  const porPessoa = new Map();
+  for (const b of doDia) { if (!porPessoa.has(b.pessoaId)) porPessoa.set(b.pessoaId, []); porPessoa.get(b.pessoaId).push(b); }
+  const nomes = new Map();
+  for (const p of (cfg && cfg.pessoas) || []) nomes.set(p.id, p.nome);
+  for (const b of doDia) if (!nomes.has(b.pessoaId)) nomes.set(b.pessoaId, b.pessoaNome || "?");
+  const out = [];
+  const add = (pessoaId, tipo, texto, desde) => out.push({ pessoaId, nome: nomes.get(pessoaId) || "?", tipo, texto, desde: desde || "" });
+  const entradaAte = minDaHora(r.entradaAte);
+  if (jor > 0 && entradaAte != null && agoraMin >= entradaAte) {
+    for (const p of (cfg && cfg.pessoas) || []) {
+      if (!p || p.inativa || porPessoa.has(p.id)) continue;
+      add(p.id, "semEntrada", `não bateu a entrada (até ${r.entradaAte})`);
+    }
+  }
+  for (const [pessoaId, lista] of porPessoa) {
+    const bs = lista.slice().sort((a, b) => (minDaHora(a.hora) || 0) - (minDaHora(b.hora) || 0));
+    const ult = bs[bs.length - 1];
+    if (!ult) continue;
+    let aberto = null, total = 0;
+    for (const b of bs) {
+      const m = minDaHora(b.hora); if (m == null) continue;
+      if (b.tipo === "entrada" || b.tipo === "volta_almoco") aberto = m;
+      else if ((b.tipo === "saida" || b.tipo === "saida_almoco") && aberto != null) { total += Math.max(0, m - aberto); aberto = null; }
+    }
+    const trabalhando = ult.tipo === "entrada" || ult.tipo === "volta_almoco";
+    if (trabalhando && aberto != null) total += Math.max(0, agoraMin - aberto);
+    const almocoAte = minDaHora(r.almocoAte);
+    const jaAlmocou = bs.some((b) => b.tipo === "saida_almoco");
+    if (ult.tipo === "entrada" && !jaAlmocou && jor > 360 && almocoAte != null && agoraMin >= almocoAte && (minDaHora(ult.hora) || 0) < almocoAte) {
+      add(pessoaId, "semAlmoco", `não bateu a saída para o almoço (até ${r.almocoAte}) · entrou ${ult.hora}`, ult.hora);
+    }
+    if (ult.tipo === "saida_almoco") {
+      const fora = agoraMin - (minDaHora(ult.hora) || 0);
+      if (fora >= r.almocoMax) add(pessoaId, "almocoLongo", `saiu para o almoço às ${ult.hora} e não bateu a volta (${fmtHM(fora)}, limite ${fmtHM(r.almocoMax)})`, ult.hora);
+    }
+    if (trabalhando && jor > 0) {
+      if (total >= jor + r.extraMax) add(pessoaId, "extra", `passou do limite de ${fmtHM(r.extraMax)} de hora extra (${fmtHM(total)} trabalhadas) — esqueceu de bater a saída?`, String(jor + r.extraMax));
+      else if (total >= jor) add(pessoaId, "jornada", `completou a jornada de ${fmtHM(jor)} — bater a saída (passando disso é hora extra)`, String(jor));
+    }
+  }
+  return out;
+}
+// dias anteriores (até N dias) em que a pessoa começou e não fechou o ponto (última batida não é a saída)
+function pontoNaoFechado(batidas, hoje, dias) {
+  const ini = (() => { const d = new Date(hoje + "T12:00:00"); d.setDate(d.getDate() - (dias || 7)); return diaLocal(d); })();
+  const grupos = new Map();
+  for (const b of batidasValidas((batidas || []).filter((x) => x && x.dia && x.dia < hoje && x.dia >= ini))) {
+    const k = b.pessoaId + "|" + b.dia;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(b);
+  }
+  const out = [];
+  for (const [k, l] of grupos) {
+    const ult = l.slice().sort((a, b) => (minDaHora(a.hora) || 0) - (minDaHora(b.hora) || 0)).pop();
+    if (ult && ult.tipo !== "saida") out.push({ pessoaId: ult.pessoaId, nome: ult.pessoaNome || "?", dia: ult.dia, ultima: ult.tipo, hora: ult.hora });
+  }
+  return out.sort((a, b) => b.dia.localeCompare(a.dia) || a.nome.localeCompare(b.nome));
+}
 // semanas (seg a dom, inteiras no espelho e já na lei nova) em que a pessoa trabalhou mais de 5 dias
 function semanasSemDuasFolgas(dias) {
   const porDia = Object.fromEntries((dias || []).map((d) => [d.dia, d]));
@@ -24492,6 +24587,7 @@ function TelaSoPonto({ perfil, fazenda, naNuvem, onSair, abrir }) {
   return (
     <div>
       <div style={{ maxWidth: 520, margin: "0 auto", padding: "12px 16px 0", display: "flex", gap: 8 }}>{abaBtn("ponto", "⏰ Ponto")}{abaBtn("maquina", "🚜 Máquina")}</div>
+      {aba === "ponto" && <div style={{ maxWidth: 520, margin: "0 auto", padding: "10px 16px 0" }}><FaixaAvisos naNuvem={naNuvem} texto="Receber aviso no celular quando esquecer de bater o ponto ou passar da hora do almoço?" /></div>}
       {aba === "ponto" ? <TelaSoPontoBater perfil={perfil} fazenda={fazenda} naNuvem={naNuvem} onSair={onSair} /> : <TelaCampoMaquina perfil={perfil} fazenda={fazenda} naNuvem={naNuvem} onSair={onSair} qr={qr} />}
     </div>
   );
@@ -26346,6 +26442,46 @@ function FeriadosDoPonto({ cfg, onSalvarConfig, estilo }) {
     </div>
   );
 }
+// 🔔 avisos do ponto: o que avisa e em que hora. Quem recebe os avisos dos OUTROS = quem tem "Ver o ponto dos outros"
+// em Acessos; o funcionário recebe os dele (se tem login). Cada um desliga o que não quer em ⚙️ Configurações.
+function AvisosDoPonto({ cfg, onSalvarConfig, estilo }) {
+  const r = regrasAvisoPonto(cfg);
+  const mudar = (k, v) => onSalvarConfig({ ...cfg, avisos: { ...((cfg && cfg.avisos) || {}), [k]: v } });
+  const linha = { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.navyEscuro, fontWeight: 700, marginTop: 8 };
+  const hora = (k, rot) => (
+    <label style={linha}><span style={{ flex: 1 }}>{rot}</span>
+      <input type="time" value={r[k] || ""} onChange={(e) => mudar(k, e.target.value)} style={{ width: 110, marginTop: 0 }} /></label>
+  );
+  const minutos = (k, rot, opcoes) => (
+    <label style={linha}><span style={{ flex: 1 }}>{rot}</span>
+      <select value={String(r[k])} onChange={(e) => mudar(k, Number(e.target.value))} style={{ width: 110, marginTop: 0 }}>
+        {opcoes.map((m) => <option key={m} value={String(m)}>{fmtHM(m)}</option>)}
+      </select></label>
+  );
+  return (
+    <div className="nao-imprimir" style={estilo}>
+      <b style={{ color: C.navy, fontSize: 13.5 }}>🔔 Avisos do ponto</b>
+      <label style={{ ...linha, marginTop: 6 }}>
+        <input type="checkbox" checked={r.ligado !== false} onChange={(e) => mudar("ligado", e.target.checked)} style={{ width: 20, height: 20, marginTop: 0 }} />
+        <span style={{ flex: 1 }}>Avisar quando alguém esquecer de bater (no Hoje e no celular)</span>
+      </label>
+      {r.ligado !== false && <>
+        {hora("entradaAte", "Não bateu a entrada até")}
+        {hora("almocoAte", "Não saiu para o almoço até")}
+        {minutos("almocoMax", "Almoço passou de", [60, 70, 75, 80, 90, 105, 120])}
+        {minutos("extraMax", "Hora extra passou de", [30, 60, 90, 120, 150, 180, 240])}
+        <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Também avisa quando a pessoa completa a jornada do dia sem bater a saída, e no Hoje mostra os dias que ficaram sem fechar. Almoço só é cobrado em dia de mais de 6 h de jornada; entrada não é cobrada em folga e feriado.</div>
+      </>}
+      <label style={{ ...linha, marginTop: 10 }}>
+        <input type="checkbox" checked={r.batidas !== false} onChange={(e) => mudar("batidas", e.target.checked)} style={{ width: 20, height: 20, marginTop: 0 }} />
+        <span style={{ flex: 1 }}>Avisar no celular do chefe a cada batida (entrada, almoço, volta e saída)</span>
+      </label>
+      <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 8, background: C.fundo, borderRadius: 9, padding: "7px 9px" }}>
+        <b>Quem recebe:</b> os avisos dos outros vão para quem tem <b>"Ver o ponto dos outros"</b> em Acessos (padrão: produtor, gerente e escritório) — tire ou dê essa permissão para escolher. O funcionário que tem o app recebe os avisos dele. Cada pessoa pode desligar em ⚙️ Configurações → Avisos. A consultoria só recebe no celular se ligar lá.
+      </div>
+    </div>
+  );
+}
 function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
   const [form, setForm] = useState(null);
   const escalaAtual = escalaDoPonto((config || {}).jornada);
@@ -26426,6 +26562,7 @@ function PessoasPonto({ cfg, config, funcionarios, onSalvar }) {
         <button onClick={() => { salvar({ jornada: escala === "lei" ? { ...cfg.jornada, escala: "lei" } : { escala: "propria", ...minJ, ...((cfg.jornada || {}).semNacionais ? { semNacionais: true } : {}) } }); setSalvo("Escala salva ✓"); }} style={{ width: "100%", padding: 12, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 14.5 }}>{salvo || "Salvar a escala"}</button>
       </div>
       <FeriadosDoPonto cfg={cfg} onSalvarConfig={(c) => onSalvar && onSalvar(c)} estilo={card} />
+      <AvisosDoPonto cfg={cfg} onSalvarConfig={(c) => onSalvar && onSalvar(c)} estilo={card} />
 
       {/* ---- foto ---- */}
       <div style={card}>

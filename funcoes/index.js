@@ -261,6 +261,136 @@ exports.avisoExecucao = onDocumentCreated("fazendas/{fazendaId}/execucoes/{execI
 });
 
 // ============================================================
+// Ponto dos funcionários (Daniel 30/12/2026)
+//   avisoBatida  — a cada batida, aviso no celular de quem acompanha o ponto dos outros (chefes)
+//   vigiaDoPonto — de 15 em 15 min (5h às 23h45): não bateu a entrada, almoço passou da hora,
+//                  completou a jornada, passou do limite de hora extra → chefes + a própria pessoa
+// Quem acompanha = mesma regra do app/regras (vePontoDosOutros). A consultoria (muitas fazendas)
+// só recebe no celular se ligou em ⚙️ Configurações. Cada aviso sai UMA vez (fazendas/{f}/avisos).
+// ============================================================
+const PontoAvisos = require("./ponto-avisos");
+async function lerPontoConfig(fazendaId) {
+  try {
+    const d = await db.collection("fazendas").doc(fazendaId).collection("arquivos").doc("pontoConfig").get();
+    if (!d.exists) return null;
+    const v = d.data() || {};
+    return typeof v.valor === "string" ? JSON.parse(v.valor) : (v.valor || null);
+  } catch (e) { return null; }
+}
+function acompanhaPonto(d, fazendaId) {
+  const u = d.data() || {}, perm = u.permissoes || {};
+  if (perm["pontoFora_" + fazendaId] === true || u.soPonto) return false;
+  if (u.papel === "consultoria") {
+    if (u.admin === true) return true;
+    if (Array.isArray(u.fazendasLimitadas) && !u.fazendasLimitadas.includes(fazendaId)) return false;
+    return perm.pontoEquipe !== false;
+  }
+  return typeof perm.pontoEquipe === "boolean" ? perm.pontoEquipe : /produtor|gerente|escrit/i.test(String(u.funcao || ""));
+}
+// tokens para avisos do ponto: quem é da consultoria precisa ter LIGADO (padrão desligado)
+function tokensPonto(docs, tipo) {
+  return tokensDe(docs.filter((d) => {
+    const u = d.data() || {};
+    return u.papel !== "consultoria" || ((((u.preferencias || {}).avisos || {})[tipo] || {}).celular) === true;
+  }), tipo);
+}
+async function genteDoPonto(fazendaId) {
+  const [daFazenda, consultoria, contaFz] = await Promise.all([
+    db.collection("usuarios").where("fazendas", "array-contains", fazendaId).get(),
+    db.collection("usuarios").where("papel", "==", "consultoria").get(),
+    contaDaFazenda(fazendaId),
+  ]);
+  const todos = [...new Map(filtrarDestinatarios([...daFazenda.docs, ...consultoria.docs], contaFz).map((d) => [d.id, d])).values()];
+  return { chefes: todos.filter((d) => acompanhaPonto(d, fazendaId)), daFazenda: daFazenda.docs };
+}
+// os logins da própria pessoa do ponto: acesso só do ponto, login ligado no cadastro, batida pelo login ou mesmo nome
+const semAcentoSrv = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+function loginsDaPessoa(pessoaId, nome, cfg, batidas, daFazendaDocs) {
+  const pessoa = ((cfg && cfg.pessoas) || []).find((p) => p.id === pessoaId);
+  const uids = new Set();
+  if (String(pessoaId || "").startsWith("u-")) uids.add(String(pessoaId).slice(2));
+  if (pessoa && pessoa.usuarioUid) uids.add(pessoa.usuarioUid);
+  for (const b of batidas || []) if (b.pessoaId === pessoaId && b.usuarioUid) uids.add(b.usuarioUid);
+  const n = semAcentoSrv((pessoa && pessoa.nome) || nome);
+  return daFazendaDocs.filter((d) => {
+    const u = d.data() || {};
+    return uids.has(d.id) || (u.pontoPessoaId && u.pontoPessoaId === pessoaId) || (n && u.papel !== "consultoria" && semAcentoSrv(u.nome) === n);
+  });
+}
+const NOME_BATIDA = { entrada: "entrada", saida_almoco: "saída para o almoço", volta_almoco: "volta do almoço", saida: "saída" };
+
+exports.avisoBatida = onDocumentCreated("fazendas/{fazendaId}/ponto/{batidaId}", async (evento) => {
+  const b = evento.data ? evento.data.data() : null;
+  if (!b || b.ajuste || b.anula || !b.tipo) return;
+  // batida que ficou no aparelho sem sinal e só subiu horas depois: não avisa (já passou)
+  if (b.em && Date.now() - new Date(b.em).getTime() > 3 * 3600 * 1000) return;
+  const fazendaId = evento.params.fazendaId;
+  const cfg = (await lerPontoConfig(fazendaId)) || {};
+  if (PontoAvisos.regrasAvisoPonto(cfg).batidas === false) return;
+  const [fazenda, gente, doDiaSnap] = await Promise.all([
+    nomeDaFazenda(fazendaId), genteDoPonto(fazendaId),
+    db.collection("fazendas").doc(fazendaId).collection("ponto").where("dia", "==", String(b.dia || "")).get().catch(() => null),
+  ]);
+  const dela = new Set(loginsDaPessoa(b.pessoaId, b.pessoaNome, cfg, [b], gente.daFazenda).map((d) => d.id));
+  // complemento: almoço de quanto tempo / horas trabalhadas no dia
+  let extra = "";
+  try {
+    const doDia = PontoAvisos.batidasValidas((doDiaSnap ? doDiaSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : []).filter((x) => x.pessoaId === b.pessoaId))
+      .sort((x, y) => (PontoAvisos.minDaHora(x.hora) || 0) - (PontoAvisos.minDaHora(y.hora) || 0));
+    if (b.tipo === "volta_almoco") {
+      const saiu = doDia.filter((x) => x.tipo === "saida_almoco" && (PontoAvisos.minDaHora(x.hora) || 0) <= (PontoAvisos.minDaHora(b.hora) || 0)).pop();
+      if (saiu) extra = ` · almoço de ${PontoAvisos.fmtHM((PontoAvisos.minDaHora(b.hora) || 0) - (PontoAvisos.minDaHora(saiu.hora) || 0))}`;
+    } else if (b.tipo === "saida") {
+      let aberto = null, total = 0;
+      for (const x of doDia) {
+        const m = PontoAvisos.minDaHora(x.hora); if (m == null) continue;
+        if (x.tipo === "entrada" || x.tipo === "volta_almoco") aberto = m;
+        else if (aberto != null) { total += Math.max(0, m - aberto); aberto = null; }
+      }
+      if (total) extra = ` · trabalhou ${PontoAvisos.fmtHM(total)} hoje`;
+    }
+  } catch (e) { /* complemento é só enfeite */ }
+  const fora = b.dentro === false ? ` · fora da fazenda${Number(b.distM) ? ` (${(Number(b.distM) / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} km)` : ""}` : "";
+  await mandar(tokensPonto(gente.chefes.filter((d) => !dela.has(d.id)), "pontoBatidas"),
+    `⏰ ${b.pessoaNome || "Funcionário"} — ${NOME_BATIDA[b.tipo] || b.tipo} ${b.hora || ""}`.trim(),
+    `${fazenda}${extra}${fora}`, destino(fazendaId, "ponto"));
+});
+
+exports.vigiaDoPonto = onSchedule({ schedule: "*/15 5-23 * * *", timeZone: "America/Araguaina", timeoutSeconds: 300 }, async () => {
+  const agora = new Date(Date.now() - 3 * 3600 * 1000); // UTC-3
+  const dia = agora.toISOString().slice(0, 10);
+  const agoraMin = agora.getUTCHours() * 60 + agora.getUTCMinutes();
+  const fazendas = await db.collection("fazendas").select().get();
+  for (const fz of fazendas.docs) {
+    const fazendaId = fz.id;
+    if (/^modelo/.test(fazendaId)) continue;   // fazenda modelo (vitrine) não avisa ninguém
+    try {
+      const cfg = await lerPontoConfig(fazendaId);
+      if (!cfg || PontoAvisos.regrasAvisoPonto(cfg).ligado === false) continue;
+      const batidas = (await db.collection("fazendas").doc(fazendaId).collection("ponto").where("dia", "==", dia).get()).docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!batidas.length && !((cfg.pessoas || []).some((p) => p && !p.inativa))) continue;
+      const pend = PontoAvisos.pendenciasDoPonto(batidas, cfg, dia, agoraMin);
+      const novas = [];
+      for (const p of pend) if (!(await jaAvisou(fazendaId, `ponto-${p.tipo}-${p.pessoaId}-${dia}-${p.desde}`.replace(/[^\w-]/g, "")))) novas.push(p);
+      if (!novas.length) continue;
+      const [fazenda, gente] = await Promise.all([nomeDaFazenda(fazendaId), genteDoPonto(fazendaId)]);
+      const abrir = destino(fazendaId, "ponto");
+      // cada chefe recebe UM aviso com a lista (menos as linhas dele mesmo, que vão como "Você")
+      const daPessoa = new Map(novas.map((p) => [p.pessoaId, new Set(loginsDaPessoa(p.pessoaId, p.nome, cfg, batidas, gente.daFazenda).map((d) => d.id))]));
+      for (const chefe of gente.chefes) {
+        const linhas = novas.filter((p) => !daPessoa.get(p.pessoaId).has(chefe.id)).map((p) => `${p.nome} ${p.texto}`);
+        if (linhas.length) await mandar(tokensPonto([chefe], "ponto"), `⏰ Ponto — ${fazenda}`, linhas.join("\n"), abrir);
+      }
+      // a própria pessoa (quem tem o app)
+      for (const p of novas) {
+        const docs = gente.daFazenda.filter((d) => daPessoa.get(p.pessoaId).has(d.id));
+        if (docs.length) await mandar(tokensDe(docs, "ponto"), `⏰ Seu ponto — ${fazenda}`, `Você ${p.texto}`, abrir);
+      }
+    } catch (e) { console.warn("vigiaDoPonto", fazendaId, e && e.message); }
+  }
+});
+
+// ============================================================
 // Lembretes diarios (06:30, horario do Tocantins)
 //   - 10 dias sem chuva na fazenda        -> fazenda + consultoria
 //   - talhao entrando na janela da 1a fungicida (25-30 DAE), 2 dias antes -> consultoria
@@ -988,4 +1118,4 @@ exports.transcrever = onRequest({ cors: true, timeoutSeconds: 120, memory: "512M
 });
 
 // No projeto gerenteagro ficam so as funcoes de aviso (ver SO_AVISOS acima)
-if (SO_AVISOS) for (const k of Object.keys(exports)) if (!["avisoRecomendacao", "avisoChuva", "avisoExecucao", "lembretesDiarios", "resumoSemanal", "testeDeAviso", "asaas", "aoCriarFazenda", "avisoNovoAcesso", "avisoEntrada"].includes(k)) delete exports[k];
+if (SO_AVISOS) for (const k of Object.keys(exports)) if (!["avisoRecomendacao", "avisoChuva", "avisoExecucao", "lembretesDiarios", "resumoSemanal", "testeDeAviso", "avisoBatida", "vigiaDoPonto", "asaas", "aoCriarFazenda", "avisoNovoAcesso", "avisoEntrada"].includes(k)) delete exports[k];
