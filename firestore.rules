@@ -342,7 +342,7 @@ service cloud.firestore {
       allow update: if minhaContaNoDoc() &&
         ((consultorLiberado(fazendaId) && podeC('cadastrar') && mesmaConta(request.resource.data)) ||
          (produtorLiberado(fazendaId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['produtividade', 'precoSacaCusto', 'fiscal'])) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['produtividade', 'precoSacaCusto', 'fiscal', 'barracaoModo'])) ||
          // quem é da fazenda cadastra e posiciona os pluviômetros dela, a lista de armazéns (colheita) e a logo das etiquetas QR
          (acessoFazendaLiberado(fazendaId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pluviometros', 'armazens', 'logoEtiqueta'])) ||
@@ -483,6 +483,11 @@ service cloud.firestore {
       // apagar movimento é da consultoria
       // cotações de peças, diesel e serviços (pedido pelo WhatsApp e respostas das empresas)
       match /cotacoesPecas/{doc} {
+        allow read, create, update: if temAcessoAFazenda(fazendaId);
+        allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
+      }
+      // barracão de defensivos: quem é da fazenda lança retirada e devolução; o registro não se apaga (só a consultoria / quem pode apagar)
+      match /barracao/{doc} {
         allow read, create, update: if temAcessoAFazenda(fazendaId);
         allow delete: if consultorNaFazenda(fazendaId) || fazendaPodeApagar(fazendaId);
       }

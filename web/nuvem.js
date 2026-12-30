@@ -1082,7 +1082,7 @@ window.NuvemDados = (function () {
   const db = () => firebase.firestore();
   const col = (fazendaId, nome) => db().collection("fazendas").doc(fazendaId).collection(nome);
 
-  const ROTULO_LISTA = { compras: "compras", recomendacoes: "recomendações", execucoes: "execuções", visitas: "visitas técnicas", fotos: "fotos das visitas", ajustes: "ajustes de estoque", entregas: "entregas", custos: "custos", maquinas: "máquinas", combustivel: "diesel", manutencoes: "manutenções", almoxarifado: "almoxarifado", funcionarios: "funcionários", notas: "notas fiscais", chuvas: "chuvas", colheita: "colheita", lavoura: "dados da lavoura", solo: "análises de solo", historico: "registro de alterações", nfe: "NF-e emitidas" };
+  const ROTULO_LISTA = { barracao: "barracão de defensivos", compras: "compras", recomendacoes: "recomendações", execucoes: "execuções", visitas: "visitas técnicas", fotos: "fotos das visitas", ajustes: "ajustes de estoque", entregas: "entregas", custos: "custos", maquinas: "máquinas", combustivel: "diesel", manutencoes: "manutenções", almoxarifado: "almoxarifado", funcionarios: "funcionários", notas: "notas fiscais", chuvas: "chuvas", colheita: "colheita", lavoura: "dados da lavoura", solo: "análises de solo", historico: "registro de alterações", nfe: "NF-e emitidas" };
   function observarColecao(fazendaId, nome, filtroSafra, cb) {
     let q = col(fazendaId, nome);
     if (filtroSafra) q = q.where("safra", "==", filtroSafra);
@@ -1530,7 +1530,7 @@ window.NuvemDados = (function () {
   async function baixarTudo() {
     const db2 = db();
     const SUBCOLECOES = ["talhoes", "compras", "recomendacoes", "execucoes", "chuvas",
-      "colheita", "ajustes", "entregas", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "cotacoesPecas", "ponto", "checklists", "rhAnexos"];
+      "colheita", "ajustes", "entregas", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "cotacoesPecas", "ponto", "checklists", "rhAnexos", "barracao"];
     const fazendas = [];
     const snapF = await db2.collection("fazendas").get();
     for (const f of snapF.docs) {
@@ -1561,7 +1561,7 @@ window.NuvemDados = (function () {
   // espaço para sempre. Aqui varremos cada subcoleção antes.
   async function apagarFazendaInteira(fazendaId) {
     const SUBCOLECOES = ["talhoes", "compras", "recomendacoes", "execucoes", "chuvas",
-      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto", "checklists", "uso"];
+      "ajustes", "historico", "lavoura", "visitas", "fotos", "mapa", "documentos", "arquivos", "solo", "almoxarifado", "combustivel", "manutencoes", "cotacoesPecas", "ponto", "checklists", "uso", "barracao"];
     for (const nome of SUBCOLECOES) {
       const snap = await col(fazendaId, nome).get();
       // lotes de 400: o Firestore recusa lotes acima de 500 operações

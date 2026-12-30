@@ -536,6 +536,7 @@ const kSolo = (f) => `agrocr:solo:${f}`;   // análises de solo e pontos de cole
 const kComb = (f) => `agrocr:comb:${f}`;     // diesel: entradas e abastecimentos (contínuo, sem safra)
 const kManut = (f) => `agrocr:manut:${f}`;
 const kCotPecas = (f) => `agrocr:cotpec:${f}`;
+const kBarr = (f, s) => `agrocr:barracao:${f}:${s}`;   // barracão de defensivos: retiradas e devoluções (por safra)
 // Simulação de custo DA FAZENDA (Financeiro → 🧪), para o cliente e o GerenteAgro (Daniel 19/11/2026):
 // mesma ferramenta das "Simulações da consultoria", guardada num documento da própria fazenda
 const kSimFaz = (f) => `agrocr:simfaz:${f}`;
@@ -1159,6 +1160,7 @@ const TIPOS_AVISO = [
   { id: "fungicida", nome: "Fungicida", desc: "1ª fungicida chegando, próxima e vencida", hoje: true, celular: true },
   { id: "monitoramento", nome: "Monitoramento de pragas", desc: "1º monitoramento, talhões para monitorar, praga acima do nível", hoje: true, celular: true, padraoHoje: false },
   { id: "maquinas", nome: "Máquinas", desc: "troca de óleo/revisão vencida e problemas do checklist", hoje: true },
+  { id: "barracao", nome: "Barracão de defensivos", desc: "aplicação terminada com sobra que não voltou ao barracão", hoje: true },
   { id: "caminhoes", nome: "Caminhões na estrada", desc: "carga que saiu e ainda não voltou com o ticket", hoje: true },
   { id: "validade", nome: "Validade de produto", desc: "produto vencido ou vencendo no estoque", hoje: true },
   { id: "chuva", nome: "Chuva lançada", desc: "quando alguém lança chuva", celular: true },
@@ -1974,7 +1976,7 @@ export default function App() {
   // outro login no mesmo celular aparece à parte (não adianta "tentar de novo" com outra pessoa)
   const filaMinha = fila.filter((x) => !x.uid || !usuarioNuvem || x.uid === usuarioNuvem.uid);
   const filaOutros = fila.filter((x) => !filaMinha.includes(x));
-  const NOME_LISTA_FILA = { compras: "compra", recomendacoes: "recomendação", execucoes: "execução", visitas: "visita técnica", ajustes: "ajuste de estoque", entregas: "entrega", custos: "custo", maquinas: "máquina", combustivel: "diesel", manutencoes: "manutenção", funcionarios: "funcionário", notas: "nota fiscal", chuvas: "chuva", colheita: "colheita", lavoura: "dados da lavoura", solo: "análise de solo", almoxarifado: "almoxarifado", historico: "registro de alterações", arquivos: "arquivo da fazenda", fazenda: "dados da fazenda", usuarios: "acesso", config: "lista da consultoria" };
+  const NOME_LISTA_FILA = { compras: "compra", recomendacoes: "recomendação", execucoes: "execução", visitas: "visita técnica", ajustes: "ajuste de estoque", entregas: "entrega", custos: "custo", maquinas: "máquina", combustivel: "diesel", manutencoes: "manutenção", funcionarios: "funcionário", notas: "nota fiscal", chuvas: "chuva", colheita: "colheita", barracao: "barracão de defensivos", lavoura: "dados da lavoura", solo: "análise de solo", almoxarifado: "almoxarifado", historico: "registro de alterações", arquivos: "arquivo da fazenda", fazenda: "dados da fazenda", usuarios: "acesso", config: "lista da consultoria" };
   const descreverItemFila = (x) => {
     const r = x.resumo; if (!r) return x.rotulo || "lançamento";
     const fz = r.fid ? (fazendas.find((f) => f.id === r.fid) || {}).nome : null;
@@ -6920,6 +6922,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     else setSecao(abrirInicial.s || "inicio");
     const lugar = qrDoLugar(abrirInicial.q);
     if (lugar && lugar.tipo === "tanque") { setSecao("diesel"); setAbrirDaMaquina({ tipo: "abast", tanqueId: lugar.id, em: Date.now() }); }
+    else if (lugar && lugar.tipo === "barracao") { setSecao("estoque"); setAbrirBarracao({ em: Date.now() }); }
     else if (lugar && lugar.tipo === "prat") { setSecao("diesel"); setAbrirDaMaquina({ tipo: "prateleira", local: lugar.local, em: Date.now() }); }
     else if (abrirInicial.q) setMaquinaQr({ id: abrirInicial.q, em: Date.now() });
     if (abrirInicial.m) setModulo(abrirInicial.m);
@@ -6982,6 +6985,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   const [notas, setNotas] = useState([]);
   const [chuvas, setChuvas] = useState([]);
   const [colheitas, setColheitas] = useState([]);
+  const [barracao, setBarracao] = useState([]);        // barracão de defensivos: retiradas e devoluções
+  const [abrirBarracao, setAbrirBarracao] = useState(null);
   const [pronto, setPronto] = useState(false);
 
   const [historico, setHistorico] = useState([]);
@@ -7023,6 +7028,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       ...(veCustos ? [NuvemDados.observarColecao(f, "notas", safra, setNotas)] : []),
       NuvemDados.observarColecao(f, "chuvas", safra, setChuvas),
       NuvemDados.observarColecao(f, "colheita", safra, setColheitas),
+      NuvemDados.observarColecao(f, "barracao", safra, setBarracao),
       NuvemDados.observarColecao(f, "lavoura", safra, setLavoura),
       ...(consultor ? [NuvemDados.observarColecao(f, "historico", safra, (l) => {
         const ordenado = l.slice().sort((a, b) => (a.data || "").localeCompare(b.data || ""));
@@ -7068,6 +7074,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
         sGet(kFunc(fazenda.id), []).then(setFuncionarios),
         sGet(kNotas(fazenda.id, safra), []).then(setNotas),
         sGet(kColh(fazenda.id, safra), []).then(setColheitas),
+        sGet(kBarr(fazenda.id, safra), []).then(setBarracao),
         sGet(kProgramas(fazenda.id), {}).then((v) => { setProgramas(v || {}); setProgramasPronto(true); }),
       ]);
       setEntregas(en);
@@ -7143,7 +7150,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
   // então não precisei mexer em nenhum lugar que chama o gravar.
   const DESTINOS = {
     prog: ["col", "compras"], apl: ["rec", null], vis: ["col", "visitas"],
-    aju: ["col", "ajustes"], chuva: ["col", "chuvas"], colheita: ["col", "colheita"], lavoura: ["col", "lavoura"], ent: ["col", "entregas"], custo: ["col", "custos"], maq: ["colperm", "maquinas"],
+    aju: ["col", "ajustes"], chuva: ["col", "chuvas"], colheita: ["col", "colheita"], barracao: ["col", "barracao"], lavoura: ["col", "lavoura"], ent: ["col", "entregas"], custo: ["col", "custos"], maq: ["colperm", "maquinas"],
     solo: ["colperm", "solo"], comb: ["colperm", "combustivel"], manut: ["colperm", "manutencoes"], almox: ["colperm", "almoxarifado"], cotpec: ["colperm", "cotacoesPecas"], ponto: ["col", "ponto"], checklist: ["colperm", "checklists"], pontocfg: ["doc", "pontoConfig"], func: ["colperm", "funcionarios"], notas: ["col", "notas"],
     log: ["col", "historico"], kml: ["doc", "kml"], fotomapa: ["doc", "fotosMapa"], doc: ["doc", "documentos"], programas: ["doc", "programas"], simfaz: ["doc", "simulacoes"], adubosfaz: ["doc", "adubosSim"],
   };
@@ -7476,7 +7483,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
             if (r.vencida) vencidas.push({ nome, texto: r.falta != null && r.falta <= 0 ? `${nome}: passou ${fmtN(-r.falta)} h do alvo (${fmtN(r.prox.proximoHorimetro)} h)` : `${nome}: data era ${fmtD(r.prox.proximaData)}` });
             else if (r.perto) perto.push({ nome, texto: `${nome}: faltam ${fmtN(r.falta)} h` }); }
           return { vencidas, perto, problemas: problemasAbertos(checklists) };
-        } catch (e) { return null; } })()} colheitas={mostrar("colheita") ? colheitas : null} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
+        } catch (e) { return null; } })()} colheitas={mostrar("colheita") ? colheitas : null} barracao={mostrar("estoque") ? barracao : null} estoque={(() => { try { return calcularEstoque(); } catch (e) { return []; } })()} kml={kml} custos={custos} fazenda={fazenda} apls={apls} lavoura={lavoura} visitas={visitas} notas={notas} chuvas={chuvas} veFinanceiro={veFinanceiro && veCustos}
           irPara={(sec, mod, aba) => { setSecao(sec); setModulo(mod || null); setAbaFin(aba || null); }} />
       )}
       {verResumo && <ResumoSemana onFechar={() => setVerResumo(false)} opcoes={{ operacoes: !!mostrar("operacoes"), maquinas: !!mostrar("diesel"), financeiro: !!veFinanceiro }}
@@ -7882,7 +7889,10 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
             if (novos.length > 0 && onSalvarProdutos) onSalvarProdutos([...catalogo, ...novos].sort((a, b) => a.nome.localeCompare(b.nome)));
           } catch (e) {}
         }} />}
-      {secao === "estoque" && <SecaoEstoque linhas={calcularEstoque()} ajustes={ajustes} entregas={entregas} usuario={usuario} registrar={registrar} notas={notas} abrirRelatorio={(cmd) => { setComandoRel(cmd); setSecao("rel"); }}
+      {secao === "estoque" && <SecaoEstoque barracao={{ fazenda, apls, registros: barracao, abrir: abrirBarracao, onSalvar: (v) => gravar(kBarr(fazenda.id, safra), v, setBarracao, barracao),
+          onMudarModo: onAtualizarFazenda && (consultor || (papel === "fazenda" && /produtor/i.test(String((usuario || {}).funcao || "")))) ? (m) => { onAtualizarFazenda({ ...fazenda, barracaoModo: m }); registrar && registrar("Barracão de defensivos", m === "obrigatorio" ? "obrigatório" : m === "nao" ? "não usar" : "opcional"); } : null,
+          nomesEquipe: [...new Set([...((pontoCfg && pontoCfg.pessoas) || []).map((p) => p.nome), ...(funcionarios || []).map((f) => f.nome)].filter(Boolean).map((n) => String(n).trim()))].sort((a, b) => a.localeCompare(b, "pt")) }}
+        linhas={calcularEstoque()} ajustes={ajustes} entregas={entregas} usuario={usuario} registrar={registrar} notas={notas} abrirRelatorio={(cmd) => { setComandoRel(cmd); setSecao("rel"); }}
         prog={prog} fornecedores={fornecedores} onSalvarFornecedores={onSalvarFornecedores} fazendaNome={fazenda.nome} consultor={consultor} podeCorrigir={podeCorrigir}
         onLerPedido={null}
         irmas={(fazendas || []).filter((f) => saoIrmas(fazenda, f)).map((f) => ({ f, safra: safraAtualDe(f) }))}
@@ -7951,7 +7961,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "apl" && modulo && modulo !== "programa" && (
         <SecaoAplicacoes maquinas={maquinas} podeApagar={podeApagar} kml={kml} destacar={destacarRec} programas={programas} fazenda={fazenda} apls={apls} modulo={modulo} estoque={calcularEstoque()}
           consultor={podeRec} usuario={usuario} historico={historico} registrar={registrar} naNuvem={naNuvem} irmas={(fazendas || []).filter((f) => saoIrmas(fazenda, f))}
-          lavoura={lavoura} equipe={equipe} onSalvar={(v) => gravar(kApl(fazenda.id, safra), v, setApls, apls)} onAtualizarLavoura={(v) => gravar(kLavoura(fazenda.id, safra), v, setLavoura, lavoura)} />
+          lavoura={lavoura} equipe={equipe} onSalvar={(v) => gravar(kApl(fazenda.id, safra), v, setApls, apls)} onAtualizarLavoura={(v) => gravar(kLavoura(fazenda.id, safra), v, setLavoura, lavoura)}
+          barracao={mostrar("estoque") ? barracao : null} onIrBarracao={() => { setSecao("estoque"); setAbrirBarracao({ em: Date.now() }); }} />
       )}
       {secao === "rel" && (
         <SecaoRelatorios fazenda={fazenda} prog={prog} apls={apls} ajustes={ajustes} consultor={consultor} maquinas={maquinas} programas={programas} lavoura={lavoura}
@@ -9584,10 +9595,16 @@ function caminhoesNaEstrada(colheitas, agoraMs) {
     return { c, horas: isFinite(t) ? Math.max(0, (agora - t) / 3600000) : 0 };
   }).filter((x) => x.horas <= 96).sort((a, b) => b.horas - a.horas);
 }
-function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo, colheitas }) {
+function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinanceiro, irPara, custos, kml, estoque, avisosMaquinas, onResumo, colheitas, barracao }) {
   const hoje = hojeISO();
   const hojeMs = Date.now();
   const linhas = [];
+  // barracão: aplicação lançada como feita, mas a sobra do defensivo não voltou
+  if (barracao && barracao.length && avisoLigado("barracao", "hoje")) {
+    const nv = conferenciasDoBarracao(barracao, apls, fazenda.talhoes).filter((c) => c.situacao === "naoVoltou");
+    if (nv.length) linhas.push({ cor: C.vermelho, icone: "🧪", titulo: `${nv.length} aplicaç${nv.length === 1 ? "ão" : "ões"} com sobra que não voltou ao barracão`,
+      sub: nv.slice(0, 2).map((c) => `${c.nome}: ${c.linhas.filter((l) => l.situacao === "naoVoltou").map((l) => `${l.produto} ${fmtN(l.sobra)} ${l.base}`).join(", ")}`).join(" · "), ir: () => irPara("estoque") });
+  }
   // caminhões que saíram com carga e ainda não deram baixa com o ticket
   const estrada = caminhoesNaEstrada(colheitas, hojeMs);
   if (estrada.length && avisoLigado("caminhoes", "hoje")) {
@@ -9652,7 +9669,7 @@ function PainelHoje({ fazenda, apls, lavoura, visitas, notas, chuvas, veFinancei
   const agora = new Date();
   const dataHoje = agora.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
   const semana = agora.toLocaleDateString("pt-BR", { weekday: "long" });
-  const ICONE_HOJE = { "🚜": "trator", "🛡️": "escudo", "🐛": "praga", "💸": "cifrao", "🚚": "colheita" };
+  const ICONE_HOJE = { "🚜": "trator", "🛡️": "escudo", "🐛": "praga", "💸": "cifrao", "🚚": "colheita", "🧪": "insumos" };
   const tile = (valor, rotulo, alerta) => (
     <div style={{ background: C.fundo, borderRadius: 11, padding: "7px 9px", minWidth: 0 }}>
       <div className="titulo" style={{ fontWeight: 900, fontSize: 19, lineHeight: 1.1, color: alerta ? C.vermelho : C.navy, fontVariantNumeric: "tabular-nums" }}>{valor}</div>
@@ -12670,7 +12687,10 @@ function CaminhoDoProduto({ linha, prog }) {
   );
 }
 
-function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, fornecedores, onSalvarFornecedores, fazendaNome, consultor, podeCorrigir, onSalvarAjustes, onSalvarEntregas, onLerPedido, irmas, onGravarNaIrma, notas, abrirRelatorio }) {
+function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, fornecedores, onSalvarFornecedores, fazendaNome, consultor, podeCorrigir, onSalvarAjustes, onSalvarEntregas, onLerPedido, irmas, onGravarNaIrma, notas, abrirRelatorio, barracao }) {
+  // 🧪 barracão de defensivos (retirada/devolução): tela própria dentro do Estoque
+  const [verBarracao, setVerBarracao] = useState(!!(barracao && barracao.abrir));
+  useEffect(() => { if (barracao && barracao.abrir) setVerBarracao(true); }, [barracao && barracao.abrir && barracao.abrir.em]);
   // notas que o escritório já lançou e cujo produto ainda não chegou (ou não chegou inteiro)
   const notasAguardando = notasComChegada(notas, entregas, prog).filter((c) => c.aguardando);
   // transferir produto para outra fazenda do grupo: só em 👥 Insumos do grupo (🔁), não mais aqui
@@ -12692,8 +12712,21 @@ function SecaoEstoque({ linhas, ajustes, entregas, usuario, registrar, prog, for
   const visiveis = linhas.filter((l) => filtroCiclo === "todos" || l.ciclo === filtroCiclo || l.ciclo === "Ambas");
   const temSafrinha = linhas.some((l) => l.ciclo === "Safrinha" || l.ciclo === "Ambas");
 
+  if (barracao && verBarracao) return <BarracaoDefensivos {...barracao} usuario={usuario} registrar={registrar} onVoltar={() => setVerBarracao(false)} />;
+  const confsB = barracao ? conferenciasDoBarracao(barracao.registros, barracao.apls, (barracao.fazenda || {}).talhoes) : [];
+  const alertaB = confsB.filter((c) => c.situacao === "naoVoltou").length;
   return (
     <div>
+      {barracao && modoBarracao(barracao.fazenda) === "nao" && barracao.onMudarModo && (
+        <button className="nao-imprimir" onClick={() => setVerBarracao(true)} style={{ background: "transparent", border: "none", color: C.cinza, fontSize: 12, fontWeight: 700, padding: "0 0 8px" }}>🧪 Barracão de defensivos: não usado nesta fazenda · mudar</button>
+      )}
+      {barracao && modoBarracao(barracao.fazenda) !== "nao" && (
+        <button className="nao-imprimir" onClick={() => setVerBarracao(true)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "11px 12px", background: "#fff", border: `1.5px solid ${alertaB ? C.vermelho : C.borda}`, borderRadius: 12, marginBottom: 10, textAlign: "left" }}>
+          <span style={{ fontSize: 24 }}>🧪</span>
+          <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14.5 }}>Barracão de defensivos</b>{modoBarracao(barracao.fazenda) === "obrigatorio" ? <span style={{ marginLeft: 6, fontSize: 11, fontWeight: 900, color: C.vermelho }}>obrigatório</span> : null}<br /><span style={{ fontSize: 12, color: alertaB ? C.vermelho : C.cinza, fontWeight: alertaB ? 800 : 600 }}>{alertaB ? `⚠️ ${alertaB} aplicação(ões) com sobra que não voltou` : "quem levou, quanto levou e o que voltou"}</span></span>
+          <b style={{ color: C.navy }}>›</b>
+        </button>
+      )}
       {notasAguardando.length > 0 && (
         <div style={{ background: C.amareloBg, border: `1.5px solid ${C.amarelo}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
           <div style={{ fontWeight: 900, fontSize: 13.5, color: C.navy }}>🧾 Nota lançada pelo escritório — produto ainda não chegou</div>
@@ -24451,6 +24484,7 @@ function TelaCampoMaquina({ perfil, fazenda, naNuvem, onSair, qr }) {
     const lugar = qr && qrDoLugar(qr.id);
     if (!lugar) return;
     if (lugar.tipo === "tanque") { setAviso(""); setAbastecer({ maquinaId: "", tanqueId: lugar.id }); }
+    else if (lugar.tipo === "barracao") setAviso("🧪 Barracão de defensivos: a retirada é lançada por quem tem o app completo (Estoque → Barracão).");
     else setAviso(`📍 Prateleira ${lugar.local}: a retirada de peças é feita pelo almoxarife, no app completo.`);
   }, [qr && qr.em]);
   const salvarAbastecimento = (c) => {
@@ -25216,11 +25250,77 @@ async function entregarPdf(blob, nome, paraImprimir) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return w ? "aberto" : "baixado";
 }
+// ---- barracão de defensivos ----
+const nomeDaRecomendacao = (a, talhoes) => {
+  if (!a) return "sem recomendação";
+  const ts = talhoesDaRecomendacao(a, talhoes || []).map((t) => t.nome).filter(Boolean);
+  return `${a.tipo || "Aplicação"}${a.alvo ? " · " + a.alvo : ""}${ts.length ? " · " + (ts.length > 3 ? ts.slice(0, 3).join(", ") + " +" + (ts.length - 3) : ts.join(", ")) : ""}`;
+};
+// o que a recomendação pede de cada produto (dose × área), na unidade-base: só os talhões que faltam (ou todos, se já fez tudo)
+function previstoDaRecomendacao(apl, talhoes) {
+  const todos = talhoesDaRecomendacao(apl, talhoes || []);
+  const faltam = todos.filter((t) => !(apl.execucoes || {})[t.id]);
+  const ts = faltam.length ? faltam : todos;
+  const m = {};
+  for (const t of ts) {
+    for (const x of consumoDaExecucao(apl.produtos, null, areaAplicada(apl, t), t.id)) {
+      if (!(x.v > 0)) continue;
+      const k = chaveProduto(x.nome);
+      (m[k] || (m[k] = { produto: x.nome, base: x.base, previsto: 0 })).previsto += x.v;
+    }
+  }
+  return { talhoes: ts, produtos: Object.values(m) };
+}
+// por recomendação: levou (retirado − devolvido) × gastou (execuções lançadas depois da 1ª retirada)
+function conferenciaBarracao(registros, apl, talhoes) {
+  const doApl = (registros || []).filter((r) => r && r.aplId === (apl ? apl.id : "") && (r.tipo === "retirada" || r.tipo === "devolucao"));
+  const m = {};
+  const linha = (nome, base) => { const k = chaveProduto(nome); return m[k] || (m[k] = { produto: nome, base: base || "", retirado: 0, devolvido: 0, usado: 0 }); };
+  for (const r of doApl) for (const it of r.itens || []) { if (!it || !it.produto || !(num(it.qtd) > 0)) continue; const l = linha(it.produto, it.base); l[r.tipo === "retirada" ? "retirado" : "devolvido"] += num(it.qtd); }
+  const desde = doApl.filter((r) => r.tipo === "retirada").map((r) => r.data || "").filter(Boolean).sort()[0] || "";
+  let feitos = 0, total = 0;
+  if (apl) {
+    for (const t of talhoesDaRecomendacao(apl, talhoes || [])) {
+      total++;
+      const ex = (apl.execucoes || {})[t.id];
+      if (!ex) continue;
+      const dataEx = String(ex.data || ex.dataFim || "");
+      if (desde && dataEx && dataEx < desde) continue;    // aplicação feita antes de usar o barracão: fica fora da conta
+      feitos++;
+      for (const x of consumoDaExecucao(apl.produtos, ex, areaAplicada(apl, t), t.id)) { const k = chaveProduto(x.nome); if (m[k]) m[k].usado += x.v; }
+    }
+  }
+  const linhas = Object.values(m).map((l) => {
+    const levou = l.retirado - l.devolvido, sobra = levou - l.usado;
+    const tol = Math.max(levou * 0.02, l.base === "un" ? 0.5 : 0.05);
+    return { ...l, levou, sobra, situacao: Math.abs(sobra) <= tol ? "ok" : sobra > 0 ? "naoVoltou" : "gastouMais" };
+  });
+  const terminou = total > 0 && feitos >= total && (apl ? (talhoesDaRecomendacao(apl, talhoes || []).every((t) => (apl.execucoes || {})[t.id])) : false);
+  const situacao = !linhas.length ? "vazio" : !terminou ? "emCampo" : linhas.some((l) => l.situacao === "naoVoltou") ? "naoVoltou" : linhas.some((l) => l.situacao === "gastouMais") ? "gastouMais" : "ok";
+  const datas = doApl.map((r) => r.data || "").filter(Boolean).sort();
+  return { aplId: apl ? apl.id : "", linhas, situacao, terminou, desde, ultima: datas[datas.length - 1] || "", registros: doApl };
+}
+// todas as recomendações que passaram pelo barracão, a mais recente primeiro
+function conferenciasDoBarracao(registros, apls, talhoes) {
+  const ids = [...new Set((registros || []).filter((r) => r && (r.tipo === "retirada" || r.tipo === "devolucao")).map((r) => r.aplId || ""))];
+  return ids.map((id) => {
+    const apl = (apls || []).find((a) => a.id === id) || null;
+    const c = conferenciaBarracao(registros, apl || (id ? { id, produtos: [], talhaoIds: [] } : null), talhoes);
+    return { ...c, aplId: id, apl, nome: apl ? nomeDaRecomendacao(apl, talhoes) : (id ? ((c.registros[0] || {}).aplNome || "recomendação apagada") : "Retirada avulsa (sem recomendação)") };
+  }).sort((a, b) => (b.ultima || "").localeCompare(a.ultima || ""));
+}
+// como a fazenda usa o barracão: "nao" (escondido), "opcional" (padrão) ou "obrigatorio"
+const modoBarracao = (fazenda) => (fazenda && ["nao", "obrigatorio"].includes(fazenda.barracaoModo) ? fazenda.barracaoModo : "opcional");
+// obrigatório: pulverização só vira "feita" se alguém lançou a retirada dela no barracão
+const faltaRetiradaBarracao = (fazenda, registros, apl) => modoBarracao(fazenda) === "obrigatorio" && !!apl && moduloDe(apl) === "pulverizacao"
+  && !(registros || []).some((r) => r && r.tipo === "retirada" && r.aplId === apl.id);
+const SITUACAO_BARRACAO = { ok: ["✓ Conferido", "#E6F4EA", "#1E6B3A"], naoVoltou: ["⚠️ Sobra não voltou", "#FDECEC", "#A3262A"], gastouMais: ["⚠️ Gastou mais do que levou", "#FFF4D6", "#7A5C00"], emCampo: ["🚜 Aplicação em andamento", "#EAF0F8", "#17335F"], vazio: ["—", "#F2F2F2", "#666"] };
 // QR que não é de máquina: "tanque:<id>" (tanque de diesel) e "prat:<nome>" (prateleira do almoxarifado)
 function qrDoLugar(q) {
   const t = String(q || "");
   if (t.startsWith("tanque:")) return { tipo: "tanque", id: t.slice(7) };
   if (t.startsWith("prat:")) return { tipo: "prat", local: t.slice(5) };
+  if (t === "barracao") return { tipo: "barracao" };
   return null;
 }
 // prateleiras = os "locais" escritos nas peças do almoxarifado
@@ -25230,8 +25330,9 @@ function prateleirasDoAlmox(almox) {
   return [...m.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
 }
 // etiquetas extras: tanques e prateleiras (não são máquinas; entram só se marcar)
-function etiquetasExtras(tanques, prateleiras) {
+function etiquetasExtras(tanques, prateleiras, semBarracao) {
   return [
+    ...(semBarracao ? [] : [{ id: "barracao", nome: "Barracão de defensivos", tipo: "Barracão de defensivos", instrucao: "Retirar produto para a aplicação · devolver a sobra", extra: "barr" }]),
     ...(tanques || []).filter((t) => t && t.id).map((t) => ({ id: "tanque:" + t.id, nome: `Tanque de diesel · ${t.nome || "tanque"}`, tipo: "Tanque de diesel", instrucao: "Abastecer saindo deste tanque: escolha a máquina e os litros", extra: "tanque" })),
     ...(prateleiras || []).map((p) => ({ id: "prat:" + p, nome: `Prateleira ${p}`, tipo: "Almoxarifado", instrucao: "Ver e retirar as peças desta prateleira", extra: "prat" })),
   ];
@@ -25330,13 +25431,13 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda, ta
         <div className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 10 }}>
           <button onClick={() => setVerExtras(!verExtras)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
             <span style={{ fontSize: 20 }}>🛢</span>
-            <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>Tanque de diesel e prateleiras</b><br /><span style={{ fontSize: 12, color: C.cinza }}>{extras.filter((x) => extrasSim.has(x.id)).length} de {extras.length} marcados · QR no tanque abre o abastecimento; na prateleira, as peças dela</span></span>
+            <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>Barracão, tanque de diesel e prateleiras</b><br /><span style={{ fontSize: 12, color: C.cinza }}>{extras.filter((x) => extrasSim.has(x.id)).length} de {extras.length} marcados · barracão: retirada e devolução de defensivo; tanque: abastecimento; prateleira: as peças dela</span></span>
             <b style={{ color: C.navy }}>{verExtras ? "▴" : "▾"}</b>
           </button>
           {verExtras && extras.map((x) => (
             <label key={x.id} style={{ margin: 0, display: "flex", gap: 10, alignItems: "center", padding: "8px 4px", borderBottom: `1px solid ${C.fundo}`, cursor: "pointer" }}>
               <input type="checkbox" checked={extrasSim.has(x.id)} onChange={(e) => marcarExtra(x.id, e.target.checked)} style={{ width: 22, height: 22, flex: "none" }} />
-              <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: extrasSim.has(x.id) ? C.navy : C.cinza, fontSize: 14 }}>{x.extra === "tanque" ? "🛢 " : "📍 "}{x.nome}</b><br /><span style={{ fontSize: 11.5, color: C.cinza }}>{x.instrucao}</span></span>
+              <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: extrasSim.has(x.id) ? C.navy : C.cinza, fontSize: 14 }}>{x.extra === "tanque" ? "🛢 " : x.extra === "barr" ? "🧪 " : "📍 "}{x.nome}</b><br /><span style={{ fontSize: 11.5, color: C.cinza }}>{x.instrucao}</span></span>
             </label>
           ))}
           {verExtras && !(prateleiras || []).length && <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 6 }}>Prateleira aparece aqui quando a peça do almoxarifado tem o "local" escrito (ex.: P3).</div>}
@@ -25391,7 +25492,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda, ta
               {String(m.frota == null ? "" : m.frota).trim() && <div className="etq-frota" style={{ display: "inline-block", background: C.navy, color: "#fff", fontWeight: 900, fontSize: 28, borderRadius: 10, padding: "4px 16px", marginBottom: 8 }}>FROTA {String(m.frota).trim()}</div>}
               <div className="etq-nome" style={{ fontWeight: 900, color: C.navy, fontSize: 20, lineHeight: 1.15 }}>{m.nome}</div>
               <div style={{ fontSize: 13, color: C.cinza, margin: "4px 0 10px" }}>{[m.tipo, m.marca, fazenda.nome].filter(Boolean).join(" · ")}</div>
-              <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 16 }}>{m.extra === "tanque" ? "🛢" : m.extra === "prat" ? "📍" : "🚜"} Aponte a câmera do celular</div>
+              <div style={{ fontWeight: 900, color: C.verdeEscuro, fontSize: 16 }}>{m.extra === "tanque" ? "🛢" : m.extra === "prat" ? "📍" : m.extra === "barr" ? "🧪" : "🚜"} Aponte a câmera do celular</div>
               <div style={{ fontSize: 13, color: C.navyEscuro, marginTop: 2, lineHeight: 1.35 }}>{m.instrucao || "Pegar ou devolver (checklist e foto do horímetro) · abastecer · peças · manutenção"}</div>
             </div>
           </div>
@@ -35439,7 +35540,8 @@ function recomendacaoSoDoTalhao(apl, tid) {
   return so;
 }
 
-function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque, consultor, usuario, historico, registrar, lavoura, equipe, onSalvar, programas, destacar, kml, onAtualizarLavoura, irmas, naNuvem }) {
+function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque, consultor, usuario, historico, registrar, lavoura, equipe, onSalvar, programas, destacar, kml, onAtualizarLavoura, irmas, naNuvem, barracao, onIrBarracao }) {
+  const [semBarracaoOk, setSemBarracaoOk] = useState(null);   // consultoria marcou "mesmo assim" para esta recomendação
   // grava a execução de um talhão (pela janela de confirmação)
   const gravarExecucao = (apl, tid, dadosEx) => {
     const t = (fazenda.talhoes || []).find((x) => x.id === tid);
@@ -35892,7 +35994,14 @@ function SecaoAplicacoes({ maquinas, podeApagar, fazenda, apls, modulo, estoque,
             setModal(false);
           }} />
       )}
-      {confirmar && (
+      {confirmar && barracao && semBarracaoOk !== confirmar.apl.id && faltaRetiradaBarracao(fazenda, barracao, confirmar.apl) && (
+        <Modal onFechar={() => setConfirmar(null)} titulo="🧪 Falta a retirada no barracão">
+          <div style={{ fontSize: 14, color: C.navyEscuro, lineHeight: 1.5 }}>Nesta fazenda o barracão é <b>obrigatório</b>: antes de marcar a aplicação como feita, lance quanto de cada produto saiu do barracão para ela.</div>
+          <button onClick={() => { setConfirmar(null); onIrBarracao && onIrBarracao(); }} style={{ width: "100%", marginTop: 12, padding: 14, background: C.navy, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15.5 }}>📤 Lançar a retirada agora</button>
+          {consultor && <button onClick={() => setSemBarracaoOk(confirmar.apl.id)} style={{ width: "100%", marginTop: 8, padding: 10, background: "#fff", color: C.cinza, border: `1.5px solid ${C.borda}`, borderRadius: 12, fontWeight: 800, fontSize: 13 }}>Marcar como feita mesmo assim (consultoria)</button>}
+        </Modal>
+      )}
+      {confirmar && !(barracao && semBarracaoOk !== confirmar.apl.id && faltaRetiradaBarracao(fazenda, barracao, confirmar.apl)) && (
         <ModalExecucao estoque={estoque} aplicacao={confirmar.apl} nomeTalhao={tNome(confirmar.talhaoId)} areaHa={mod.usaSemeadura ? tAreaNaApl({ ...confirmar.apl, execucoes: {} }, confirmar.talhaoId) : tAreaNaApl(confirmar.apl, confirmar.talhaoId)} usuario={usuario} onFechar={() => setConfirmar(null)}
           etapas={mod.usaSemeadura} continuarDe={(confirmar.apl.execucoes || {})[confirmar.talhaoId] || null}
           variedadePadrao={(sementeDoTalhao(confirmar.apl, confirmar.talhaoId) || {}).nome || ""} sementeTalhao={sementeDoTalhao(confirmar.apl, confirmar.talhaoId)} variedades={(estoque || []).filter((l) => /^sementes?$/i.test(String(l.categoria || "")) || /semente|soja|milho|algod/i.test(String(l.produto || ""))).map((l) => l.produto)}
@@ -39151,6 +39260,178 @@ function CargaPeloQr({ modo, maquina: m, fazenda, kml, colheitas, usuario, onSal
   );
 }
 
+// 🧪 Barracão de defensivos
+function BarracaoDefensivos({ fazenda, apls, registros, onSalvar, usuario, registrar, nomesEquipe, abrir, onVoltar, onMudarModo }) {
+  const modo = modoBarracao(fazenda);
+  const talhoes = fazenda.talhoes || [];
+  const [modal, setModal] = useState(abrir ? "retirada" : null);   // retirada | devolucao | null
+  useEffect(() => { if (abrir) setModal("retirada"); }, [abrir && abrir.em]);
+  const [aberta, setAberta] = useState(null);
+  const confs = conferenciasDoBarracao(registros, apls, talhoes);
+  const naoVoltou = confs.filter((c) => c.situacao === "naoVoltou");
+  const emCampo = confs.filter((c) => c.situacao === "emCampo");
+  const salvar = (reg) => {
+    onSalvar([...(registros || []), reg]);
+    registrar && registrar(reg.tipo === "retirada" ? "Barracão — retirada" : "Barracão — devolução", `${reg.aplNome} · ${reg.quem} · ${reg.itens.map((i) => `${i.produto} ${fmtN(num(i.qtd))} ${i.base}`).join(", ")}`);
+    setModal(null); setAberta(reg.aplId || "");
+  };
+  const pill = (sit) => { const [t, bg, cor] = SITUACAO_BARRACAO[sit] || SITUACAO_BARRACAO.vazio; return <span style={{ background: bg, color: cor, borderRadius: 999, padding: "2px 9px", fontSize: 11.5, fontWeight: 900, whiteSpace: "nowrap" }}>{t}</span>; };
+  const td = { padding: "5px 4px", borderBottom: `1px solid ${C.fundo}`, fontSize: 12, textAlign: "right", whiteSpace: "nowrap" };
+  const bt = (cor) => ({ flex: 1, minWidth: 140, padding: "14px 12px", background: cor, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 15.5 });
+  return (
+    <div>
+      {onVoltar && <button onClick={onVoltar} className="nao-imprimir" style={{ background: "transparent", border: "none", color: C.navy, fontWeight: 800, fontSize: 14, padding: "4px 0", marginBottom: 6 }}>← Estoque</button>}
+      <div style={{ fontWeight: 900, fontSize: 18, color: C.navy }}>🧪 Barracão de defensivos</div>
+      <div style={{ fontSize: 12.5, color: C.navyEscuro, margin: "4px 0 10px", lineHeight: 1.45 }}>Quem tira produto para a aplicação lança aqui o quanto levou; na volta, lança a sobra que devolveu. O app confere com o que a aplicação gastou. <b>Não mexe no estoque</b>: o estoque continua baixando pela aplicação lançada.</div>
+      {onMudarModo && (
+        <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 12, padding: "8px 10px", marginBottom: 10 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 800, color: C.navy, marginBottom: 6 }}>Nesta fazenda o barracão é:</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[["nao", "Não usar"], ["opcional", "Opcional"], ["obrigatorio", "Obrigatório"]].map(([k, r]) => (
+              <button key={k} onClick={() => k !== modo && onMudarModo(k)} style={{ flex: 1, minWidth: 90, padding: "8px 6px", borderRadius: 10, fontWeight: 800, fontSize: 13, background: modo === k ? C.navy : "#fff", color: modo === k ? "#fff" : C.navy, border: `1.5px solid ${modo === k ? C.navy : C.borda}` }}>{r}</button>
+            ))}
+          </div>
+          <div style={{ fontSize: 11.5, color: C.cinza, marginTop: 5 }}>{modo === "obrigatorio" ? "A pulverização só pode ser marcada como feita depois de lançada a retirada dos produtos aqui." : modo === "nao" ? "O botão do barracão some do Estoque (os lançamentos antigos ficam guardados)." : "Usa quem quiser: lançar a retirada não é exigido para marcar a aplicação."}</div>
+        </div>
+      )}
+      <div className="nao-imprimir" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+        <button onClick={() => setModal("retirada")} style={bt(C.navy)}>📤 Retirar produto</button>
+        <button onClick={() => setModal("devolucao")} style={bt(C.verde)}>📥 Devolver sobra</button>
+      </div>
+      {naoVoltou.length > 0 && <div style={{ background: "#FDECEC", borderRadius: 10, padding: "8px 10px", marginBottom: 8, fontSize: 13, fontWeight: 800, color: "#A3262A" }}>⚠️ {naoVoltou.length} aplicação(ões) terminada(s) com produto que não voltou ao barracão</div>}
+      {emCampo.length > 0 && <div style={{ background: "#EAF0F8", borderRadius: 10, padding: "8px 10px", marginBottom: 8, fontSize: 13, fontWeight: 800, color: C.navy }}>🚜 {emCampo.length} retirada(s) com a aplicação ainda em andamento</div>}
+      <div className="imprimivel">
+        <div style={{ fontWeight: 900, fontSize: 15, color: C.navy, margin: "4px 0 6px" }}>Conferência do barracão · {fazenda.nome}</div>
+        {!confs.length && <div style={{ fontSize: 13, color: C.cinza, padding: "14px 0" }}>Nenhuma retirada lançada ainda. Toque em <b>📤 Retirar produto</b> quando alguém for levar defensivo para o campo.</div>}
+        {confs.map((c) => {
+          const ab = aberta === c.aplId;
+          return (
+            <div key={c.aplId || "avulsa"} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+              <button onClick={() => setAberta(ab ? null : c.aplId)} style={{ width: "100%", background: "transparent", border: "none", padding: 0, textAlign: "left", display: "flex", gap: 8, alignItems: "center" }}>
+                <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: C.navy, fontSize: 14 }}>{c.nome}</b><br /><span style={{ fontSize: 11.5, color: C.cinza }}>{c.registros.filter((r) => r.tipo === "retirada").length} retirada(s) · {c.registros.filter((r) => r.tipo === "devolucao").length} devolução(ões) · última {c.ultima ? fmtD(c.ultima) : "—"}</span></span>
+                {pill(c.situacao)}<b style={{ color: C.navy }}>{ab ? "▴" : "▾"}</b>
+              </button>
+              <div style={{ overflowX: "auto", marginTop: 8 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr>{["Produto", "Levou", "Devolveu", "Ficou no campo", "Aplicação gastou", "Diferença"].map((h, i) => <th key={i} style={{ ...td, textAlign: i ? "right" : "left", color: C.cinza, fontWeight: 800, fontSize: 11 }}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {c.linhas.map((l) => (
+                      <tr key={l.produto}>
+                        <td style={{ ...td, textAlign: "left", fontWeight: 800, color: C.navy, whiteSpace: "normal" }}>{l.produto}</td>
+                        <td style={td}>{fmtN(l.retirado)} {l.base}</td>
+                        <td style={td}>{l.devolvido ? `${fmtN(l.devolvido)} ${l.base}` : "—"}</td>
+                        <td style={td}>{fmtN(l.levou)} {l.base}</td>
+                        <td style={td}>{c.terminou || l.usado ? `${fmtN(l.usado)} ${l.base}` : "—"}</td>
+                        <td style={{ ...td, fontWeight: 900, color: !c.terminou ? C.cinza : l.situacao === "ok" ? "#1E6B3A" : l.situacao === "naoVoltou" ? "#A3262A" : "#7A5C00" }}>
+                          {!c.terminou ? "aguarda" : l.situacao === "ok" ? "✓" : `${l.sobra > 0 ? "falta voltar " : "gastou a mais "}${fmtN(Math.abs(l.sobra))} ${l.base}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {ab && (
+                <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
+                  {c.registros.slice().sort((a, b) => `${a.data} ${a.hora}`.localeCompare(`${b.data} ${b.hora}`)).map((r) => (
+                    <div key={r.id} style={{ fontSize: 12, color: C.navyEscuro, background: C.fundo, borderRadius: 8, padding: "5px 8px" }}>
+                      <b>{r.tipo === "retirada" ? "📤 Retirou" : "📥 Devolveu"}</b> {fmtD(r.data)}{r.hora ? ` ${r.hora}` : ""} · <b>{r.quem || "?"}</b>{r.registradoPor && r.registradoPor !== r.quem ? ` (lançado por ${r.registradoPor})` : ""}<br />
+                      {(r.itens || []).map((i) => `${i.produto} ${fmtN(num(i.qtd))} ${i.base}`).join(" · ")}{r.obs ? ` · "${r.obs}"` : ""}
+                    </div>
+                  ))}
+                  {!c.terminou && c.apl && <div style={{ fontSize: 11.5, color: C.cinza }}>A conferência fecha quando a aplicação de todos os talhões for lançada como feita.</div>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {confs.length > 0 && <div className="nao-imprimir" style={{ marginTop: 6 }}><BotaoPdfWhats nome={`barracao-${fazenda.nome}`} titulo={`Barracão de defensivos · ${fazenda.nome}`} /></div>}
+      {modal && <ModalBarracao tipo={modal} fazenda={fazenda} apls={apls} registros={registros} usuario={usuario} nomesEquipe={nomesEquipe} onFechar={() => setModal(null)} onSalvar={salvar} />}
+    </div>
+  );
+}
+function ModalBarracao({ tipo, fazenda, apls, registros, usuario, nomesEquipe, onFechar, onSalvar }) {
+  const talhoes = fazenda.talhoes || [];
+  const retirada = tipo === "retirada";
+  const eu = (usuario && usuario.nomeUsuario) || "";
+  // retirada: recomendações com talhão por fazer (mais nova primeiro); devolução: as que têm produto fora
+  const opcoes = retirada
+    ? (apls || []).filter((a) => (a.talhaoIds || []).some((tid) => !(a.execucoes || {})[tid]) && (a.produtos || []).some((p) => p && p.nome)).sort((a, b) => String(b.dataRecomendada || b.data || "").localeCompare(String(a.dataRecomendada || a.data || "")))
+    : conferenciasDoBarracao(registros, apls, talhoes).filter((c) => c.linhas.some((l) => l.levou > 0.0001)).map((c) => c.apl || { id: c.aplId, _nome: c.nome, produtos: [], talhaoIds: [] });
+  const [aplId, setAplId] = useState(opcoes.length === 1 ? opcoes[0].id : null);
+  const [quem, setQuem] = useState(eu);
+  const [obs, setObs] = useState("");
+  const [itens, setItens] = useState(null);
+  const [novo, setNovo] = useState({ produto: "", qtd: "", base: "L" });
+  const apl = aplId === "" ? null : opcoes.find((a) => a.id === aplId) || null;
+  useEffect(() => {
+    if (aplId === null) { setItens(null); return; }
+    if (retirada) {
+      const pr = apl ? previstoDaRecomendacao(apl, talhoes).produtos : [];
+      setItens(pr.map((p) => ({ produto: p.produto, base: p.base, previsto: p.previsto, qtd: String(Math.round(p.previsto * 100) / 100), sim: true })));
+    } else {
+      const c = conferenciaBarracao(registros, apl || (aplId ? { id: aplId, produtos: [], talhaoIds: [] } : null), talhoes);
+      // sugestão: o que levou e a aplicação não gastou (quando ela já foi lançada)
+      setItens(c.linhas.filter((l) => l.levou > 0.0001).map((l) => ({ produto: l.produto, base: l.base, previsto: l.levou, qtd: c.terminou && l.sobra > 0 ? String(Math.round(l.sobra * 100) / 100) : "", sim: true })));
+    }
+  }, [aplId]);
+  const escolhidos = (itens || []).filter((i) => i.sim && num(i.qtd) > 0);
+  const nomeApl = (a) => (a ? a._nome || nomeDaRecomendacao(a, talhoes) : "Sem recomendação (retirada avulsa)");
+  const pronto = aplId !== null && quem.trim() && escolhidos.length;
+  function gravar() {
+    if (!pronto) return;
+    const agora = new Date();
+    onSalvar({ id: idNovo(), tipo, aplId: aplId || "", aplNome: nomeApl(apl), data: diaLocal(agora), hora: `${String(agora.getHours()).padStart(2, "0")}:${String(agora.getMinutes()).padStart(2, "0")}`,
+      quem: quem.trim(), registradoPor: eu, uid: (window.Nuvem && Nuvem.uid && Nuvem.uid()) || "", obs: obs.trim(),
+      itens: escolhidos.map((i) => ({ produto: i.produto, qtd: Math.round(num(i.qtd) * 1000) / 1000, base: i.base })) });
+  }
+  const linhaBt = (sel) => ({ width: "100%", textAlign: "left", padding: "10px 12px", borderRadius: 10, border: `1.5px solid ${sel ? C.navy : C.borda}`, background: sel ? "#EAF0F8" : "#fff", marginBottom: 6, fontSize: 13.5, color: C.navy, fontWeight: 800 });
+  return (
+    <Modal onFechar={onFechar} titulo={retirada ? "📤 Retirar produto do barracão" : "📥 Devolver sobra ao barracão"}>
+      {aplId === null ? (
+        <div>
+          <div style={{ fontWeight: 800, color: C.navy, fontSize: 14, marginBottom: 6 }}>{retirada ? "Para qual aplicação?" : "A sobra é de qual aplicação?"}</div>
+          {!opcoes.length && <div style={{ fontSize: 13, color: C.cinza, marginBottom: 8 }}>{retirada ? "Nenhuma recomendação com talhão por fazer." : "Nenhum produto fora do barracão."}</div>}
+          {opcoes.map((a) => (
+            <button key={a.id} onClick={() => setAplId(a.id)} style={linhaBt(false)}>
+              {nomeApl(a)}{a.dataRecomendada ? <span style={{ display: "block", fontSize: 11.5, color: C.cinza, fontWeight: 700 }}>recomendada para {fmtD(a.dataRecomendada)}</span> : null}
+            </button>
+          ))}
+          {retirada && <button onClick={() => setAplId("")} style={{ ...linhaBt(false), color: C.cinza, fontWeight: 700 }}>Sem recomendação (retirada avulsa)</button>}
+        </div>
+      ) : (
+        <div>
+          <button onClick={() => setAplId(null)} style={{ ...linhaBt(true), marginBottom: 10 }}>{nomeApl(apl)} <span style={{ fontSize: 11.5, color: C.cinza }}>· trocar</span></button>
+          <label style={{ fontWeight: 800, color: C.navy, fontSize: 13.5 }}>{retirada ? "Quem está levando" : "Quem devolveu"}
+            <input value={quem} onChange={(e) => setQuem(e.target.value)} list="barracao-equipe" placeholder="nome de quem leva" />
+          </label>
+          <datalist id="barracao-equipe">{(nomesEquipe || []).map((n) => <option key={n} value={n} />)}</datalist>
+          <div style={{ fontWeight: 800, color: C.navy, fontSize: 13.5, margin: "10px 0 4px" }}>{retirada ? "Quanto está levando de cada produto" : "Quanto voltou de cada produto"}</div>
+          {retirada && apl && <div style={{ fontSize: 11.5, color: C.cinza, marginBottom: 4 }}>Já vem a conta da recomendação (dose × área dos talhões que faltam). Mude para o que levou de verdade.</div>}
+          {(itens || []).map((i, k) => (
+            <div key={i.produto + k} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderBottom: `1px solid ${C.fundo}` }}>
+              <input type="checkbox" checked={i.sim} onChange={(e) => setItens(itens.map((x, j) => (j === k ? { ...x, sim: e.target.checked } : x)))} style={{ width: 22, height: 22, flex: "none", marginTop: 0 }} />
+              <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: i.sim ? C.navy : C.cinza, fontSize: 13.5 }}>{i.produto}</b><br /><span style={{ fontSize: 11, color: C.cinza }}>{retirada ? (i.previsto ? `receita: ${fmtN(i.previsto)} ${i.base}` : "fora da receita") : `levou ${fmtN(i.previsto)} ${i.base}`}</span></span>
+              <input type="number" inputMode="decimal" value={i.qtd} onChange={(e) => setItens(itens.map((x, j) => (j === k ? { ...x, qtd: e.target.value, sim: true } : x)))} style={{ width: 90, marginTop: 0, textAlign: "right" }} />
+              <span style={{ width: 22, fontSize: 12.5, fontWeight: 800, color: C.navy }}>{i.base}</span>
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8 }}>
+            <input value={novo.produto} onChange={(e) => setNovo({ ...novo, produto: e.target.value })} placeholder="+ outro produto" style={{ flex: 1, marginTop: 0 }} />
+            <input type="number" inputMode="decimal" value={novo.qtd} onChange={(e) => setNovo({ ...novo, qtd: e.target.value })} placeholder="qtd" style={{ width: 70, marginTop: 0 }} />
+            <select value={novo.base} onChange={(e) => setNovo({ ...novo, base: e.target.value })} style={{ width: 62, marginTop: 0 }}>{["L", "kg", "un"].map((u) => <option key={u}>{u}</option>)}</select>
+            <button disabled={!novo.produto.trim() || !(num(novo.qtd) > 0)} onClick={() => { setItens([...(itens || []), { produto: novo.produto.trim(), base: novo.base, previsto: 0, qtd: novo.qtd, sim: true }]); setNovo({ produto: "", qtd: "", base: novo.base }); }} style={{ padding: "8px 10px", background: C.navy, color: "#fff", border: "none", borderRadius: 9, fontWeight: 800, opacity: novo.produto.trim() && num(novo.qtd) > 0 ? 1 : 0.4 }}>+</button>
+          </div>
+          <input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Observação (opcional)" style={{ marginTop: 10 }} />
+          <button disabled={!pronto} onClick={gravar} style={{ width: "100%", marginTop: 12, padding: 14, background: retirada ? C.navy : C.verde, color: "#fff", border: "none", borderRadius: 12, fontWeight: 900, fontSize: 16, opacity: pronto ? 1 : 0.45 }}>
+            {retirada ? "📤 Gravar retirada" : "📥 Gravar devolução"}
+          </button>
+          {!quem.trim() && <div style={{ fontSize: 12, color: C.vermelho, fontWeight: 700, marginTop: 4 }}>Escreva o nome de quem {retirada ? "está levando" : "devolveu"}.</div>}
+        </div>
+      )}
+    </Modal>
+  );
+}
 function FotoDoTicket({ carga: c, onFechar }) {
   return (
     <Modal onFechar={onFechar} titulo={`📄 Ticket${c.romaneio ? " nº " + c.romaneio : ""} · ${c.caminhao || ""}`}>
