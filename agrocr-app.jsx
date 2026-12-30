@@ -224,6 +224,8 @@ const ITENS_ACESSO = [
   ["diesel", "⛽ Máquinas, diesel e manutenção", "Máquinas"],
   ["almoxarifado", "🔩 Almoxarifado (peças, filtros, óleo)", "Máquinas"],
   ["ponto", "⏰ Ponto (bater o ponto)", "Máquinas"],
+  ["pontoEquipe", "⏰ Ver o ponto dos outros (Hoje, Espelho do mês, Resumo de horas)", "Máquinas"],
+  ["pontoGrupo", "⏰ Ver o ponto de todas as fazendas do grupo (sem isso, só da fazenda em que entrou)", "Máquinas"],
   ["financeiro", "💰 Financeiro (custos, compras, vendas, DRE, notas) e 👥 RH (funcionários)", "Dinheiro"],
   ["custos", "💵 Ver e lançar valores em R$ dentro do Financeiro", "Dinheiro", true],
   ["cotacoes", "💹 Cotações", "Dinheiro"],
@@ -263,15 +265,15 @@ const TELAS_MODO_AGRONOMO = ["panorama", "dados", "lavoura", "apl", "planoins", 
 const telaNoModo = (modo, id) => modo !== "agronomo" || TELAS_MODO_AGRONOMO.includes(id);
 const veRelatorioCompletoPragas = (f) => /monitor|agr[ôo]nomo/i.test(String(f || ""));
 // "apagar" e "insumosGrupo": Produtor e Gerente podem sem marcar; os outros só se a consultoria liberar
-const padraoAreaFazenda = (funcao, chave) => chave === "editarDados" ? /produtor/i.test(String(funcao || "")) : chave === "resumoGeral" ? /produtor|escrit/i.test(String(funcao || "")) : chave === "apagar" || chave === "insumosGrupo" ? /produtor|gerente/i.test(String(funcao || "")) : LANCAR_FAZENDA.includes(chave) ? false : !(["financeiro", "cotacoes", "programa"].includes(chave) && funcaoDeCampo(funcao));
+const padraoAreaFazenda = (funcao, chave) => chave === "pontoEquipe" ? /produtor|gerente|escrit/i.test(String(funcao || "")) : chave === "pontoGrupo" ? /produtor|escrit/i.test(String(funcao || "")) : chave === "editarDados" ? /produtor/i.test(String(funcao || "")) : chave === "resumoGeral" ? /produtor|escrit/i.test(String(funcao || "")) : chave === "apagar" || chave === "insumosGrupo" ? /produtor|gerente/i.test(String(funcao || "")) : LANCAR_FAZENDA.includes(chave) ? false : !(["financeiro", "cotacoes", "programa"].includes(chave) && funcaoDeCampo(funcao));
 // O que cada função pode, por padrão, nos acessos da EQUIPE (GerenteAgro): o titular escolhe a função e
 // ajusta se quiser. Chave ausente = pode (para as funções de confiança) — a lista diz o que NÃO pode.
 const CAMPO_VER = ["panorama", "dadosfazenda", "lavoura", "solo", "operacoes", "fungicidas", "estoque", "ndvi", "pluviometria", "previsao", "colheita", "visitas", "comunidade", "suporte", "guia", "ponto"];
 const PADRAO_FUNCAO_EQUIPE = {
   "Produtor": { tudo: true },
-  "Gerente": { tudo: true, nao: ["acessos"] },
-  "Engenheiro agrônomo": { tudo: true, nao: ["custos", "simulacoes", "excluir", "acessos"] },
-  "Escritório": { so: ["panorama", "estoque", "programa", "diesel", "almoxarifado", "ponto", "financeiro", "custos", "cotacoes", "insumosGrupo", "simulacoes", "relatorios", "documentos", "comunidade", "suporte", "cadastrar"] },
+  "Gerente": { tudo: true, nao: ["acessos", "pontoGrupo"] },
+  "Engenheiro agrônomo": { tudo: true, nao: ["custos", "simulacoes", "excluir", "acessos", "pontoEquipe", "pontoGrupo"] },
+  "Escritório": { so: ["panorama", "estoque", "programa", "diesel", "almoxarifado", "ponto", "pontoEquipe", "pontoGrupo", "financeiro", "custos", "cotacoes", "insumosGrupo", "simulacoes", "relatorios", "documentos", "comunidade", "suporte", "cadastrar"] },
   "Monitor de campo": { so: CAMPO_VER },
   "Operador de máquinas": { so: ["panorama", "operacoes", "fungicidas", "estoque", "pluviometria", "previsao", "colheita", "diesel", "almoxarifado", "comunidade", "suporte", "guia", "ponto"] },
 };
@@ -7039,6 +7041,13 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     return { cfg: await sGet(kPontoCfg(f.id), null), batidas: [].concat(...listas) };
   }
 
+  // ajuste de ponto feito no espelho de OUTRA fazenda do grupo: grava na safra atual dela
+  async function gravarPontoEm(f, rec) {
+    const s = safraAtualDe(f);
+    if (naNuvem) await NuvemDados.gravarColecao(f.id, "ponto", s, [], [rec]);
+    else { const l = await sGet(kPonto(f.id, s), []); await sSet(kPonto(f.id, s), [...(l || []), rec]); }
+  }
+
   async function gravar(chave, valor, setLocal, anterior) {
     setLocal(valor); setSalvando(true);
     try {
@@ -7859,8 +7868,8 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
 
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
       {secao === "checklist" && mostrar("diesel") && <SecaoChecklist kml={kml} colheitas={colheitas} onSalvarColheita={(v) => gravar(kColh(fazenda.id, safra), v, setColheitas, colheitas)} onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
-      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
-        irmas={(fazendas || []).filter((f) => saoIrmas(fazenda, f))} carregarPontoDe={carregarPontoDe}
+      {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!mostrar("pontoEquipe")} podeCadastrar={!!(consultor || ehProdutor)} funcionarios={funcionarios}
+        irmas={mostrar("pontoGrupo") ? (fazendas || []).filter((f) => saoIrmas(fazenda, f)) : []} carregarPontoDe={carregarPontoDe} gravarPontoEm={gravarPontoEm}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
 
@@ -25351,20 +25360,56 @@ function pessoasPelasBatidas(batidas, pessoas) {
   for (const b of batidas || []) if (String(b.pessoaId || "").startsWith("u-") && !(pessoas || []).some((p) => p.id === b.pessoaId) && !out.some((p) => p.id === b.pessoaId)) out.push({ id: b.pessoaId, nome: b.pessoaNome || "?", funcao: "pelo login do app", pin: "" });
   return out;
 }
-function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios, souConsultoria, irmas, carregarPontoDe }) {
+function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, podeCadastrar, onSalvarConfig, funcionarios, souConsultoria, irmas: irmasP, carregarPontoDe, gravarPontoEm }) {
+  const irmas = irmasP || [];
+  const cadastra = podeCadastrar == null ? podeGerir : podeCadastrar;
   const cfg = { ...PONTO_PADRAO, ...(config || {}), jornada: { ...PONTO_PADRAO.jornada, ...((config || {}).jornada || {}) } };
   const pessoas = (cfg.pessoas || []).filter((p) => !p.inativa);
   const euPessoa = pessoaDoLogin(usuario, pessoas, souConsultoria);
   const deLogin = pessoasPelasBatidas(batidas, cfg.pessoas || []);
-  const [aba, setAba] = useState(podeGerir && !pessoas.length && !euPessoa ? "pessoas" : "bater");
+  const [aba, setAba] = useState(cadastra && !pessoas.length && !euPessoa ? "pessoas" : "bater");
+  // ---- fazendas do grupo: Hoje, Espelho e Resumo mostram todas (ou a escolhida) ----
+  const todasF = [fazenda, ...irmas.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt"))];
+  const [escopo, setEscopo] = useState(irmas.length ? "todas" : fazenda.id);
+  const escolhidas = escopo === "todas" ? todasF : todasF.filter((f) => f.id === escopo);
+  const [dadosG, setDadosG] = useState({});   // fazendaId -> {cfg, batidas} | {erro}
+  const [carregandoG, setCarregandoG] = useState(false);
+  const veGrupo = podeGerir && ["hoje", "espelho", "resumo"].includes(aba);
+  useEffect(() => {
+    if (!veGrupo || !carregarPontoDe) return;
+    // a fazenda em que entrou só precisa da nuvem no Resumo (safras antigas); nas outras abas usa o que já está aberto
+    const faltam = escolhidas.filter((f) => !dadosG[f.id] && (f.id !== fazenda.id || aba === "resumo"));
+    if (!faltam.length) return;
+    let vivo = true; setCarregandoG(true);
+    Promise.all(faltam.map((f) => carregarPontoDe(f).then((r) => [f.id, r], (e) => [f.id, { erro: (e && e.message) || "não abriu" }]))).then((res) => {
+      if (!vivo) return; setDadosG((d) => ({ ...d, ...Object.fromEntries(res) })); setCarregandoG(false);
+    });
+    return () => { vivo = false; };
+  }, [veGrupo, escopo, aba]);
+  const dadosDe = (f) => {
+    const d = dadosG[f.id];
+    if (f.id !== fazenda.id) return d && !d.erro ? d : null;
+    const vistos = new Set((batidas || []).map((b) => b.id));
+    return { cfg: config, batidas: [...((d && !d.erro && d.batidas) || []).filter((b) => !vistos.has(b.id)), ...(batidas || [])] };
+  };
+  const cfgDe = (f) => { const c = (dadosDe(f) || {}).cfg || {}; return { ...PONTO_PADRAO, ...c, jornada: { ...PONTO_PADRAO.jornada, ...(c.jornada || {}) } }; };
+  const pessoasDe = (f, comInativos) => { const d = dadosDe(f); if (!d) return []; const c = cfgDe(f); return [...(c.pessoas || []).filter((p) => comInativos || !p.inativa), ...pessoasPelasBatidas(d.batidas, c.pessoas || [])]; };
+  const prontasG = escolhidas.filter((f) => dadosDe(f));
+  const comErroG = escolhidas.filter((f) => dadosG[f.id] && dadosG[f.id].erro);
+  const gravarEm = async (f, rec) => {
+    if (f.id === fazenda.id) { onBater(rec); return; }
+    try { await gravarPontoEm(f, rec); } catch (e) {}
+    setDadosG((d) => ({ ...d, [f.id]: { ...(d[f.id] || {}), batidas: [...((d[f.id] || {}).batidas || []), rec] } }));
+  };
+  const [espSel, setEspSel] = useState("");
   const [comoFunciona, setComoFunciona] = useState(false);
   const ABAS = [
     ["bater", "⏰", "Bater ponto", "Chegada, almoço e saída"],
     ["hoje", "📋", "Hoje", "Quem já chegou"],
     ["espelho", "📅", "Espelho do mês", "Horas, extras e faltas"],
     ["pessoas", "👥", "Pessoas e escala", "Cadastro, senha e lei 5×2"],
-    ["resumo", "📊", "Resumo de horas", (irmas || []).length ? "Todas as fazendas, por período" : "Todos de uma vez, por período"],
-  ];
+    ["resumo", "📊", "Resumo de horas", irmas.length ? "Todas as fazendas, por período" : "Todos de uma vez, por período"],
+  ].filter(([id]) => id !== "pessoas" || cadastra);
   const passo = (n, feito, titulo, texto, ir) => (
     <button onClick={ir} style={{ display: "flex", gap: 10, alignItems: "flex-start", width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${feito ? C.verde : C.borda}`, borderRadius: 12, padding: "9px 11px", marginBottom: 6 }}>
       <span style={{ flex: "none", width: 26, height: 26, borderRadius: 13, background: feito ? C.verde : C.navy, color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13 }}>{feito ? "✓" : n}</span>
@@ -25402,55 +25447,63 @@ function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir
         </>
       )}
       {aba === "bater" && <BaterPonto euPessoa={euPessoa} fazenda={fazenda} kml={kml} usuario={usuario} pessoas={pessoas} cfg={cfg} batidas={batidas} onBater={onBater} podeGerir={podeGerir} irPessoas={() => setAba("pessoas")} />}
-      {aba === "hoje" && podeGerir && <PontoHoje pessoas={[...pessoas, ...deLogin]} batidas={batidas} />}
-      {aba === "espelho" && podeGerir && <EspelhoPonto fazenda={fazenda} pessoas={[...(cfg.pessoas || []), ...deLogin]} cfg={cfg} batidas={batidas} usuario={usuario} onBater={onBater} />}
-      {aba === "pessoas" && podeGerir && <PessoasPonto cfg={cfg} config={config} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
-      {aba === "resumo" && podeGerir && <ResumoHorasGrupo fazenda={fazenda} irmas={irmas || []} carregar={carregarPontoDe} />}
+      {veGrupo && irmas.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <label style={{ marginTop: 0 }}>De quais fazendas</label>
+          <select value={escopo} onChange={(e) => { setEscopo(e.target.value); setEspSel(""); }} style={{ fontSize: 16, fontWeight: 800 }}>
+            <option value="todas">Todas as fazendas do grupo ({todasF.length})</option>
+            {todasF.map((f) => <option key={f.id} value={f.id}>Só {f.nome}{f.id === fazenda.id ? " (esta)" : ""}</option>)}
+          </select>
+        </div>
+      )}
+      {veGrupo && carregandoG && <div style={{ padding: 12, textAlign: "center", color: C.cinza, fontWeight: 700 }}>⏳ Buscando o ponto das fazendas…</div>}
+      {veGrupo && comErroG.length > 0 && <div style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>⚠️ Não consegui abrir o ponto de: {comErroG.map((f) => f.nome).join(", ")}. Confira o sinal.</div>}
+      {aba === "hoje" && podeGerir && prontasG.map((f) => {
+        const ps = pessoasDe(f);
+        return (
+          <div key={f.id} style={{ marginBottom: 10 }}>
+            {escolhidas.length > 1 && <div style={{ fontWeight: 900, color: C.navy, fontSize: 14.5, margin: "4px 0 6px" }}>🏠 {f.nome}</div>}
+            {ps.length ? <PontoHoje pessoas={ps} batidas={dadosDe(f).batidas} /> : <div style={{ fontSize: 12.5, color: C.cinza, marginBottom: 6 }}>Ninguém no ponto desta fazenda.</div>}
+          </div>
+        );
+      })}
+      {aba === "espelho" && podeGerir && (() => {
+        const opcoes = prontasG.flatMap((f) => pessoasDe(f, true).map((p) => ({ v: f.id + "|" + p.id, f, p })));
+        if (!opcoes.length) return carregandoG ? null : <div style={{ padding: 12, color: C.cinza }}>Ninguém no ponto {escolhidas.length > 1 ? "dessas fazendas" : "desta fazenda"}.</div>;
+        const sel = opcoes.find((o) => o.v === espSel) || opcoes.find((o) => !o.p.inativa) || opcoes[0];
+        return (
+          <div>
+            <select value={sel.v} onChange={(e) => setEspSel(e.target.value)} style={{ marginTop: 0, marginBottom: 8, fontSize: 15, fontWeight: 800 }}>
+              {opcoes.map((o) => <option key={o.v} value={o.v}>{o.p.nome}{o.p.inativa ? " (inativo)" : ""}{escolhidas.length > 1 ? ` · ${o.f.nome}` : ""}</option>)}
+            </select>
+            <EspelhoPonto key={sel.v} fazenda={sel.f} pessoas={pessoasDe(sel.f, true)} pessoaInicial={sel.p.id} esconderEscolha cfg={cfgDe(sel.f)} batidas={dadosDe(sel.f).batidas} usuario={usuario} onBater={(rec) => gravarEm(sel.f, rec)} />
+          </div>
+        );
+      })()}
+      {aba === "pessoas" && cadastra && <PessoasPonto cfg={cfg} config={config} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
+      {aba === "resumo" && podeGerir && !carregandoG && <ResumoHorasGrupo fazendas={prontasG} nomeEscopo={escopo === "todas" ? (irmas.length ? "Todas as fazendas" : fazenda.nome) : (todasF.find((f) => f.id === escopo) || {}).nome} dadosDe={dadosDe} />}
     </div>
   );
 }
 
 // 📊 resumo de horas: todas as fazendas do grupo (ou uma só) de uma vez, no período escolhido
-function ResumoHorasGrupo({ fazenda, irmas, carregar }) {
+function ResumoHorasGrupo({ fazendas, nomeEscopo, dadosDe }) {
   const hoje = diaLocal();
-  const todas = [fazenda, ...irmas].sort((a, b) => (a.id === fazenda.id ? -1 : b.id === fazenda.id ? 1 : String(a.nome).localeCompare(String(b.nome), "pt")));
-  const [escopo, setEscopo] = useState(irmas.length ? "todas" : fazenda.id);
   const [de, setDe] = useState(hoje.slice(0, 8) + "01");
   const [ate, setAte] = useState(hoje);
-  const [dados, setDados] = useState({});   // fazendaId -> {cfg, batidas} | {erro}
-  const [carregando, setCarregando] = useState(false);
   const folha = useRef(null);
-  const escolhidas = escopo === "todas" ? todas : todas.filter((f) => f.id === escopo);
-  useEffect(() => {
-    let vivo = true;
-    const faltam = escolhidas.filter((f) => !dados[f.id]);
-    if (!faltam.length || !carregar) return;
-    setCarregando(true);
-    Promise.all(faltam.map((f) => carregar(f).then((r) => [f.id, r], (e) => [f.id, { erro: (e && e.message) || "não abriu" }]))).then((res) => {
-      if (!vivo) return;
-      setDados((d) => ({ ...d, ...Object.fromEntries(res) })); setCarregando(false);
-    });
-    return () => { vivo = false; };
-  }, [escopo]);
-  const prontas = escolhidas.filter((f) => dados[f.id] && !dados[f.id].erro);
-  const comErro = escolhidas.filter((f) => dados[f.id] && dados[f.id].erro);
+  const prontas = fazendas || [];
   const periodoOk = de && ate && de <= ate;
-  const linhas = periodoOk ? resumoHorasPeriodo(prontas.map((f) => ({ fazenda: { id: f.id, nome: f.nome }, ...dados[f.id] })), de, ate, hoje) : [];
+  const linhas = periodoOk ? resumoHorasPeriodo(prontas.map((f) => ({ fazenda: { id: f.id, nome: f.nome }, ...dadosDe(f) })), de, ate, hoje) : [];
   const tot = linhas.reduce((t, l) => ({ trab: t.trab + l.trabalhadoMin, extra: t.extra + l.extraMin, falta: t.falta + l.faltaMin }), { trab: 0, extra: 0, falta: 0 });
-  const varias = escolhidas.length > 1;
-  const nomeEscopo = escopo === "todas" ? "Todas as fazendas" : (todas.find((f) => f.id === escopo) || {}).nome;
+  const varias = prontas.length > 1;
   const atalho = (r, d1, d2) => <button key={r} onClick={() => { setDe(d1); setAte(d2); }} style={{ padding: "6px 10px", borderRadius: 10, fontSize: 12.5, fontWeight: 800, background: de === d1 && ate === d2 ? C.navy : "#fff", color: de === d1 && ate === d2 ? "#fff" : C.navy, border: `1.5px solid ${de === d1 && ate === d2 ? C.navy : C.borda}` }}>{r}</button>;
   const mesPassado = (() => { const x = new Date(hoje + "T12:00:00"); x.setDate(0); const fim = diaLocal(x); return [fim.slice(0, 8) + "01", fim]; })();
   const seteDias = (() => { const x = new Date(hoje + "T12:00:00"); x.setDate(x.getDate() - 6); return diaLocal(x); })();
   const td = { padding: "5px 5px", borderBottom: `1px solid ${C.fundo}`, fontSize: 12, textAlign: "center" };
   return (
     <div>
-      <label style={{ marginTop: 0 }}>De quais fazendas</label>
-      <select value={escopo} onChange={(e) => setEscopo(e.target.value)} style={{ fontSize: 16, fontWeight: 800 }}>
-        {irmas.length > 0 && <option value="todas">Todas as fazendas ({todas.length})</option>}
-        {todas.map((f) => <option key={f.id} value={f.id}>Só {f.nome}</option>)}
-      </select>
-      <label>Período</label>
+      <label style={{ marginTop: 0 }}>Período</label>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
         {atalho("Este mês", hoje.slice(0, 8) + "01", hoje)}{atalho("Mês passado", mesPassado[0], mesPassado[1])}{atalho("Últimos 7 dias", seteDias, hoje)}
       </div>
@@ -25460,9 +25513,7 @@ function ResumoHorasGrupo({ fazenda, irmas, carregar }) {
         <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
       </div>
       {!periodoOk && <div style={{ color: C.vermelho, fontWeight: 800, fontSize: 13, marginTop: 6 }}>A data do começo tem que ser antes da data do fim.</div>}
-      {carregando && <div style={{ padding: 14, textAlign: "center", color: C.cinza, fontWeight: 700 }}>⏳ Buscando o ponto das fazendas…</div>}
-      {comErro.length > 0 && <div style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginTop: 8 }}>⚠️ Não consegui abrir o ponto de: {comErro.map((f) => f.nome).join(", ")}. Confira o sinal ou se você tem acesso a essa fazenda.</div>}
-      {!carregando && periodoOk && (
+      {periodoOk && (
         <>
           <div className="nao-imprimir" style={{ display: "flex", gap: 6, margin: "10px 0 8px" }}>
             <BotaoPdfWhats nome={`resumo-horas-${nomeEscopo}-${de}-a-${ate}`} titulo={`Resumo de horas · ${nomeEscopo} · ${fmtD(de)} a ${fmtD(ate)}`} alvo={() => folha.current} estilo={{ flex: 1 }} />
@@ -25753,9 +25804,9 @@ function PontoHoje({ pessoas, batidas }) {
   );
 }
 
-function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
+function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater, pessoaInicial, esconderEscolha }) {
   const [vendo, setVendo] = useState(null);   // batida aberta (foto + local exato)
-  const [pessoaId, setPessoaId] = useState((pessoas.find((p) => !p.inativa) || pessoas[0] || {}).id || "");
+  const [pessoaId, setPessoaId] = useState(pessoaInicial || (pessoas.find((p) => !p.inativa) || pessoas[0] || {}).id || "");
   const [mes, setMes] = useState(diaLocal().slice(0, 7));
   const [ajuste, setAjuste] = useState(null);   // {dia, substitui, tipo, hora, motivo, anula}
   const folhaRef = useRef(null);
@@ -25770,7 +25821,7 @@ function EspelhoPonto({ fazenda, pessoas, cfg, batidas, usuario, onBater }) {
   return (
     <div>
       <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-        <select value={pessoaId} onChange={(e) => setPessoaId(e.target.value)} style={{ flex: 2, marginTop: 0 }}>{pessoas.map((x) => <option key={x.id} value={x.id}>{x.nome}{x.inativa ? " (inativo)" : ""}</option>)}</select>
+        {!esconderEscolha && <select value={pessoaId} onChange={(e) => setPessoaId(e.target.value)} style={{ flex: 2, marginTop: 0 }}>{pessoas.map((x) => <option key={x.id} value={x.id}>{x.nome}{x.inativa ? " (inativo)" : ""}</option>)}</select>}
         <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} style={{ flex: 1.3, marginTop: 0 }} />
       </div>
       {esp && (
