@@ -7023,6 +7023,22 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
     log: ["col", "historico"], kml: ["doc", "kml"], fotomapa: ["doc", "fotosMapa"], doc: ["doc", "documentos"], programas: ["doc", "programas"], simfaz: ["doc", "simulacoes"], adubosfaz: ["doc", "adubosSim"],
   };
 
+  // ponto de uma fazenda (desta ou de uma irmã), todas as safras, para o Resumo de horas
+  async function carregarPontoDe(f) {
+    if (naNuvem) {
+      const umaVez = (assinar) => new Promise((ok, falha) => {
+        let parar = null, feito = false;
+        const t = setTimeout(() => { feito = true; try { parar && parar(); } catch (e) {} falha(new Error("sem resposta")); }, 20000);
+        parar = assinar((x) => { if (feito) return; feito = true; clearTimeout(t); setTimeout(() => { try { parar && parar(); } catch (e) {} }, 0); ok(x); });
+      });
+      const [cfg, batidas] = await Promise.all([umaVez((cb) => NuvemDados.observarDoc(f.id, "pontoConfig", cb)), umaVez((cb) => NuvemDados.observarColecao(f.id, "ponto", null, cb))]);
+      return { cfg: cfg || null, batidas: batidas || [] };
+    }
+    const safras = [...new Set([...(f.safras || []), f.safraAtual, f.id === fazenda.id ? safra : null].filter(Boolean))];
+    const listas = await Promise.all(safras.map((s) => sGet(kPonto(f.id, s), [])));
+    return { cfg: await sGet(kPontoCfg(f.id), null), batidas: [].concat(...listas) };
+  }
+
   async function gravar(chave, valor, setLocal, anterior) {
     setLocal(valor); setSalvando(true);
     try {
@@ -7844,6 +7860,7 @@ function TelaFazenda({ fazenda, fazendas, grupos, papel, usuario, naNuvem, equip
       {secao === "suporte" && <SecaoSuporte usuario={usuario} naNuvem={naNuvem} perguntaInicial={ajudaDaTela} aoUsarPergunta={() => setAjudaDaTela(null)} />}
       {secao === "checklist" && mostrar("diesel") && <SecaoChecklist onAtualizarFazenda={onAtualizarFazenda} manutencoes={manutencoes} combustivel={combustivel} onSalvarManut={(v) => gravar(kManut(fazenda.id), v, setManutencoes, manutencoes)} fazenda={fazenda} maquinas={maquinas} checklists={checklists} usuario={usuario} funcionarios={funcionarios} lavoura={lavoura} onSalvar={gravarChecklists} registrar={registrar} maquinaQr={maquinaQr} podeEtiquetas onAbrirDiesel={(tipo, maquinaId) => { setAbrirDaMaquina({ tipo, maquinaId, em: Date.now() }); setVoltarPara({ secao: "checklist", rotulo: "Pegar / devolver máquina" }); setSecao("diesel"); }} />}
       {secao === "ponto" && <SecaoPonto fazenda={fazenda} kml={kml} usuario={usuario} batidas={ponto} config={pontoCfg} souConsultoria={!!consultor} podeGerir={!!(consultor || ehProdutor)} funcionarios={funcionarios}
+        irmas={(fazendas || []).filter((f) => saoIrmas(fazenda, f))} carregarPontoDe={carregarPontoDe}
         onBater={(rec) => gravar(kPonto(fazenda.id, safra), [...(ponto || []), rec], setPonto, ponto)} onSalvarConfig={(v) => gravar(kPontoCfg(fazenda.id), v, setPontoCfg, pontoCfg)} />}
       {secao === "guia" && <SecaoGuia usuario={usuario} fazenda={fazenda} naNuvem={naNuvem} consultor={consultor} />}
 
@@ -24054,13 +24071,17 @@ function ExplicaLei5x2({ aberto: abertoInicial }) {
 }
 // espelho do mês de uma pessoa: um registro por dia até hoje
 function espelhoDoMes(batidas, pessoaId, mes, jornada, hoje) {
-  const validas = batidasValidas((batidas || []).filter((b) => b.pessoaId === pessoaId && String(b.dia || "").startsWith(mes)));
   const [a, m] = mes.split("-").map(Number); const ultimo = new Date(a, m, 0).getDate();
-  const ate = hoje && hoje.startsWith(mes) ? Number(hoje.slice(8, 10)) : ultimo;
+  return espelhoDoPeriodo(batidas, pessoaId, `${mes}-01`, `${mes}-${String(ultimo).padStart(2, "0")}`, jornada, hoje);
+}
+// espelho de um período qualquer (de/até "aaaa-mm-dd"), parando em hoje
+function espelhoDoPeriodo(batidas, pessoaId, de, ate, jornada, hoje) {
+  const fim = hoje && hoje < ate ? hoje : ate;
+  const validas = batidasValidas((batidas || []).filter((b) => b.pessoaId === pessoaId && String(b.dia || "") >= de && String(b.dia || "") <= fim));
   const dias = [];
   let trab = 0, extra = 0, falta = 0;
-  for (let d = 1; d <= ate; d++) {
-    const dia = `${mes}-${String(d).padStart(2, "0")}`;
+  for (let x = new Date(de + "T12:00:00"), n = 0; diaLocal(x) <= fim && n < 400; x.setDate(x.getDate() + 1), n++) {
+    const dia = diaLocal(x);
     const doDia = validas.filter((b) => b.dia === dia).sort((x, y) => (minDaHora(x.hora) || 0) - (minDaHora(y.hora) || 0));
     const h = horasDoDia(doDia); const jor = jornadaDoDia(dia, jornada);
     const ex = doDia.length && !h.incompleto ? Math.max(0, h.trabalhadoMin - jor) : 0;
@@ -24070,6 +24091,25 @@ function espelhoDoMes(batidas, pessoaId, mes, jornada, hoje) {
     dias.push({ dia, batidas: doDia, entrada: pega("entrada"), saidaAlmoco: pega("saida_almoco"), volta: pega("volta_almoco"), saida: pega("saida"), trabalhadoMin: h.trabalhadoMin, incompleto: h.incompleto && doDia.length > 0, jornadaMin: jor, extraMin: ex, faltaMin: fa, temAjuste: doDia.some((b) => b.ajuste), fora: doDia.some((b) => b.dentro === false) });
   }
   return { dias, trabalhadoMin: trab, extraMin: extra, faltaMin: falta };
+}
+// resumo de horas de várias fazendas no período: uma linha por pessoa e fazenda onde ela está registrada
+// dados = [{ fazenda: {id, nome}, cfg, batidas }]
+function resumoHorasPeriodo(dados, de, ate, hoje) {
+  const linhas = [];
+  for (const d of dados || []) {
+    const cfg = { ...PONTO_PADRAO, ...(d.cfg || {}), jornada: { ...PONTO_PADRAO.jornada, ...((d.cfg || {}).jornada || {}) } };
+    const jornada = { ...cfg.jornada, feriados: cfg.feriados || [] };
+    const noPeriodo = (d.batidas || []).filter((b) => String(b.dia || "") >= de && String(b.dia || "") <= ate);
+    const comBatida = new Set(noPeriodo.map((b) => b.pessoaId));
+    const pessoas = [...(cfg.pessoas || []), ...pessoasPelasBatidas(noPeriodo, cfg.pessoas || [])].filter((p) => !p.inativa || comBatida.has(p.id));
+    for (const p of pessoas) {
+      const e = espelhoDoPeriodo(d.batidas, p.id, de, ate, jornada, hoje);
+      linhas.push({ fazendaId: d.fazenda.id, fazenda: d.fazenda.nome, pessoaId: p.id, nome: p.nome || "?", funcao: p.funcao || "",
+        dias: e.dias.filter((x) => (x.batidas || []).length).length, incompletos: e.dias.filter((x) => x.incompleto).length,
+        trabalhadoMin: e.trabalhadoMin, extraMin: e.extraMin, faltaMin: e.faltaMin });
+    }
+  }
+  return linhas.sort((x, y) => x.fazenda.localeCompare(y.fazenda, "pt") || x.nome.localeCompare(y.nome, "pt"));
 }
 // a batida foi na fazenda? dentro de um talhão do KML ou até 1,5 km dele
 function localDaBatida(kml, lat, lng) {
@@ -24950,11 +24990,17 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
   };
   const logoQr = logo && op.ondeLogo === "qr" ? logo : "";
   const logoCanto = logo && op.ondeLogo === "canto" ? logo : "";
+  // quais imprimir: guarda as que ficam FORA (máquina nova já entra marcada)
+  const fora = new Set(op.semEtiqueta || []);
+  const todas = maquinas || [];
+  const escolhidas = todas.filter((m) => !fora.has(m.id));
+  const marcar = (id, sim) => mudaOp({ semEtiqueta: sim ? [...fora].filter((x) => x !== id) : [...fora, id] });
+  const [verLista, setVerLista] = useState(false);
   const [gerando, setGerando] = useState("");
   const [erroPdf, setErroPdf] = useState("");
   async function gerarPdf(imprimir) {
     setGerando(imprimir ? "imprimir" : "enviar"); setErroPdf("");
-    try { const b = await pdfEtiquetasMaquinas(fazenda, maquinas, op); await entregarPdf(b, `etiquetas-qr-${fazenda.nome}`, imprimir); }
+    try { const b = await pdfEtiquetasMaquinas(fazenda, escolhidas, op); await entregarPdf(b, `etiquetas-qr-${fazenda.nome}`, imprimir); }
     catch (e) { setErroPdf((e && e.message) || "não consegui montar o PDF"); }
     setGerando("");
   }
@@ -24963,10 +25009,40 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
     <div>
       <div className="nao-imprimir" style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
         <button onClick={onVoltar} style={{ padding: "9px 14px", background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 10, fontWeight: 800, color: C.navy }}>← Voltar</button>
-        <button disabled={!!gerando} onClick={() => gerarPdf(true)} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando ? 0.6 : 1 }}>{gerando === "imprimir" ? "⏳ Montando o PDF…" : "🖨️ Imprimir (PDF A4, 2 por folha)"}</button>
-        <button disabled={!!gerando} onClick={() => gerarPdf(false)} style={{ padding: "9px 14px", background: "#25D366", color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando ? 0.6 : 1 }}>{gerando === "enviar" ? "⏳ Montando…" : "📄 PDF no WhatsApp"}</button>
+        <button disabled={!!gerando || !escolhidas.length} onClick={() => gerarPdf(true)} style={{ flex: 1, padding: "9px 14px", background: C.navy, color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando || !escolhidas.length ? 0.6 : 1 }}>{gerando === "imprimir" ? "⏳ Montando o PDF…" : `🖨️ Imprimir ${escolhidas.length} etiqueta${escolhidas.length === 1 ? "" : "s"} (PDF A4, 2 por folha)`}</button>
+        <button disabled={!!gerando || !escolhidas.length} onClick={() => gerarPdf(false)} style={{ padding: "9px 14px", background: "#25D366", color: "#fff", border: "none", borderRadius: 10, fontWeight: 800, opacity: gerando || !escolhidas.length ? 0.6 : 1 }}>{gerando === "enviar" ? "⏳ Montando…" : "📄 PDF no WhatsApp"}</button>
       </div>
       <div className="nao-imprimir" style={{ fontSize: 12.5, color: C.cinza, marginBottom: 8 }}>{erroPdf && <span style={{ color: C.vermelho, fontWeight: 800 }}>{erroPdf} · </span>}Sai 2 etiquetas por folha A4, no tamanho certo (19 × 13,2 cm). Imprima o PDF em tamanho real (100%, sem "ajustar à página"), recorte na linha tracejada e cole no vidro ou no painel da máquina (de preferência com plástico por cima). Aponta a câmera do celular e abre o menu daquela máquina: pegar ou devolver, abastecer, retirar peça ou lançar manutenção (no acesso do campo, só pegar e devolver).</div>
+      {todas.length > 0 && (
+        <div className="nao-imprimir" style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 10 }}>
+          <button onClick={() => setVerLista(!verLista)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", padding: 0, textAlign: "left" }}>
+            <span style={{ fontSize: 20 }}>☑️</span>
+            <span style={{ flex: 1 }}><b style={{ color: C.navy, fontSize: 14 }}>Quais máquinas imprimir</b><br /><span style={{ fontSize: 12, color: escolhidas.length ? C.cinza : C.vermelho, fontWeight: escolhidas.length ? 500 : 800 }}>{escolhidas.length === todas.length ? `Todas as ${todas.length}` : `${escolhidas.length} de ${todas.length}`}{escolhidas.length ? " · toque para escolher" : " · marque pelo menos uma"}</span></span>
+            <b style={{ color: C.navy }}>{verLista ? "▴" : "▾"}</b>
+          </button>
+          {verLista && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                <button onClick={() => mudaOp({ semEtiqueta: [] })} style={chip(escolhidas.length === todas.length)}>Todas</button>
+                <button onClick={() => mudaOp({ semEtiqueta: todas.filter((m) => !temMotor(m)).map((m) => m.id) })} style={chip(false)}>Só as com motor</button>
+                <button onClick={() => mudaOp({ semEtiqueta: todas.map((m) => m.id) })} style={chip(!escolhidas.length)}>Nenhuma</button>
+              </div>
+              {todas.map((m) => {
+                const on = !fora.has(m.id), frota = String(m.frota == null ? "" : m.frota).trim();
+                return (
+                  <label key={m.id} style={{ margin: 0, display: "flex", gap: 10, alignItems: "center", padding: "8px 4px", borderBottom: `1px solid ${C.fundo}`, cursor: "pointer" }}>
+                    <input type="checkbox" checked={on} onChange={(e) => marcar(m.id, e.target.checked)} style={{ width: 22, height: 22, flex: "none" }} />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <b style={{ color: on ? C.navy : C.cinza, fontSize: 14 }}>{frota ? `${frota} · ` : ""}{m.nome}</b><br />
+                      <span style={{ fontSize: 11.5, color: C.cinza }}>{[m.tipo, m.marca].filter(Boolean).join(" · ") || "sem tipo"}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <div className="nao-imprimir" style={{ background: C.fundo, borderRadius: 12, padding: "10px 12px", marginBottom: 10, display: "grid", gap: 8 }}>
         <div style={{ fontWeight: 900, color: C.navy, fontSize: 13.5 }}>Opcional</div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -25008,7 +25084,7 @@ function EtiquetasMaquinas({ fazenda, maquinas, onVoltar, onAtualizarFazenda }) 
         }
       `}</style>
       <div ref={folha} className="imprimivel" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, background: "#fff", padding: 8 }}>
-        {(maquinas || []).map((m) => (
+        {escolhidas.map((m) => (
           <div key={m.id} className="etq-maq" style={{ border: "2px dashed #9AA7B4", borderRadius: 14, padding: 14, background: "#fff", display: "flex", alignItems: "center", gap: 16, boxSizing: "border-box", breakInside: "avoid" }}>
             <QRCodeSvg classe="etq-qr" texto={linkDaMaquina(fazenda.id, m.id)} tam={260} centro={{ logo: logoQr, texto: op.frotaNoQr ? String(m.frota == null ? "" : m.frota).trim() : "" }} />
             <div style={{ flex: 1, minWidth: 0, textAlign: "left", position: "relative" }}>
@@ -25234,7 +25310,7 @@ function pessoasPelasBatidas(batidas, pessoas) {
   for (const b of batidas || []) if (String(b.pessoaId || "").startsWith("u-") && !(pessoas || []).some((p) => p.id === b.pessoaId) && !out.some((p) => p.id === b.pessoaId)) out.push({ id: b.pessoaId, nome: b.pessoaNome || "?", funcao: "pelo login do app", pin: "" });
   return out;
 }
-function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios, souConsultoria }) {
+function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir, onSalvarConfig, funcionarios, souConsultoria, irmas, carregarPontoDe }) {
   const cfg = { ...PONTO_PADRAO, ...(config || {}), jornada: { ...PONTO_PADRAO.jornada, ...((config || {}).jornada || {}) } };
   const pessoas = (cfg.pessoas || []).filter((p) => !p.inativa);
   const euPessoa = pessoaDoLogin(usuario, pessoas, souConsultoria);
@@ -25246,6 +25322,7 @@ function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir
     ["hoje", "📋", "Hoje", "Quem já chegou"],
     ["espelho", "📅", "Espelho do mês", "Horas, extras e faltas"],
     ["pessoas", "👥", "Pessoas e escala", "Cadastro, senha e lei 5×2"],
+    ["resumo", "📊", "Resumo de horas", (irmas || []).length ? "Todas as fazendas, por período" : "Todos de uma vez, por período"],
   ];
   const passo = (n, feito, titulo, texto, ir) => (
     <button onClick={ir} style={{ display: "flex", gap: 10, alignItems: "flex-start", width: "100%", textAlign: "left", background: "#fff", border: `1.5px solid ${feito ? C.verde : C.borda}`, borderRadius: 12, padding: "9px 11px", marginBottom: 6 }}>
@@ -25287,6 +25364,101 @@ function SecaoPonto({ fazenda, kml, usuario, batidas, config, onBater, podeGerir
       {aba === "hoje" && podeGerir && <PontoHoje pessoas={[...pessoas, ...deLogin]} batidas={batidas} />}
       {aba === "espelho" && podeGerir && <EspelhoPonto fazenda={fazenda} pessoas={[...(cfg.pessoas || []), ...deLogin]} cfg={cfg} batidas={batidas} usuario={usuario} onBater={onBater} />}
       {aba === "pessoas" && podeGerir && <PessoasPonto cfg={cfg} config={config} funcionarios={funcionarios} onSalvar={onSalvarConfig} />}
+      {aba === "resumo" && podeGerir && <ResumoHorasGrupo fazenda={fazenda} irmas={irmas || []} carregar={carregarPontoDe} />}
+    </div>
+  );
+}
+
+// 📊 resumo de horas: todas as fazendas do grupo (ou uma só) de uma vez, no período escolhido
+function ResumoHorasGrupo({ fazenda, irmas, carregar }) {
+  const hoje = diaLocal();
+  const todas = [fazenda, ...irmas].sort((a, b) => (a.id === fazenda.id ? -1 : b.id === fazenda.id ? 1 : String(a.nome).localeCompare(String(b.nome), "pt")));
+  const [escopo, setEscopo] = useState(irmas.length ? "todas" : fazenda.id);
+  const [de, setDe] = useState(hoje.slice(0, 8) + "01");
+  const [ate, setAte] = useState(hoje);
+  const [dados, setDados] = useState({});   // fazendaId -> {cfg, batidas} | {erro}
+  const [carregando, setCarregando] = useState(false);
+  const folha = useRef(null);
+  const escolhidas = escopo === "todas" ? todas : todas.filter((f) => f.id === escopo);
+  useEffect(() => {
+    let vivo = true;
+    const faltam = escolhidas.filter((f) => !dados[f.id]);
+    if (!faltam.length || !carregar) return;
+    setCarregando(true);
+    Promise.all(faltam.map((f) => carregar(f).then((r) => [f.id, r], (e) => [f.id, { erro: (e && e.message) || "não abriu" }]))).then((res) => {
+      if (!vivo) return;
+      setDados((d) => ({ ...d, ...Object.fromEntries(res) })); setCarregando(false);
+    });
+    return () => { vivo = false; };
+  }, [escopo]);
+  const prontas = escolhidas.filter((f) => dados[f.id] && !dados[f.id].erro);
+  const comErro = escolhidas.filter((f) => dados[f.id] && dados[f.id].erro);
+  const periodoOk = de && ate && de <= ate;
+  const linhas = periodoOk ? resumoHorasPeriodo(prontas.map((f) => ({ fazenda: { id: f.id, nome: f.nome }, ...dados[f.id] })), de, ate, hoje) : [];
+  const tot = linhas.reduce((t, l) => ({ trab: t.trab + l.trabalhadoMin, extra: t.extra + l.extraMin, falta: t.falta + l.faltaMin }), { trab: 0, extra: 0, falta: 0 });
+  const varias = escolhidas.length > 1;
+  const nomeEscopo = escopo === "todas" ? "Todas as fazendas" : (todas.find((f) => f.id === escopo) || {}).nome;
+  const atalho = (r, d1, d2) => <button key={r} onClick={() => { setDe(d1); setAte(d2); }} style={{ padding: "6px 10px", borderRadius: 10, fontSize: 12.5, fontWeight: 800, background: de === d1 && ate === d2 ? C.navy : "#fff", color: de === d1 && ate === d2 ? "#fff" : C.navy, border: `1.5px solid ${de === d1 && ate === d2 ? C.navy : C.borda}` }}>{r}</button>;
+  const mesPassado = (() => { const x = new Date(hoje + "T12:00:00"); x.setDate(0); const fim = diaLocal(x); return [fim.slice(0, 8) + "01", fim]; })();
+  const seteDias = (() => { const x = new Date(hoje + "T12:00:00"); x.setDate(x.getDate() - 6); return diaLocal(x); })();
+  const td = { padding: "5px 5px", borderBottom: `1px solid ${C.fundo}`, fontSize: 12, textAlign: "center" };
+  return (
+    <div>
+      <label style={{ marginTop: 0 }}>De quais fazendas</label>
+      <select value={escopo} onChange={(e) => setEscopo(e.target.value)} style={{ fontSize: 16, fontWeight: 800 }}>
+        {irmas.length > 0 && <option value="todas">Todas as fazendas ({todas.length})</option>}
+        {todas.map((f) => <option key={f.id} value={f.id}>Só {f.nome}</option>)}
+      </select>
+      <label>Período</label>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+        {atalho("Este mês", hoje.slice(0, 8) + "01", hoje)}{atalho("Mês passado", mesPassado[0], mesPassado[1])}{atalho("Últimos 7 dias", seteDias, hoje)}
+      </div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input type="date" value={de} onChange={(e) => setDe(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
+        <span style={{ color: C.cinza, fontWeight: 700 }}>até</span>
+        <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} style={{ flex: 1, marginTop: 0 }} />
+      </div>
+      {!periodoOk && <div style={{ color: C.vermelho, fontWeight: 800, fontSize: 13, marginTop: 6 }}>A data do começo tem que ser antes da data do fim.</div>}
+      {carregando && <div style={{ padding: 14, textAlign: "center", color: C.cinza, fontWeight: 700 }}>⏳ Buscando o ponto das fazendas…</div>}
+      {comErro.length > 0 && <div style={{ background: C.amareloBg, color: "#7A5C00", borderRadius: 10, padding: "7px 10px", fontSize: 12.5, fontWeight: 700, marginTop: 8 }}>⚠️ Não consegui abrir o ponto de: {comErro.map((f) => f.nome).join(", ")}. Confira o sinal ou se você tem acesso a essa fazenda.</div>}
+      {!carregando && periodoOk && (
+        <>
+          <div className="nao-imprimir" style={{ display: "flex", gap: 6, margin: "10px 0 8px" }}>
+            <BotaoPdfWhats nome={`resumo-horas-${nomeEscopo}-${de}-a-${ate}`} titulo={`Resumo de horas · ${nomeEscopo} · ${fmtD(de)} a ${fmtD(ate)}`} alvo={() => folha.current} estilo={{ flex: 1 }} />
+          </div>
+          <div ref={folha} style={{ background: "#fff", border: `1.5px solid ${C.borda}`, borderRadius: 12, padding: 12 }}>
+            <div style={{ fontWeight: 900, color: C.navy, fontSize: 15 }}>Resumo de horas — {nomeEscopo}</div>
+            <div style={{ fontSize: 12, color: C.cinza, marginBottom: 8 }}>{fmtD(de)} a {fmtD(ate)}{ate > hoje ? ` (até hoje, ${fmtD(hoje)})` : ""} · {linhas.length} funcionário{linhas.length === 1 ? "" : "s"}{varias ? ` · ${prontas.length} fazenda${prontas.length === 1 ? "" : "s"}` : ""} · controle interno</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 8 }}>
+              {[["Trabalhado", tot.trab, C.navy], ["Horas extras", tot.extra, C.verdeEscuro], ["Faltas / atrasos", tot.falta, C.vermelho]].map(([r, v, c]) => (
+                <div key={r} style={{ background: C.fundo, borderRadius: 10, padding: "6px 8px", textAlign: "center" }}><div style={{ fontSize: 11, color: C.cinza, fontWeight: 700 }}>{r}</div><div style={{ fontSize: 17, fontWeight: 900, color: c }}>{fmtHM(v)}</div></div>
+              ))}
+            </div>
+            {linhas.length === 0 ? (
+              <div style={{ padding: 12, textAlign: "center", color: C.cinza, fontSize: 13 }}>Ninguém cadastrado no ponto {varias ? "nessas fazendas" : "nesta fazenda"} e nenhuma batida no período.</div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr>{["Funcionário", ...(varias ? ["Fazenda"] : []), "Dias", "Trab.", "Extra", "Falta"].map((h, i) => <th key={h} style={{ ...td, textAlign: i === 0 ? "left" : "center", background: C.navy, color: "#fff", fontWeight: 800 }}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {linhas.map((l) => (
+                      <tr key={l.fazendaId + l.pessoaId}>
+                        <td style={{ ...td, textAlign: "left" }}><b style={{ color: C.navy }}>{l.nome}</b><br /><span style={{ fontSize: 11, color: C.cinza }}>{l.funcao || "sem cargo"}</span></td>
+                        {varias && <td style={{ ...td, fontSize: 11.5 }}>{l.fazenda}</td>}
+                        <td style={td}>{l.dias}{l.incompletos ? <span style={{ color: "#B08800" }}> ({l.incompletos}?)</span> : ""}</td>
+                        <td style={{ ...td, fontWeight: 800 }}>{l.trabalhadoMin ? fmtHM(l.trabalhadoMin) : "—"}</td>
+                        <td style={{ ...td, color: C.verdeEscuro }}>{l.extraMin ? fmtHM(l.extraMin) : ""}</td>
+                        <td style={{ ...td, color: C.vermelho }}>{l.faltaMin ? fmtHM(l.faltaMin) : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div style={{ fontSize: 11, color: C.cinza, marginTop: 6 }}>Dias: dias com batida · (n?) dias com batida faltando, confira no Espelho do mês da fazenda · a hora extra e a falta seguem a escala de cada fazenda</div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
